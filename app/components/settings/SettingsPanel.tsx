@@ -6,6 +6,7 @@ import { useActions, type SettingsSection } from "@/lib/use-actions";
 import type { CtxUsage } from "@/lib/usage";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
+import { AdvancedSection } from "./AdvancedSection";
 import { AssistantSection } from "./AssistantSection";
 import { KeySection } from "./KeySection";
 import { ModelsSection } from "./ModelsSection";
@@ -34,9 +35,12 @@ export interface SettingsProps {
 export function SettingsPanel(props: SettingsProps) {
   const { section, onClose } = props;
   const { openSettings, openAbout } = useActions();
-  // a link inside one section can open another, and takes the focused element with it
   useEffect(() => {
-    if (document.activeElement === document.body) document.querySelector<HTMLElement>(".settings-nav [aria-current]")?.focus();
+    const tab = document.querySelector<HTMLElement>(".settings-nav [aria-current]");
+    // on a narrow screen the sections are in a row that is wider than the window
+    tab?.scrollIntoView?.({ block: "nearest", inline: "center" });
+    // a link inside one section can open another, and takes the focused element with it
+    if (document.activeElement === document.body) tab?.focus();
   }, [section]);
   return (
     <Dialog label="Settings" className="settings" onClose={onClose}>
@@ -60,6 +64,7 @@ export function SettingsPanel(props: SettingsProps) {
         {section === "search" && <SearchSection {...props} />}
         {section === "storage" && <StorageSection {...props} />}
         {section === "assistant" && <AssistantSection usage={props.usage} />}
+        {section === "advanced" && <AdvancedSection modelPref={props.modelPref} />}
         {section === "reset" && <ResetSection {...props} />}
       </div>
     </Dialog>

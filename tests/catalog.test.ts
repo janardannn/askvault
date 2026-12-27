@@ -1,5 +1,6 @@
-import { expect, test } from "vitest";
-import { chooseBestFree, parseCatalog, type BestFreeState, type Uptime } from "@/lib/catalog";
+import { expect, test, vi } from "vitest";
+import { forOnce } from "@/lib/caching";
+import { chooseBestFree, ensureCatalog, findModel, parseCatalog, resetCatalogForTests, type BestFreeState, type Uptime } from "@/lib/catalog";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-27T00:00:00Z");
@@ -25,6 +26,29 @@ test("prices are per million tokens and set the tier", () => {
     raw("a/dear", { pricing: { prompt: "0.000003", completion: "0.0000051" } }),
   ]);
   expect([cheap.inCost, cheap.outCost, cheap.tier, dear.tier]).toEqual([3, 5, "affordable", "premium"]);
+});
+
+test("which models take a schema, and which charge for keeping a prompt, comes from the list", () => {
+  const priced = (input_cache_write?: string) => ({ pricing: { prompt: "0.000001", completion: "0.000002", input_cache_write } });
+  const models = parseCatalog([
+    raw("a/both", { ...priced("0.00000125"), supported_parameters: ["tools", "structured_outputs"] }),
+    raw("a/json", { ...priced("0"), supported_parameters: ["tools", "response_format"] }),
+    raw("a/silent", priced()),
+  ]);
+  expect(models.map((m) => [m.fixedForm, m.paidStorage])).toEqual([[true, true], [false, false], [false, false]]);
+});
+
+test("a list saved by an earlier version, which says neither, means no", async () => {
+  const [{ fixedForm: _, paidStorage: __, ...old }] = parseCatalog([raw("openai/new", { pricing: { prompt: "0.000001", completion: "0.000002" } })]);
+  const saved = { "askvault.catalog.v1": JSON.stringify({ models: [old], fetchedAt: Date.now() }) } as Record<string, string>;
+  vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null, setItem: () => {} });
+  vi.stubGlobal("fetch", async () => Promise.reject(new TypeError("Failed to fetch")));
+  resetCatalogForTests();
+  await ensureCatalog();
+  expect(findModel("openai/new")?.label).toBe("openai/new");
+  expect(findModel("openai/new")?.fixedForm).toBeFalsy();
+  expect(forOnce("openai/new")).toEqual({});
+  vi.unstubAllGlobals();
 });
 
 test("the most used free model is skipped when down, expiring, or too small", () => {

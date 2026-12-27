@@ -15,7 +15,9 @@ const filterInputs = {
   before: z.string().optional().describe("Only notes dated on or before this day, YYYY-MM-DD."),
 };
 
-export function vaultTools(engine: Engine, getFilters: () => Filters) {
+/** `matches` is how many sections a search returns unless the model asks for another number. */
+export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 8) {
+  const most = matches * 2.5;
   /** Runs a tool inside the user's limits, or answers `none` when nothing can match both. */
   const within = async <T>(asked: Filters, none: T, work: (filters: Filters) => Promise<T>): Promise<T> => {
     const filters = narrow(getFilters(), asked);
@@ -37,10 +39,10 @@ export function vaultTools(engine: Engine, getFilters: () => Filters) {
       inputSchema: z.object({
         query: z.string().describe("What to look for, in a few specific words."),
         ...filterInputs,
-        limit: z.number().optional().describe("How many sections, at most 20. Default 8."),
+        limit: z.number().optional().describe(`How many sections, at most ${most}. Default ${matches}.`),
       }),
       execute: ({ query, limit, ...asked }): Promise<SectionHit[]> =>
-        within(asked, [], (filters) => engine.search(query, { filters, limit: clamp(limit, 8, 20) })),
+        within(asked, [], (filters) => engine.search(query, { filters, limit: clamp(limit, matches, most), rerank: true })),
     }),
     find_exact: tool({
       description: `Find every place some exact text appears, ignoring case. The totals are complete; the first ${EXACT_SHOWN} lines are listed. Use it to count, or to find every mention.`,

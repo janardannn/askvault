@@ -6,10 +6,11 @@ import { listChats, putChat } from "@/lib/chats";
 import { encryptSecret } from "@/lib/crypto";
 import { changePassphrase, saveSecrets, unlockSecrets, updateSecrets, WrongPassphrase } from "@/lib/secrets";
 import type { EngineConfig } from "@/lib/engine/protocol";
-import { excludedIn, getSettings, saveSettings, type Settings } from "@/lib/settings";
+import { DEFAULT_SETTINGS, engineConfig, excludedIn, getSettings, saveSettings, type Settings } from "@/lib/settings";
 import { clearKey, loadKeyBlob, removeEverything, saveKeyBlob, saveModel } from "@/lib/store";
 import type { createFakeWorkspace, FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
+import { RERANK_MODELS, rerankModel, searchPrice } from "@/app/lib/rerank-models";
 import { $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 beforeEach(resetApp);
@@ -227,6 +228,152 @@ test("a yes given for another vault, or before the companies were named, doesn't
   expect(configs(old.engine).every((c) => c.embedding === null)).toBe(true);
 });
 
+// ---- putting the best matches first --------------------------------------------
+
+const LITE = RERANK_MODELS[0].id;
+const FAST = RERANK_MODELS.find((m) => m.maker === "Cohere")!.id;
+const READERS: typeof COMPANIES = { ...COMPANIES, [LITE]: [["VoyageAI by MongoDB", "voyageai"]], [FAST]: [["Cohere", "cohere"], ["Azure", "azure/eu"]] };
+const BEST_FIRST = "Put the best matches first";
+const judge = (over: Partial<Settings["rerank"]> = {}) => ({ enabled: true, model: LITE, vaultId: "this-vault", providers: ["voyageai"], ...over });
+
+test("the reading model gets nothing until a clear yes that names the companies and the price", async () => {
+  const { engine, body, bodies } = await show("Search", { vaultId: "this-vault", companies: READERS, prepare: () => localStorage.removeItem("askvault.settings.v1") });
+  await press(BEST_FIRST, body);
+  const facts = await until(() => $(".consent-facts"));
+  expect(facts.textContent).toMatch(/For every search the assistant makes/);
+  expect(facts.textContent).toMatch(/up to 40 short sections of your notes.*VoyageAI by MongoDB/);
+  expect(facts.textContent).toContain("about $0.0004");
+  expect(facts.textContent).toContain("A company that may train on your notes is skipped.");
+  expect(facts.textContent).toContain("No folders are left out.");
+  expect(getSettings().rerank.enabled).toBe(false);
+  expect(configs(engine).every((c) => !c.rerank)).toBe(true);
+
+  await press(new RegExp(rerankModel(FAST)!.label), body);
+  await until(() => $(".consent-facts")?.textContent?.includes("Azure or Cohere"));
+  await press("Yes, send matches to Azure or Cohere", body);
+  expect(getSettings().rerank).toEqual(judge({ model: FAST, providers: ["azure", "cohere"] }));
+  await until(() => configs(engine).at(-1)!.rerank);
+  expect(configs(engine).at(-1)).toMatchObject({ embedding: null, rerank: { apiKey: "sk-or-test", model: FAST, providers: ["azure", "cohere"], allowTraining: false } });
+  await until(() => !$(".consent"));
+  expect(body.textContent).toContain(rerankModel(FAST)!.label);
+  expect(body.textContent).toMatch(/only to Azure or Cohere/);
+
+  await press(BEST_FIRST, body); // one press turns it off
+  expect(getSettings().rerank.enabled).toBe(false);
+  await until(() => !configs(engine).at(-1)!.rerank);
+  expect(bodies).toHaveLength(0);
+});
+
+test("nobody can agree to the reading model without seeing who gets the matches", async () => {
+  const { body } = await show("Search");
+  await press(BEST_FIRST, body);
+  expect((await until(() => $(".consent .set-result.bad"))).textContent).toContain("couldn't be loaded");
+  expect($<HTMLButtonElement>(".consent .primary-sm")!.disabled).toBe(true);
+  expect($(".consent-facts")).toBeNull();
+  listCompanies(READERS);
+  await press("Try again", body);
+  await press("Yes, send matches to VoyageAI by MongoDB", body);
+  expect(getSettings().rerank.providers).toEqual(["voyageai"]);
+});
+
+test("the consent says so when training is allowed and which folders stay out", async () => {
+  const { body } = await show("Search", {
+    vaultId: "this-vault", companies: READERS, prepare: () => saveSettings({ allowTraining: true, excluded: { "this-vault": ["Health"] } }),
+  });
+  await press(BEST_FIRST, body);
+  const facts = await until(() => $(".consent-facts"));
+  expect(facts.textContent).toContain("You allow providers that may train on your notes.");
+  expect(facts.textContent).toContain("Left out, and never sent: Health.");
+});
+
+test("another model for the best matches is a new yes, and changing nothing keeps the old one", async () => {
+  const { body } = await show("Search", { vaultId: "this-vault", companies: READERS, prepare: () => saveSettings({ rerank: judge() }) });
+  await press("Change model", body);
+  expect($(".consent h4")!.textContent).toBe("Change the model");
+  await until(() => $(".consent-facts"));
+  expect($<HTMLButtonElement>(".consent .primary-sm")!.disabled).toBe(true); // already agreed to
+  await press("Keep the current one", body);
+  expect(getSettings().rerank).toEqual(judge());
+  await press("Change model", body);
+  await press(new RegExp(rerankModel(FAST)!.label), body);
+  await press("Send them to Azure or Cohere and switch", body);
+  expect(getSettings().rerank).toEqual(judge({ model: FAST, providers: ["azure", "cohere"] }));
+});
+
+test("both consents can be open at once without getting mixed up", async () => {
+  const { body } = await show("Search", { vaultId: "this-vault", companies: READERS });
+  await press("Search by meaning", body);
+  await press(BEST_FIRST, body);
+  const [meaning, best] = await until(() => ($$(".consent").length === 2 ? $$(".consent") : null));
+  const names = [meaning, best].map((c) => document.getElementById(c.getAttribute("aria-labelledby")!)!);
+  expect(names.map((n) => n.closest(".consent"))).toEqual([meaning, best]);
+  const checked = () => $$(".consent input[type=radio]").filter((i) => (i as HTMLInputElement).checked);
+  expect(checked()).toHaveLength(2);
+  await press(new RegExp(rerankModel(FAST)!.label), best);
+  await until(() => best.textContent!.includes("Azure or Cohere"));
+  expect(checked()).toHaveLength(2);
+  expect(meaning.textContent).toContain("Azure or OpenAI");
+});
+
+test("why the best matches aren't first is shown where it can be put right", async () => {
+  const { engine, body } = await show("Search", { vaultId: "this-vault", companies: READERS, prepare: () => saveSettings({ rerank: judge() }) });
+  expect($(".set-result.bad")).toBeNull();
+  engine.setStatus({ rerankProblem: "OpenRouter credit has run out, so matches are in the usual order." });
+  const problem = await until(() => $(".set-result.bad"));
+  expect(problem.textContent).toContain("OpenRouter credit has run out, so matches are in the usual order.");
+  expect(problem.textContent).toContain("Reload the page to try again");
+  await press(BEST_FIRST, body);
+  await until(() => !$(".set-result.bad"));
+});
+
+test("each yes counts for its own vault and companies, and taking one back leaves the other", async () => {
+  const { engine, body } = await show("Search", {
+    vaultId: "this-vault", companies: READERS, prepare: () => saveSettings({ meaning: agreed(), rerank: judge() }),
+  });
+  expect(configs(engine).at(-1)).toMatchObject({ embedding: { model: BGE }, rerank: { model: LITE } });
+  await press("Search by meaning", body);
+  await until(() => configs(engine).at(-1)!.embedding === null);
+  expect(configs(engine).at(-1)!.rerank).toMatchObject({ model: LITE, providers: ["voyageai"] });
+  expect(getSettings().rerank).toEqual(judge());
+  await closeApp();
+
+  saveSettings({ meaning: agreed() });
+  const again = await show("Search", { vaultId: "this-vault", companies: READERS });
+  await press(BEST_FIRST, again.body);
+  await until(() => !configs(again.engine).at(-1)!.rerank);
+  expect(getSettings().meaning).toEqual(agreed());
+  expect(configs(again.engine).at(-1)!.embedding).not.toBeNull();
+  await closeApp();
+
+  saveSettings({ rerank: judge() });
+  const other = await show("Search", { vaultId: "other-vault", companies: READERS });
+  expect(other.body.textContent).toMatch(/You agreed to this for another vault\. Fjord notes needs its own yes\./);
+  expect(control(BEST_FIRST, other.body)!.getAttribute("aria-checked")).toBe("false");
+  expect(configs(other.engine).every((c) => !c.rerank)).toBe(true);
+});
+
+test("settings saved before this existed, or damaged since, mean off", () => {
+  const saved = (rerank?: unknown) => {
+    localStorage.setItem("askvault.settings.v1", JSON.stringify({ meaning: agreed(), ...(rerank === undefined ? {} : { rerank }) }));
+    return engineConfig(getSettings(), "k", "this-vault");
+  };
+  expect(saved()).toMatchObject({ embedding: { model: BGE } });
+  expect(saved().rerank).toBeUndefined();
+  expect(getSettings().rerank).toEqual(DEFAULT_SETTINGS.rerank);
+  expect(DEFAULT_SETTINGS.rerank).toMatchObject({ enabled: false, vaultId: null, providers: [], model: LITE });
+  for (const odd of [null, true, "yes", [], { enabled: true }, judge({ providers: [] }), judge({ enabled: false }), judge({ vaultId: null }), { ...judge(), providers: "voyageai" }])
+    expect(saved(odd).rerank, JSON.stringify(odd)).toBeUndefined();
+  expect(saved(judge()).rerank).toEqual({ apiKey: "k", model: LITE, providers: ["voyageai"], allowTraining: false });
+});
+
+test("the models on offer charge by the token, cheapest first", () => {
+  expect(RERANK_MODELS.length).toBeGreaterThanOrEqual(3);
+  expect(RERANK_MODELS.map((m) => m.price)).toEqual(RERANK_MODELS.map((m) => m.price).sort((a, b) => a - b));
+  for (const m of RERANK_MODELS) expect(m.price, m.id).toBeGreaterThan(0);
+  expect(searchPrice(LITE)).toBe("about $0.0004");
+  expect(searchPrice("someone/else")).toBe("an unknown amount");
+});
+
 const box = (name: string) => $$(".check-list label").find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
 
 test("folders are left out by choosing them, and only when saved", async () => {
@@ -343,4 +490,29 @@ test("removing everything asks twice", async () => {
   expect(onRemoveAll).not.toHaveBeenCalled();
   await press("Yes, delete it all", body);
   expect(onRemoveAll).toHaveBeenCalledOnce();
+});
+
+// ---- advanced ---------------------------------------------------------------
+
+const pick = (title: string, option: string) =>
+  press(option, $$(".settings-body .set-block").find((b) => b.querySelector("strong")!.textContent === title)!);
+
+test("what a chat may use can be chosen, and put back", async () => {
+  const { body } = await show("Advanced");
+  expect($$(".settings-body .segmented label.on").map((l) => l.textContent)).toEqual(["Standard", "16", "8", "All it can hold"]);
+  expect(body!.textContent).toContain("is free, so there is nothing to save.");
+  expect(body!.textContent).not.toContain("Back to the usual settings");
+  await pick("Reuse text that was already sent", "Longer");
+  await pick("Steps per answer", "32");
+  await pick("Sections per search", "4");
+  await pick("Most text sent at once, in tokens", "16k");
+  expect(getSettings().chat).toEqual({ reuse: "long", steps: 32, matches: 4, space: 16_000 });
+  expect(body!.textContent).toContain("that is about 16k tokens");
+  await press("Back to the usual settings");
+  expect(getSettings().chat).toEqual(DEFAULT_SETTINGS.chat);
+});
+
+test("saved choices that aren't on offer fall back to the usual ones", () => {
+  saveSettings({ chat: { reuse: "forever", steps: 900, matches: 4, space: null, extra: 1 } as never });
+  expect(getSettings().chat).toEqual({ ...DEFAULT_SETTINGS.chat, matches: 4 });
 });

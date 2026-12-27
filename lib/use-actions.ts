@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 import type { Scope } from "./analysis/types";
 import type { Filters } from "./engine/protocol";
 
-export type SettingsSection = "key" | "models" | "vault" | "search" | "storage" | "assistant" | "reset";
+export type SettingsSection = "key" | "models" | "vault" | "search" | "storage" | "assistant" | "advanced" | "reset";
 export type Mode = "ask" | "thorough";
 
 /** A note, and the place in it to show. */

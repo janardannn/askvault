@@ -6,18 +6,21 @@
  *
  * The model is read dynamically via `getModel()`, so switching models mid-chat
  * applies to the next turn without resetting the conversation. History is
- * trimmed to the model's context window before each call and each step.
+ * trimmed to the model's context window before each step.
+ *
+ * Providers reuse what they have read when a request starts exactly like the
+ * last one, so nothing here may change what was sent without a good reason.
  */
 
-import { InvalidToolInputError, ToolLoopAgent, stepCountIs, wrapLanguageModel } from "ai";
+import { InvalidToolInputError, ToolLoopAgent, stepCountIs, wrapLanguageModel, type ModelMessage } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { budgetFor, compactModelMessages, fitToBudget, getContextLength } from "./context";
+import { forChat, marked, withProperInputs } from "./caching";
+import { budgetFor, fitToBudget, getContextLength } from "./context";
 import { localDate } from "./engine/indexer";
 import type { Engine, Filters } from "./engine/protocol";
 import { describeLimits, vaultTools } from "./engine/tools";
 import { withoutLeftOut } from "./history";
-
-const MAX_STEPS = 16;
+import { DEFAULT_SETTINGS, type ChatOptions, type Reuse } from "./settings";
 
 const INSTRUCTIONS = `You are askvault, an assistant that answers questions from the user's own Obsidian vault.
 
@@ -43,6 +46,8 @@ const COMPACTED =
 
 export interface VaultAgentOptions {
   apiKey: string;
+  /** Tells OpenRouter which requests belong together. Only sent when it is a random id. */
+  chatId?: string;
   getModel: () => string;
   engine: Engine;
   /** Limits the user set in the interface. The model can narrow them, never widen them. */
@@ -55,67 +60,85 @@ export interface VaultAgentOptions {
   getExtra?: () => string;
   /** False (the default) refuses providers that may train on the notes. */
   allowTraining?: () => boolean;
+  /** What an answer may use. A change counts from the next question. */
+  getOptions?: () => ChatOptions;
 }
 
 export function createVaultAgent(opts: VaultAgentOptions) {
   const openrouter = createOpenRouter({ apiKey: opts.apiKey, appName: "askvault" });
-  const model = () =>
-    wrapLanguageModel({
-      model: openrouter(opts.getModel(), {
+  const model = (id: string, reuse: Reuse) => {
+    const hold = <T,>(prompt: T[]) => (reuse === "off" ? prompt : marked(prompt, id));
+    return wrapLanguageModel({
+      model: openrouter(id, {
         provider: { data_collection: opts.allowTraining?.() ? "allow" : "deny" },
         usage: { include: true }, // what each call cost
+        ...forChat(id, opts.chatId, reuse),
       }),
       // done for every request, repeated ones too, since a folder can be left out in the middle of an answer
       middleware: {
         specificationVersion: "v3",
-        transformParams: async ({ params }) => ({ ...params, prompt: withoutLeftOut(params.prompt, opts.getLeftOut()) }),
+        transformParams: async ({ params }) => ({
+          ...params,
+          prompt: hold(withProperInputs(withoutLeftOut(params.prompt, opts.getLeftOut()))),
+        }),
       },
     });
-  const budget = async () => budgetFor(await getContextLength(opts.getModel()));
+  };
   const filters = () => opts.getFilters?.() ?? {};
+  const options = () => opts.getOptions?.() ?? DEFAULT_SETTINGS.chat;
 
   return new ToolLoopAgent({
-    model: model(),
+    model: model(opts.getModel(), options().reuse),
     instructions: INSTRUCTIONS,
-    stopWhen: stepCountIs(MAX_STEPS),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prepareCall: async ({ options: _options, ...settings }: any) => {
-      // the chat transport sends the history as `prompt`, not `messages`
-      const key = Array.isArray(settings.prompt) ? "prompt" : "messages";
       const today = new Date();
-      const instructions = [
+      const parts = [
         INSTRUCTIONS,
         `Today is ${today.toLocaleDateString("en", { weekday: "long" })}, ${localDate(today.getTime())}.`,
       ];
       const limits = describeLimits(filters());
       if (limits)
-        instructions.push(
+        parts.push(
           `The user limited this chat to notes ${limits}. The tools only return those. If that may be why something is missing, say so.`,
         );
       const extra = opts.getExtra?.().trim();
-      if (extra) instructions.push(extra);
-      const call = { ...settings, model: model() };
-      if (Array.isArray(settings[key])) {
-        const fitted = compactModelMessages(settings[key], await budget());
-        call[key] = fitted.messages;
-        if (fitted.dropped > 0) {
-          instructions.push(COMPACTED);
-          opts.onCompact?.();
-        }
-      }
-      return { ...call, instructions: instructions.join("\n\n") };
+      if (extra) parts.push(extra);
+      const instructions = parts.join("\n\n");
+      const id = opts.getModel();
+      const { reuse, steps, matches, space } = options();
+      const budget = budgetFor(await getContextLength(id), space);
+      let told = false;
+      return {
+        ...settings,
+        model: model(id, reuse),
+        instructions,
+        tools: vaultTools(opts.engine, filters, matches),
+        stopWhen: stepCountIs(steps),
+        // tool results pile up inside one answer, so what fits is worked out before every step
+        prepareStep: ({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) => {
+          // before making room as well: without its result, a call about a left-out note can't be told from others
+          const fitted = fitToBudget(withoutLeftOut(messages, opts.getLeftOut()), budget);
+          if (fitted.dropped > 0 && !told) {
+            told = true;
+            opts.onCompact?.();
+          }
+          return {
+            messages: fitted.messages,
+            system: fitted.dropped > 0 ? `${instructions}\n\n${COMPACTED}` : instructions,
+            // better an answer from what it has than stopping without one
+            ...(stepNumber === steps - 1 ? { toolChoice: "none" as const } : {}),
+          };
+        },
+      };
     },
-    prepareStep: async ({ messages, stepNumber }) => ({
-      // tool results pile up inside one turn, so check again before every step
-      messages: fitToBudget(messages, await budget()).messages,
-      // better an answer from what it has than stopping without one
-      ...(stepNumber === MAX_STEPS - 1 ? { toolChoice: "none" as const } : {}),
-    }),
     // many models send null for inputs they mean to leave out
     experimental_repairToolCall: async ({ toolCall, error }) => {
       if (!InvalidToolInputError.isInstance(error)) return null;
       try {
-        const input = JSON.parse(toolCall.input) as Record<string, unknown>;
+        const read = JSON.parse(toolCall.input);
+        // or pack all of them into a string
+        const input: Record<string, unknown> = typeof read === "string" ? JSON.parse(read) : read;
         const given = Object.entries(input).filter(([, v]) => v !== null);
         return { ...toolCall, input: JSON.stringify(Object.fromEntries(given)) };
       } catch {

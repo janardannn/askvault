@@ -60,8 +60,9 @@ export function AboutContent() {
             notes the model needs go through OpenRouter, which picks the company that
             runs the model you chose. A thorough analysis sends the notes you picked
             in full, after showing you the list and the price. Search by meaning is
-            off until you agree to send every note once to the companies it names,
-            and no others get them. None of it comes to me.
+            off until you agree to send every note once, and a second model that puts
+            matches in order is off until you agree as well. Only the companies named
+            there get anything. None of it comes to me.
           </li>
           <li>
             <strong>Your chats are yours.</strong> Chats and reports stay in this
@@ -69,6 +70,37 @@ export function AboutContent() {
             your own database, where they are encrypted before they are sent.
           </li>
         </ul>
+      </section>
+
+      <section className="about-section">
+        <h2>Answers you can check</h2>
+        <ul className="about-points">
+          <li>
+            <strong>Quotes are checked.</strong> When an answer is finished, your
+            browser compares its quotes with the notes the chat has read. If one
+            isn&apos;t there, a warning under the answer shows it. The answer itself
+            stays as it was. Only clear cases are reported, so no warning
+            doesn&apos;t prove that every quote is right.
+          </li>
+          <li>
+            <strong>Text that was already sent can cost less.</strong> Each step of
+            an answer sends the chat so far again. askvault keeps its start the same,
+            because many providers charge less for text they still hold. Claude and
+            Qwen models are asked to hold it for five minutes, which you can change
+            under Settings, Advanced. With a paid model, the
+            line under an answer says how much was reused.
+          </li>
+          <li>
+            <strong>A second model can put the best matches first.</strong> This is
+            off until you agree to it. For every search the assistant makes, it gets
+            the question and up to 40 short parts of your notes. Only the companies
+            named when you agree receive them.
+          </li>
+        </ul>
+        <p>
+          How well search finds the right note is measured too. In the source code,{" "}
+          <code>npm run eval</code> tries it on made-up notes.
+        </p>
       </section>
 
       <section className="about-section">

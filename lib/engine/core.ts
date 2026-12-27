@@ -9,6 +9,7 @@ import { EngineError, LOST_ACCESS, readingTrouble, trouble, type Trouble } from 
 import { removeNotes, syncIndex } from "./indexer";
 import { readHeading } from "./parse";
 import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
+import { inOrder, RERANKED, Reranker, rerankTexts } from "./rerank";
 import { count, getMeta, isDamaged, prepareDb, rows, type Db } from "./schema";
 import { facets, findExact, keywordSearch, listNotes, mergeHits, relatedNotes, resolveNote, similarByWords, toPages } from "./search";
 import { countEmbedded, countSections, dropUnused, estimateMissing, keepModels, lastModel, VectorTable } from "./vectors";
@@ -32,6 +33,7 @@ export class EngineCore {
   private embedding: { stop: AbortController; done: Promise<void> } | null = null;
   private table: VectorTable | null = null;
   private queries = new Map<string, number[]>();
+  private reranker: Reranker | null = null;
   private counts: Pick<IndexStatus, "notes" | "sections" | "embedded" | "updatedAt"> | null = null;
   private progress: { done: number; total: number } | null = null;
   private failed: string[] = [];
@@ -50,8 +52,12 @@ export class EngineCore {
   }
 
   async configure(next: EngineConfig): Promise<void> {
-    const before = this.config.embedding;
+    const before = this.config;
     this.config = structuredClone(next);
+    if (JSON.stringify(before.rerank ?? null) !== JSON.stringify(next.rerank ?? null)) {
+      this.reranker?.stop();
+      this.reranker = this.config.rerank ? new Reranker(this.config.rerank) : null;
+    }
     try {
       // out of the index at once, not at the next sync
       const leftOut = rows<[number, string]>(this.db, "select id, path from note").filter(([, p]) => isLeftOut(p, next.excluded));
@@ -59,7 +65,7 @@ export class EngineCore {
         this.db.transaction(() => removeNotes(this.db, leftOut.map(([id]) => id)));
         this.indexChanged();
       }
-      if (JSON.stringify(before) !== JSON.stringify(next.embedding)) await this.embeddingChanged();
+      if (JSON.stringify(before.embedding) !== JSON.stringify(next.embedding)) await this.embeddingChanged();
     } catch (err) {
       this.mustBeOpen();
       this.indexFailed(err);
@@ -211,17 +217,36 @@ export class EngineCore {
 
   // ---- questions ------------------------------------------------------------
 
-  async search(query: string, opts: { filters?: Filters; limit?: number; mode?: "auto" | "keyword" } = {}): Promise<SectionHit[]> {
+  async search(
+    query: string,
+    opts: { filters?: Filters; limit?: number; mode?: "auto" | "keyword"; rerank?: boolean } = {},
+  ): Promise<SectionHit[]> {
     const text = query.trim();
     if (!text) return [];
     const limit = Math.max(1, Math.floor(opts.limit ?? 10));
+    const model = this.config.embedding?.model;
     const vector = opts.mode === "keyword" ? null : await this.embedQuery(text);
-    this.mustBeOpen();
-    const candidates = Math.max(200, limit * 5);
-    const keyword = keywordSearch(this.db, text, opts.filters, candidates);
-    // settings may have changed while the question was being embedded
-    const meaning = vector ? (this.vectors()?.search(vector, opts.filters, candidates) ?? []) : [];
-    return mergeHits(this.db, keyword, meaning, limit);
+    // looked up again after every wait, since settings and notes may have changed meanwhile
+    const find = (most: number) => {
+      this.mustBeOpen();
+      const candidates = Math.max(200, most * 5);
+      const keyword = keywordSearch(this.db, text, opts.filters, candidates);
+      const sameModel = this.config.embedding?.model === model;
+      const meaning = vector && sameModel ? (this.vectors()?.search(vector, opts.filters, candidates) ?? []) : [];
+      // a folder that was just left out can still be in an index that couldn't be changed
+      return mergeHits(this.db, keyword, meaning, most).filter((h) => !isLeftOut(h.path, this.config.excluded));
+    };
+
+    const reranker = opts.rerank ? this.reranker : null;
+    if (!reranker || reranker.problem) return find(limit);
+    const most = Math.max(limit, RERANKED);
+    const places = await reranker.places(text, rerankTexts(this.db, find(most).slice(0, RERANKED)));
+    const hits = find(most);
+    if (this.reranker === reranker) {
+      if (reranker.problem) this.report();
+      if (places) return inOrder(hits, rerankTexts(this.db, hits), places).slice(0, limit);
+    }
+    return hits.slice(0, limit);
   }
 
   async findExact(text: string, filters?: Filters): Promise<ExactResult> {
@@ -310,7 +335,8 @@ export class EngineCore {
   }
 
   private statusNow(): IndexStatus {
-    const base = { ...this.current(), failed: this.failed };
+    const rerankProblem = this.reranker?.problem;
+    const base = { ...this.current(), failed: this.failed, ...(rerankProblem && { rerankProblem }) };
     if (this.progress) return { state: "indexing", ...base, ...this.progress };
     const problem = this.indexTrouble ?? (this.embedding ? null : this.embedTrouble);
     if (problem) return { state: "error", ...base, ...problem };
@@ -330,5 +356,6 @@ export class EngineCore {
   close(): void {
     this.closed = true;
     this.embedding?.stop.abort();
+    this.reranker?.stop();
   }
 }

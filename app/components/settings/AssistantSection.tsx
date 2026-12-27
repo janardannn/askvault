@@ -9,6 +9,7 @@ import {
   type AgentConfig,
   type AgentPreset,
 } from "@/lib/agent-config";
+import { useSettings } from "@/lib/settings";
 import { fmtTokens, type CtxUsage } from "@/lib/usage";
 import { fillTone } from "../ContextRing";
 
@@ -25,6 +26,7 @@ const toggle = (id: string) =>
 export function AssistantSection({ usage }: { usage: CtxUsage }) {
   const config = useAgentConfig();
 
+  const { space } = useSettings().chat;
   const { pct, used, budget, window: win } = usage;
 
   const pills = (presets: AgentPreset[]) => (
@@ -61,7 +63,7 @@ export function AssistantSection({ usage }: { usage: CtxUsage }) {
           </span>
         </div>
         <p className="agent-ctx-note muted">
-          The model can hold {fmtTokens(win)} tokens. When the space fills up, the
+          The model can hold {fmtTokens(win)} tokens{space > 0 && `, and you chose to send at most ${fmtTokens(space)}`}. When the space fills up, the
           oldest messages are left out of what it sees. Your chat on screen stays whole.
         </p>
       </section>

@@ -121,6 +121,57 @@ test("a chat saved by an earlier version still opens, shows its steps and contin
   await eventually(async () => (await listChats()).find((c) => c.id === "old")!.messages.length === 4);
 });
 
+const footer = (usage: object) => ({
+  ...old, id: "paid", title: "A paid chat",
+  messages: [old.messages[0], { id: "a1", role: "assistant", metadata: { usage }, parts: [{ type: "text", text: "Here." }] }] as unknown as UIMessage[],
+});
+const footerOf = async (usage: object) => {
+  await resetApp();
+  stubOpenRouter(MODELS, () => sse("ok"));
+  await putChat(footer(usage));
+  await openApp();
+  await press(/^A paid chat/, $(".sidebar")!);
+  return until(() => $(".foot-meta"));
+};
+
+test("an answer says how much of its input was reused, next to what it cost", async () => {
+  const line = await footerOf({ input: 13_500, output: 90, cost: 0.034, cached: 8400 });
+  expect(line.textContent).toContain("$0.0362% reused"); // two parts, side by side
+  expect([...line.querySelectorAll("span")].find((e) => e.textContent === "62% reused")!.title).toBe(
+    "8,400 of 13,500 tokens were still held by the provider from the step before, and cost less.",
+  );
+  expect((await footerOf({ input: 13_500, output: 90, cost: 0.034 })).textContent).not.toContain("reused");
+  const free = (await footerOf({ input: 13_500, output: 90, cost: 0, cached: 8400 })).textContent;
+  expect(free).toContain("free");
+  expect(free).not.toContain("reused");
+});
+
+test("a quote that isn't in what was read gets a warning that opens a list, and the answer stays as it is", async () => {
+  const [real, made] = ["We picked SQLite on the device and sync later", "We will move the whole harbour to Lisbon"];
+  const text = `You wrote "${real}" and "${made}" (${HARBOUR}).`;
+  searching("SQLite autumn", text);
+  await openApp();
+  await ask("why sqlite?");
+  const warning = await until(() => $<HTMLDetailsElement>("details.quote-check"));
+  const summary = warning.querySelector("summary")!;
+  expect(summary.textContent).toContain("1 quote isn't in the notes this answer read");
+  expect(warning.open).toBe(false);
+  summary.click();
+  expect(warning.open).toBe(true);
+  expect([...warning.querySelectorAll("li")].map((li) => li.textContent)).toEqual([`“${made}”`]);
+  expect(answers()[0].textContent).toBe(text);
+  await until(() => $("[aria-live=polite]")?.textContent === "Answer ready. 1 quote isn't in the notes this answer read");
+});
+
+test("quotes that are in the notes get no warning, and none is given before the answer is finished", async () => {
+  searching("SQLite autumn", `You wrote "We picked SQLite on the device and sync later" (${HARBOUR}).`);
+  await openApp();
+  await ask("why sqlite?");
+  await until(() => $(".msg-foot"));
+  await until(() => $("[aria-live=polite]")?.textContent === "Answer ready");
+  expect($(".quote-check")).toBeNull();
+});
+
 test("leaving a chat while it is being answered doesn't cut the answer off", async () => {
   let finish = () => {};
   const wait = new Promise<void>((r) => (finish = r));

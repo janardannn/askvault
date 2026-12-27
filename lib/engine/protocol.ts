@@ -77,6 +77,8 @@ export interface IndexStatus {
   done?: number;
   total?: number;
   message?: string; // written for the user
+  /** Why the second model isn't putting matches in order right now, written for the user. Search itself works. */
+  rerankProblem?: string;
   /** What an error is about, so the interface can offer the step that helps. */
   problem?: "folder" | "key" | "credit" | "provider" | "network" | "other";
   updatedAt: number | null;
@@ -92,6 +94,14 @@ export interface EngineConfig {
     providers: string[];
     allowTraining: boolean;
   } | null;
+  /** A second model that puts the best matches of a search first. Null or missing keeps the engine's own order. */
+  rerank?: {
+    apiKey: string;
+    model: string;
+    /** The companies the user agreed to. No other may receive anything. */
+    providers: string[];
+    allowTraining: boolean;
+  } | null;
 }
 
 export interface Engine {
@@ -104,7 +114,7 @@ export interface Engine {
   /** Move the engine from another tab to this one. */
   takeOver(): Promise<IndexStatus>;
 
-  search(query: string, opts?: { filters?: Filters; limit?: number; mode?: "auto" | "keyword" }): Promise<SectionHit[]>;
+  search(query: string, opts?: { filters?: Filters; limit?: number; mode?: "auto" | "keyword"; rerank?: boolean }): Promise<SectionHit[]>;
   findExact(text: string, filters?: Filters): Promise<ExactResult>;
   listNotes(query?: ListQuery): Promise<NoteList>;
   /** The live file, not the index. `heading` narrows it to that section. */
@@ -124,5 +134,6 @@ export interface MessageMeta {
   createdAt: string;
   model?: string;
   vaultId?: string; // whose notes the tools looked at
-  usage?: { input: number; output: number; cost: number | null }; // cost in US dollars
+  /** `cached` is the part of `input` the provider still had from an earlier request. `cost` is in US dollars. */
+  usage?: { input: number; output: number; cost: number | null; cached?: number };
 }

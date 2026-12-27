@@ -38,6 +38,9 @@ export interface CatalogModel {
   expiresAt: string | null;
   free: boolean;
   tier: Tier;
+  // missing in lists saved by an earlier version, which means no
+  fixedForm?: boolean; // can be held to a JSON schema
+  paidStorage?: boolean; // charges extra for keeping what it read, to reuse it
 }
 
 export interface Uptime {
@@ -101,6 +104,8 @@ export function parseCatalog(raw: any[]): CatalogModel[] {
       expiresAt: m.expiration_date ?? null,
       free: inCost === 0 && outCost === 0,
       tier: tierFor(inCost, outCost),
+      fixedForm: !!m.supported_parameters?.includes?.("structured_outputs"),
+      paidStorage: (perMillion(m.pricing?.input_cache_write) ?? 0) > 0,
     });
   }
   return out;

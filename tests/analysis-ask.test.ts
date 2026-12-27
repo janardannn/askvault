@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { openRouterAsk, problemWith, Unfinished } from "@/lib/analysis/ask";
+import { FormRefused, openRouterAsk, problemWith, Unfinished, type AskRequest } from "@/lib/analysis/ask";
 import { tokensOf } from "@/lib/analysis/plan";
-import { httpError } from "./analysis-fakes";
+import { httpError, loadModels } from "./analysis-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 afterEach(() => {
@@ -204,4 +204,102 @@ test("a problem with the model itself is marked, so another model can be used to
 
 test("the wait OpenRouter asks for is used", () => {
   expect(problemWith(httpError(429, "Rate limited", { "retry-after": "7" }), "a/b").wait).toBe(7000);
+});
+
+// ---- answers in a fixed form ------------------------------------------------
+
+const schema = { type: "object", properties: { findings: { type: "array", items: { type: "string" } } }, required: ["findings"], additionalProperties: false };
+let made = 0;
+/** What a model refuses is remembered for as long as the app is open, so every test takes a new one. */
+async function strictModel(): Promise<AskRequest> {
+  const model = `a/strict-${made++}`;
+  await loadModels({ id: model, fixedForm: true }, { id: "a/loose" });
+  return { ...request, model, schema };
+}
+const fine = [said('{"findings": []}'), end({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, cost: 0.004 })];
+
+test("a model that can be held to a form is, and the others are asked as before", async () => {
+  const strict = await strictModel();
+  const sent = streaming(fine);
+  expect(await ask(strict)).toEqual({ text: '{"findings": []}', input: 10, output: 2, cost: 0.004, truncated: false });
+  await ask({ ...strict, schema: undefined });
+  await ask({ ...strict, model: "a/loose" });
+  await ask({ ...strict, model: "a/unknown" });
+  expect(sent[0].body.response_format).toEqual({ type: "json_schema", json_schema: { name: "answer", strict: true, schema } });
+  // asking for providers that support it could leave none that promises not to train
+  expect(sent[0].body.provider).toEqual({ data_collection: "deny" });
+  for (const { body } of sent.slice(1)) expect(body).not.toHaveProperty("response_format");
+});
+
+const refusals: [number, string][] = [
+  [400, "Invalid schema for response_format 'answer'"],
+  [400, "Provider returned error"],
+  [404, "No endpoints found that support the requested parameters"],
+  [422, "Unprocessable entity"],
+];
+test.each(refusals)("after a refusal (%i %s) the same model is asked without the form from then on", async (status, message) => {
+  const strict = await strictModel();
+  refusing(status, message);
+  expect(await failure(ask(strict))).toBeInstanceOf(FormRefused);
+  const sent = streaming(fine);
+  expect((await ask(strict)).text).toBe('{"findings": []}');
+  // also after the workspace was opened again
+  await openRouterAsk({ getApiKey: () => "key-for-tests", allowTraining: () => false })(strict);
+  for (const { body } of sent) expect(body).not.toHaveProperty("response_format");
+
+  // refused again without it, so that is what's wrong
+  refusing(status, message);
+  const err = await failure(ask(strict));
+  expect(err).not.toBeInstanceOf(FormRefused);
+  expect(err.statusCode).toBe(status);
+});
+
+test("a refusal that comes as the first words of the answer counts too, but not one in the middle", async () => {
+  const no = { id: "x", error: { code: 400, message: "Invalid schema" }, choices: [] };
+  const strict = await strictModel();
+  streaming([no]);
+  expect(await failure(ask(strict))).toBeInstanceOf(FormRefused);
+  const other = await strictModel();
+  streaming([said("It went up"), no]);
+  expect(await failure(ask(other))).toBeInstanceOf(Unfinished);
+});
+
+test.each<[number, string]>([
+  [404, "No endpoints found matching your data policy"],
+  [400, "Insufficient credits"],
+  [400, "Invalid API key"],
+  [400, "This endpoint's maximum context length is 8192 tokens"],
+  [400, "prompt is too long: 210000 tokens > 200000 maximum"],
+  [401, "No auth credentials found"],
+  [402, "This request requires more credits"],
+  [403, "Input was flagged by moderation"],
+  [429, "Rate limit exceeded"],
+  [502, "Provider returned error"],
+])("a refusal for another reason (%i %s) is reported as it is, and the form stays", async (status, message) => {
+  const strict = await strictModel();
+  refusing(status, message);
+  const err = await failure(ask(strict));
+  expect(err.statusCode).toBe(status);
+  const sent = streaming(fine);
+  await ask(strict);
+  expect(sent[0].body.response_format.type).toBe("json_schema");
+});
+
+// ---- not paying to keep what is sent once -----------------------------------
+
+test("OpenAI models that charge for keeping a prompt are told not to, and nobody is asked to keep one", async () => {
+  const priced = { prompt: "0.000001", completion: "0.000002", storing: "0.00000125" };
+  await loadModels(
+    { id: "openai/new", ...priced }, { id: "openai/old", ...priced, storing: undefined }, { id: "openai/zero", ...priced, storing: "0" },
+    { id: "anthropic/claude", ...priced }, { id: "google/gemini", ...priced }, { id: "qwen/qwen3.6-plus", ...priced }, { id: "other/openai", ...priced },
+  );
+  const sent = streaming(fine);
+  for (const model of ["openai/new", "openai/old", "openai/zero", "openai/unknown", "anthropic/claude", "google/gemini", "qwen/qwen3.6-plus", "other/openai"])
+    await ask({ ...request, model });
+  for (const { body } of sent.slice(0, 1)) expect(body.prompt_cache_options).toEqual({ mode: "explicit" });
+  for (const { body } of sent.slice(1)) expect(body).not.toHaveProperty("prompt_cache_options");
+  for (const { body } of sent) {
+    expect(JSON.stringify(body)).not.toContain("cache_control");
+    expect(body).not.toHaveProperty("session_id");
+  }
 });

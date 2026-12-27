@@ -17,11 +17,11 @@ export function estimateTokens(text: string): number {
 }
 
 function msgTokens(m: any): number {
-  const content =
-    typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "");
-  return estimateTokens(content) + 4; // small per-message overhead
+  // a step's reasoning is also attached to several of its parts, but the model reads it once
+  const parts = Array.isArray(m?.content) ? m.content.map(({ providerOptions: _, ...part }: any) => part) : m?.content;
+  return estimateTokens(typeof parts === "string" ? parts : JSON.stringify(parts ?? "")) + 4; // small per-message overhead
 }
-const sizeOf = (ms: any[]) => ms.reduce((a, m) => a + msgTokens(m), 0);
+const total = (sizes: number[]) => sizes.reduce((a, n) => a + n, 0);
 
 /** Context length for a model (fallback 32000). */
 export async function getContextLength(modelId: string): Promise<number> {
@@ -34,61 +34,66 @@ export function cachedContextLength(modelId: string): number {
   return findModel(modelId)?.context ?? FALLBACK_CONTEXT;
 }
 
-/** Leave room for tools + the response. */
-export function budgetFor(contextLength: number): number {
-  return Math.max(3000, Math.floor(contextLength * 0.65) - 1500);
+/** Leave room for tools + the response. `most` is the person's own limit, or 0 for none. */
+export function budgetFor(contextLength: number, most = 0): number {
+  return Math.min(most || Infinity, Math.max(3000, Math.floor(contextLength * 0.65) - 1500));
+}
+
+/** Room is made this much of the budget at a time. */
+const JUMP = 1 / 4;
+
+export interface Fitted {
+  messages: any[];
+  dropped: number; // how many messages from the start were left out
+  tokens: number; // what is left, roughly
 }
 
 /**
- * Drop the oldest whole turns (a turn starts at a user message) until the rest
- * fits. Whole turns keep every tool call next to its result. The latest turn is
- * always kept.
+ * Leaves out the oldest part of a conversation that doesn't fit. Whole turns go
+ * first (a turn starts at a user message), then the older tool results of the
+ * turn where that is enough, so every tool call keeps a result. The latest turn
+ * always stays, and so does its newest result, since the model is about to use it.
+ *
+ * What a provider has read before is only cheaper when a request starts exactly
+ * like the last one. That is why room is made in jumps: until the next jump, the
+ * same things stay out.
  */
-export function compactModelMessages(
-  messages: any[],
-  budget: number,
-): { messages: any[]; dropped: number } {
-  if (!Array.isArray(messages) || sizeOf(messages) <= budget)
-    return { messages, dropped: 0 };
+export function fitToBudget(messages: any[], budget: number): Fitted {
+  const sizes = messages.map(msgTokens);
+  const tokens = total(sizes);
+  if (tokens <= budget) return { messages, dropped: 0, tokens };
 
-  const turns: any[][] = [];
-  for (const m of messages) {
-    if (m.role === "user" || turns.length === 0) turns.push([]);
-    turns[turns.length - 1].push(m);
+  const jump = budget * JUMP;
+  const goal = Math.ceil((tokens - budget) / jump) * jump;
+  const out = [...messages];
+  let saved = 0;
+  let start = 0; // of the oldest turn that is still here
+  while (saved < goal) {
+    const next = messages.findIndex((m, i) => i > start && m.role === "user");
+    const end = next < 0 ? messages.length : next;
+    const results = messages.flatMap((m, i) => (m.role === "tool" && i >= start && i < end ? [i] : []));
+    if (next < 0) results.pop();
+    const shorter = results
+      .map((i) => ({ i, message: cleared(messages[i]) }))
+      .map((r) => ({ ...r, saves: sizes[r.i] - msgTokens(r.message) }))
+      .filter((r) => r.saves > 0);
+    if (next < 0 || saved + total(shorter.map((r) => r.saves)) >= goal) {
+      for (const { i, message, saves } of shorter) {
+        if (saved >= goal) break;
+        out[i] = message;
+        saved += saves;
+      }
+      break;
+    }
+    saved += total(sizes.slice(start, end));
+    start = end;
   }
-  const kept: any[][] = [];
-  let used = 0;
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const size = sizeOf(turns[i]);
-    if (kept.length > 0 && used + size > budget) break;
-    kept.unshift(turns[i]);
-    used += size;
-  }
-  const out = kept.flat();
-  return { messages: out, dropped: messages.length - out.length };
+  return { messages: out.slice(start), dropped: start, tokens: tokens - saved };
 }
 
-/**
- * Same, then clear older tool results if one long turn is still too big. The
- * newest result always stays, since the model is about to use it.
- */
-export function fitToBudget(
-  messages: any[],
-  budget: number,
-): { messages: any[]; dropped: number } {
-  const { messages: kept, dropped } = compactModelMessages(messages, budget);
-  if (sizeOf(kept) <= budget) return { messages: kept, dropped };
-
-  const out = [...kept];
-  const tools = out.flatMap((m, i) => (m.role === "tool" ? [i] : [])).slice(0, -1);
-  for (const i of tools) {
-    if (sizeOf(out) <= budget) break;
-    out[i] = {
-      ...out[i],
-      content: out[i].content.map((p: any) =>
-        p.type === "tool-result" ? { ...p, output: { type: "text", value: TRIMMED } } : p,
-      ),
-    };
-  }
-  return { messages: out, dropped };
-}
+const cleared = (m: any) => ({
+  ...m,
+  content: m.content.map((p: any) =>
+    p.type === "tool-result" ? { ...p, output: { type: "text", value: TRIMMED } } : p,
+  ),
+});

@@ -14,7 +14,7 @@ export function ModelsSection({ modelPref, onModel }: { modelPref: string; onMod
         <strong>Model for answers and analyses</strong>
         <ModelSwitcher value={modelPref} onChange={onModel} block />
       </div>
-      <Row title="Allow providers that may train on my notes" hint="Off is safer. Some free models only work with this on. It covers answers, analyses and search by meaning.">
+      <Row title="Allow providers that may train on my notes" hint="Off is safer. Some free models only work with this on. It covers answers, analyses, search by meaning and putting the best matches first.">
         <Toggle on={allowTraining} label="Allow providers that may train on my notes" onChange={(on) => saveSettings({ allowTraining: on })} />
       </Row>
     </>

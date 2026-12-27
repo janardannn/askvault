@@ -66,7 +66,7 @@ export async function modernTools<T>(messages: T[], tools: ToolSet): Promise<T[]
 
 async function fits(part: any, tools: ToolSet): Promise<boolean> {
   const tool = tools[part.type.slice(5)];
-  if (!tool) return false;
+  if (!tool) return part.state === "output-error"; // the model made it up, and was told so
   if (part.state === "output-error") return true;
   const checked = await asSchema(tool.inputSchema).validate?.(part.input);
   return checked?.success !== false;

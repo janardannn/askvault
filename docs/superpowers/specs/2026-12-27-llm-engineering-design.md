@@ -27,16 +27,26 @@ Anthropic's figures come from its own tests, with context written by a model. Th
    - Each chat sends a random `session_id`, so OpenRouter keeps using the company that already holds the conversation. It must not be derived from the vault or its name.
    - Claude models also need `cache_control: { type: "ephemeral" }` on the request. Qwen models that support it need the mark on the last message. Others cache by themselves.
    - What was already sent must not change between steps. Trimming therefore happens in jumps of a quarter of the budget instead of a little at every step.
-   - Thorough mode reads each note once, so there is nothing to reuse. GPT-5.6 and later charge 25% extra to store a prompt, so those requests switch storing off (`prompt_cache_options: { mode: "explicit" }`).
+   - Thorough mode reads each note once, so there is nothing to reuse. GPT-5.6 and later charge 25% extra to store a prompt, so those requests switch storing off (`prompt_cache_options: { mode: "explicit" }`). The catalogue tells which models those are: OpenAI models with a price for writing to the cache.
 2. **Show it.** The cost line of an answer says how much of its input was reused.
 3. **Note name in the embedded text.** The title goes in front of the heading trail unless it is already there. Not the folder: moving a folder would re-send everything in it. This ships with the first release, because changing it later makes people pay to send their notes again.
 4. **Fixed form for findings.** Thorough mode sends a JSON schema when the catalogue says the model supports `structured_outputs`. A refusal of the schema falls back to today's plain request once and is remembered for the run. The current parser stays, since not every provider keeps to a schema.
-5. **Reranking, off by default.** With search by meaning on, a second model can reorder the best 40 sections.
+5. **Reranking, off by default.** A second model can reorder the best 40 sections. It works with or without search by meaning. Without it, people who don't want to send their whole vault still get better matches for the few sections a question touches.
    - It sends parts of notes to a company, so it needs its own yes that names the companies, and requests are limited to those (`provider.only`, `data_collection`).
    - Left-out folders and filters apply before anything is sent.
    - It gets one try and a short time limit. If it fails, the order stays as it was.
 6. **Quote check in chat.** Quotations in an answer are compared with what the tools returned in that chat, using the check Thorough mode already has. One that isn't there is marked, not removed.
 7. **Measuring.** `npm run eval` adds mean reciprocal rank, questions that only the note's name can answer, and a column with reranking. Keyword search gets a minimum score in the normal tests.
+8. **Choices under Settings, Advanced.** They count from the next question, and only in chats. Anything that is changed in the middle of a chat makes one request cost its full price.
+
+   | Choice | Values | Usual |
+   |---|---|---|
+   | Reuse text that was already sent | Off, Standard, Longer | Standard |
+   | Steps per answer | 8, 16, 32 | 16 |
+   | Sections per search | 4, 8, 16 | 8 |
+   | Most text sent at once | 16k, 64k, all the model can hold | all it can hold |
+
+   What a provider offers for the first one differs, so the screen says what it means for the chosen model: Claude holds text for 5 minutes or 1 hour, OpenAI from GPT-5.6 on for 30 minutes or 12 hours, Alibaba's Qwen for 5 minutes. Others decide for themselves. "Off" also stops sending the chat's id.
 
 ## Left out, and why
 

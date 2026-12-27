@@ -40,7 +40,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 
 /** Metadata for one answer. A turn can take many calls, so usage is a running total. */
 function stamp(model: string, vaultId: string) {
-  const usage = { input: 0, output: 0, cost: null as number | null };
+  const usage: NonNullable<MessageMeta["usage"]> = { input: 0, output: 0, cost: null };
   return ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
     if (part.type === "start") return { createdAt: new Date().toISOString(), model, vaultId };
     if (part.type !== "finish-step") return undefined;
@@ -48,6 +48,9 @@ function stamp(model: string, vaultId: string) {
     usage.output += part.usage?.outputTokens ?? 0;
     const cost = part.providerMetadata?.openrouter?.usage?.cost;
     if (typeof cost === "number") usage.cost = (usage.cost ?? 0) + cost;
+    // the raw count, since the SDK's own says 0 when nothing was reported
+    const cached = part.usage?.raw?.prompt_tokens_details?.cached_tokens;
+    if (typeof cached === "number") usage.cached = (usage.cached ?? 0) + cached;
     // sent after every step, so an answer that is stopped still has its cost
     return { usage: { ...usage } };
   };
@@ -55,6 +58,6 @@ function stamp(model: string, vaultId: string) {
 
 interface StreamPart {
   type: string;
-  usage?: { inputTokens?: number; outputTokens?: number };
+  usage?: { inputTokens?: number; outputTokens?: number; raw?: { prompt_tokens_details?: { cached_tokens?: unknown } } };
   providerMetadata?: { openrouter?: { usage?: { cost?: number } } };
 }

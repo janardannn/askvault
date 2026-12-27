@@ -49,6 +49,27 @@ export function stubEmbeddings(answer?: (body: any, n: number) => Response | nul
 }
 export const sentTexts = (calls: any[]): string[] => calls.flatMap((c) => c.body.input);
 
+export const RERANK: NonNullable<EngineConfig["rerank"]> = { apiKey: "test", model: "fake/rerank", providers: ["judge"], allowTraining: false };
+
+/** What a rerank model sends back: places in the list it got, best first. */
+export const ranking = (...order: number[]) =>
+  Response.json({ results: order.map((index, i) => ({ index, relevance_score: 1 / (i + 1), document: { text: "" } })) });
+
+/** Answers rerank calls and records them; everything else goes on to the `fetch` that was there. Turns the order around unless told otherwise. */
+export function stubRerank(answer?: (body: any, n: number, signal: AbortSignal) => Response | Promise<Response>) {
+  const calls: any[] = [];
+  const rest = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    if (!String(url).endsWith("/rerank")) return rest(url, init);
+    if (init.signal?.aborted) throw init.signal.reason;
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(url), method: init.method, headers: init.headers, body });
+    if (answer) return answer(body, calls.length, init.signal);
+    return ranking(...body.documents.map((_: string, i: number) => i).reverse());
+  });
+  return calls;
+}
+
 // ---- tabs of one browser ----------------------------------------------------
 
 /** The parts of Chrome's lock manager the engine uses. */

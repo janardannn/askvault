@@ -72,11 +72,13 @@ export function useChatSession(opts: SessionOptions) {
     () =>
       createVaultTransport({
         apiKey,
+        chatId: id,
         engine: workspace.engine,
         getModel: () => live.current.model,
         getFilters: () => asked.current,
         getExtra: () => live.current.extra,
         allowTraining: () => getSettings().allowTraining,
+        getOptions: () => getSettings().chat,
         vaultId: workspace.vaultId,
         getLeftOut: () => excludedIn(getSettings(), workspace.vaultId),
         getLeftOutAnywhere: () => excludedAnywhere(getSettings()),
@@ -91,7 +93,7 @@ export function useChatSession(opts: SessionOptions) {
           return err instanceof Error ? err.message : String(err);
         },
       }),
-    [apiKey, workspace, setEvents],
+    [apiKey, id, workspace, setEvents],
   );
 
   const persist = useCallback(

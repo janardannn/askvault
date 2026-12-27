@@ -28,6 +28,18 @@
 .msg-scope { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .msg-scope .icon { color: var(--accent-soft); }
 
+/* ---- quotes that couldn't be found ---- */
+.quote-check { margin-top: 9px; font-size: 13px; }
+.quote-check summary { display: flex; align-items: flex-start; gap: 8px; width: fit-content; max-width: 100%; margin-left: -8px; padding: 4px 8px; border-radius: 7px; color: var(--warn); }
+.quote-check summary:hover { background: var(--hover); }
+.quote-check summary .icon { margin-top: 3px; }
+.quote-check-more { color: var(--accent-soft); white-space: nowrap; }
+.quote-check[open] .quote-check-more { display: none; }
+.quote-check p { margin: 4px 0 0 22px; color: var(--muted); }
+.quote-check ul { max-height: 220px; margin: 7px 0 2px 22px; padding: 0; overflow-y: auto; list-style: none; overflow-wrap: anywhere; }
+.quote-check li { padding-left: 10px; border-left: 2px solid var(--border-strong); }
+.quote-check li + li { margin-top: 7px; }
+
 .msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 11px -9px 0; padding-top: 7px; border-top: 1px solid var(--border-subtle); }
 .foot-btn {
   display: inline-flex;

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { embeddingCost, EMBEDDING_MODELS } from "@/app/lib/embedding-models";
-import { chatCost } from "@/app/lib/cost";
+import { chatCost, reusedPart } from "@/app/lib/cost";
 import { fetchCompanies } from "@/app/lib/companies";
 import { anyOf, plural, money } from "@/app/lib/format";
 import { buildNoteIndex, findMentions } from "@/app/lib/note-index";
@@ -90,6 +90,22 @@ test("a chat's cost adds up, and says when part of it is unknown", () => {
   const msg = (cost: number | null | undefined) => ({ role: "assistant", metadata: cost === undefined ? {} : { usage: { input: 100, output: 10, cost } } });
   expect(chatCost([msg(0.02), msg(0.03), { role: "user" }] as any)).toMatchObject({ cost: 0.05, input: 200, output: 20, answers: 2, unknown: 0 });
   expect(chatCost([msg(0.02), msg(null), msg(undefined)] as any)).toMatchObject({ cost: 0.02, unknown: 2 });
+});
+
+test("what caching saved is said only where it saved money", () => {
+  const usage = (over: object) => ({ input: 13_500, output: 90, cost: 0.02, cached: 8400, ...over });
+  expect(reusedPart(usage({}))).toEqual({
+    text: "62% reused",
+    title: "8,400 of 13,500 tokens were still held by the provider from the step before, and cost less.",
+  });
+  expect(reusedPart(usage({ cached: 20 }))?.text).toBe("1% reused"); // never "0%"
+  expect(reusedPart(usage({ cached: 13_490 }))?.text).toBe("99% reused"); // never more than was
+  expect(reusedPart(usage({ cached: 99_999 }))?.title).toContain("13,500 of 13,500");
+  for (const nothing of [{ cached: 0 }, { cached: undefined }, { cached: -5 }, { cost: 0 }, { cost: null }, { input: 0 }]) expect(reusedPart(usage(nothing))).toBeNull();
+  expect(reusedPart(undefined)).toBeNull();
+
+  const answered = (over: object) => ({ role: "assistant", metadata: { usage: usage(over) } });
+  expect(chatCost([answered({}), answered({ cached: 600 }), answered({ cached: undefined }), answered({ cost: 0 }), { role: "user" }])).toMatchObject({ cached: 9000, input: 54_000 });
 });
 
 test("numbers and money are written for people", () => {

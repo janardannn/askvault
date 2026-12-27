@@ -686,6 +686,40 @@ Three hours without help. We argued, anchored, ate soup, made up and came home b
 ## For the exam
 Rules of the road, lights at night, fire on board, and the knots with your eyes closed. Bring your own life jacket and a pencil.
 `,
+
+  // ---- notes that only make sense with their name ---------------------------------------------
+  "Home/Smoke alarm.md": `---
+created: 2025-02-01
+---
+Twist left to take it down. A nine volt goes in, flat side first. Hold the middle for ten seconds until it chirps twice.
+
+Done in February, so again next winter.
+`,
+  "Money/Car insurance.md": `---
+created: 2025-02-08
+---
+We chose the second option: 41 a month, the first 300 is for us. Both of our names are on it. It ends on 1 October, and they want to hear from us a month ahead.
+`,
+  "Travel/Camping gear.md": `---
+created: 2025-04-19
+---
+Two are still at Pim's. The rest is in the blue crate under the stairs. Check the zip before we leave, it stuck last time.
+`,
+  "Health/Hay fever.md": `---
+created: 2025-04-26
+---
+One in the morning, from the middle of April until July. The ones from the supermarket work just as well and cost a third. Not together with grapefruit.
+`,
+  "Home/Bicycle lock.md": `---
+created: 2025-03-15
+---
+Start at the white mark. Right to 14, left past it to 32, right to 7. Pull hard, it sticks when it is cold.
+`,
+  "Work/New laptop.md": `---
+created: 2025-01-20
+---
+The grey one, 16 inch. Ordered on the 3rd, and Tobias signs for it. The old one goes back to the office in the same box.
+`,
 };
 
 export default notes;

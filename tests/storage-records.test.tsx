@@ -39,7 +39,7 @@ const LATEST = {
         done("related_notes", { path: "Work/a.md" }, [{ path: "b.md", title: "b", why: "links to" }]),
         { type: "text", text: "The blue one (Work/a.md:4).", state: "done" },
       ],
-      { createdAt: "2026-12-27T10:00:05.000Z", model: "a/b", usage: { input: 10, output: 5, cost: 0.02 } },
+      { createdAt: "2026-12-27T10:00:05.000Z", model: "a/b", usage: { input: 10, output: 5, cost: 0.02, cached: 6 } },
     ),
   ),
   editedAt: 120,
@@ -174,6 +174,12 @@ test.each([
   const bad = withMessages(question(), message);
   expect(checkChat(bad)).toBeNull();
   expect(isSound({ kind: "chat", id: bad.id, at: 100, data: bad })).toBe(false);
+});
+
+test("how much of an answer's input was reused may be missing, but has to be a number", () => {
+  const using = (cached?: unknown) => withMessages(question(), answer([{ type: "text", text: "ok" }], { usage: { input: 10, output: 5, cost: 0.02, ...(cached === undefined ? {} : { cached }) } }));
+  for (const fine of [undefined, 0, 6]) expect(checkChat(using(fine))).not.toBeNull();
+  for (const odd of [null, "6", true, [], {}, [6]]) expect(checkChat(using(odd)), JSON.stringify(odd)).toBeNull();
 });
 
 test("things that aren't chats are refused quietly", () => {

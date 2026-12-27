@@ -2,8 +2,10 @@
 
 import { memo, useMemo, useState } from "react";
 import type { UIMessage } from "ai";
+import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
 import { clock, fullTime, money, plural } from "@/app/lib/format";
+import { quotesNotFound } from "@/app/lib/quote-check";
 import { sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
 import { labelFor } from "@/lib/catalog";
@@ -16,6 +18,7 @@ import { CopyButton } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "./Markdown";
 import { LocateContext, useNoteIndex } from "./NoteLinks";
+import { QuoteCheck } from "./QuoteCheck";
 import { ToolSteps } from "./ToolSteps";
 
 export interface MessagesProps {
@@ -33,6 +36,7 @@ const textOf = (m: UIMessage) =>
   m.parts.map((p) => (p.type === "text" ? p.text : "")).filter(Boolean).join("\n\n").trim();
 /** "Projects, #harbour", or nothing when every note was searched. */
 const scopeOf = (question?: UIMessage) => filterChips(filtersOf(question)).map((c) => c.label).join(", ");
+const NO_QUOTES: string[] = [];
 const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool);
 
 /** The conversation, with markers and errors where they happened. */
@@ -51,6 +55,7 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
       );
   const question = lastQuestion(messages);
   const askedBy = (i: number) => lastQuestion(messages.slice(0, i));
+  const isLive = (m: UIMessage) => busy && m === last;
   const waiting = busy && !(last?.role === "assistant" && hasContent(last));
 
   return (
@@ -63,7 +68,8 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
           ) : hasContent(m) ? (
             <Answer
               message={m}
-              live={busy && m === last}
+              live={isLive(m)}
+              notFound={isLive(m) ? NO_QUOTES : quotesNotFound(messages, i)}
               selected={m.id === selected}
               onSources={onSources}
               scope={scopeOf(askedBy(i))}
@@ -154,6 +160,7 @@ function blocksOf(message: UIMessage): Block[] {
 const Answer = memo(function Answer({
   message,
   live,
+  notFound,
   selected,
   scope,
   question,
@@ -161,6 +168,7 @@ const Answer = memo(function Answer({
 }: {
   message: UIMessage;
   live: boolean;
+  notFound: string[]; // quotes that aren't in what was read
   selected: boolean;
   scope: string;
   question: UIMessage | null; // set on the last answer only
@@ -169,6 +177,7 @@ const Answer = memo(function Answer({
   const idx = useNoteIndex();
   const { draft } = useActions();
   const { model, createdAt, usage } = metaOf(message);
+  const reused = reusedPart(usage);
   const text = textOf(message);
   const blocks = blocksOf(message);
   const sources = useMemo(() => sourcesOf(message.parts, idx), [message, idx]);
@@ -194,6 +203,7 @@ const Answer = memo(function Answer({
             ),
           )}
         </LocateContext.Provider>
+        <QuoteCheck quotes={notFound} />
         {!live && (
           <footer className="msg-foot">
             {sources.length > 0 && (
@@ -216,6 +226,7 @@ const Answer = memo(function Answer({
             <span className="foot-meta">
               {model && <ModelName id={model} />}
               {typeof usage?.cost === "number" && <span title={`${usage.input} tokens in, ${usage.output} out`}>{usage.cost === 0 ? "free" : money(usage.cost)}</span>}
+              {reused && <span title={reused.title}>{reused.text}</span>}
               <Time iso={createdAt} />
             </span>
           </footer>

@@ -1,8 +1,8 @@
-/** Forty questions with the note or notes that answer them. Written before any tuning. */
+/** Questions with the note or notes that answer them. Written before any tuning. */
 
 import type { Filters } from "../lib/engine/protocol";
 
-export type Kind = "exact words" | "reworded" | "dates" | "links" | "no answer";
+export type Kind = "exact words" | "reworded" | "only its name" | "dates" | "links" | "no answer";
 
 export interface Question {
   kind: Kind;
@@ -42,6 +42,14 @@ export const questions: Question[] = [
   q("reworded", "Lending equipment between people who live nearby", ["Ideas/Neighbourhood tool library.md"]),
   q("reworded", "Vegan-friendly fast supper", ["Recipes/Weeknight peanut noodles.md"]),
   q("reworded", "Father recovering in hospital", ["Journal/2024-03-27.md", "Journal/2024-03-03.md"]),
+
+  // these notes never say what they are about: only the file's name does, in other words than the question
+  q("only its name", "How do I change the battery of the fire detector?", ["Home/Smoke alarm.md"]),
+  q("only its name", "Which vehicle policy did we pick?", ["Money/Car insurance.md"]),
+  q("only its name", "Where are the tent and the sleeping bags?", ["Travel/Camping gear.md"]),
+  q("only its name", "Which pills help against my pollen allergy?", ["Health/Hay fever.md"]),
+  q("only its name", "What is the combination for my bike chain?", ["Home/Bicycle lock.md"]),
+  q("only its name", "What computer am I getting from my employer?", ["Work/New laptop.md"]),
 
   q("dates", "What did I write in the first week of March 2024?", ["Journal/2024-03-03.md"], { filters: { after: "2024-03-01", before: "2024-03-07" } }),
   q("dates", "What happened in May 2024 with the payments?", ["Work/Harbor/Incident 2024-05-19.md"], { filters: { after: "2024-05-01", before: "2024-05-31" } }),

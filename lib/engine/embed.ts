@@ -1,7 +1,7 @@
 /**
  * Embeddings: turning text into numbers that sit close together when the
- * meaning does. This is the only file in the engine that uses the network, and
- * it is only called with a config the user agreed to.
+ * meaning does. Only this file and rerank.ts use the network, and they are only
+ * called with a config the user agreed to.
  */
 
 import { EngineError } from "./errors";

@@ -59,7 +59,7 @@ const metadata = z.looseObject({
   createdAt: text.nullish(),
   model: text.nullish(),
   vaultId: text.nullish(),
-  usage: z.looseObject({ input: number, output: number, cost: number.nullish() }).nullish(),
+  usage: z.looseObject({ input: number, output: number, cost: number.nullish(), cached: number.optional() }).nullish(),
   filters: filters.nullish(),
 });
 

@@ -2,15 +2,12 @@
  * Client-side estimate of how much of a model's context the current chat is
  * using — drives the navbar context ring.
  *
- * We estimate the tokens that would actually be SENT on the next turn, i.e.
- * AFTER the whole-turn sliding-window compaction in lib/context.ts. So the ring
- * reflects the model's real working view, not the full on-screen transcript:
- * it climbs as the chat grows and dips when older turns get trimmed once the
- * budget is full. (Because compaction slides rather than summarizes, it parks
- * near full rather than resetting to zero.)
+ * It measures what would actually be SENT on the next turn, with the same
+ * trimming as the agent (lib/context.ts). So the ring climbs as the chat grows
+ * and dips by up to a quarter whenever older parts are left out.
  */
 
-import { budgetFor, cachedContextLength, estimateTokens } from "./context";
+import { budgetFor, cachedContextLength, fitToBudget } from "./context";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -18,20 +15,31 @@ import { budgetFor, cachedContextLength, estimateTokens } from "./context";
 // ring doesn't read as empty on a brand-new chat.
 const SYSTEM_TOKENS = 240;
 
-function partTokens(part: any): number {
-  if (!part) return 0;
-  if (part.type === "text") return estimateTokens(part.text ?? "");
-  // tool calls/results are real tokens too — count their input + output
-  const io =
-    (part.input ? JSON.stringify(part.input) : "") +
-    (part.output ? JSON.stringify(part.output) : "");
-  return estimateTokens(io);
+/** What the SDK makes of a message: one for each step of an answer, and one for the results of its tools. */
+function asSent(m: any): any[] {
+  const parts = (Array.isArray(m?.parts) ? m.parts : []).filter(Boolean);
+  if (m?.role !== "assistant") return [{ role: "user", content: parts.map(said) }];
+  const steps: any[][] = [[]];
+  for (const p of parts) {
+    if (p.type === "step-start") steps.push([]);
+    else steps.at(-1)!.push(p);
+  }
+  return steps
+    .filter((step) => step.length)
+    .flatMap((step) => {
+      const results = step.filter(isTool).map(({ output, errorText, ...p }) => ({
+        ...nameOf(p),
+        type: "tool-result",
+        output: output === undefined ? { type: "error-text", value: errorText } : { type: "json", value: output },
+      }));
+      const answer = { role: "assistant", content: step.map((p) => (isTool(p) ? { ...nameOf(p), type: "tool-call", input: p.input ?? p.rawInput } : said(p))) };
+      return results.length ? [answer, { role: "tool", content: results }] : [answer];
+    });
 }
 
-function messageTokens(m: any): number {
-  const parts = Array.isArray(m?.parts) ? m.parts : [];
-  return parts.reduce((a: number, p: any) => a + partTokens(p), 0) + 4;
-}
+const isTool = (p: any) => !!p.toolCallId;
+const nameOf = (p: any) => ({ toolCallId: p.toolCallId, toolName: p.toolName ?? String(p.type).replace(/^tool-/, "") });
+const said = ({ type, text }: any) => ({ type, text });
 
 export interface CtxUsage {
   used: number; // estimated tokens sent next turn
@@ -40,39 +48,11 @@ export interface CtxUsage {
   pct: number; // used / budget, 0–100 (clamped)
 }
 
-/** Estimate the tokens sent next turn for `model`, mirroring the whole-turn
- *  sliding window in compactModelMessages. */
-export function contextUsage(messages: any[], model: string): CtxUsage {
+/** Estimate the tokens sent next turn for `model`. `most` is the person's own limit, or 0 for none. */
+export function contextUsage(messages: any[], model: string, most = 0): CtxUsage {
   const window = cachedContextLength(model);
-  const budget = budgetFor(window);
-  const msgs = Array.isArray(messages) ? messages : [];
-
-  const total = msgs.reduce((a, m) => a + messageTokens(m), SYSTEM_TOKENS);
-  let used = total;
-
-  if (total > budget) {
-    // group into turns (a turn starts at a user message), keep the most recent
-    const turns: any[][] = [];
-    let cur: any[] = [];
-    for (const m of msgs) {
-      if (m.role === "user" && cur.length) {
-        turns.push(cur);
-        cur = [];
-      }
-      cur.push(m);
-    }
-    if (cur.length) turns.push(cur);
-
-    used = SYSTEM_TOKENS;
-    const kept: any[][] = [];
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const t = turns[i].reduce((a, m) => a + messageTokens(m), 0);
-      if (used + t > budget && kept.length > 0) break;
-      kept.unshift(turns[i]);
-      used += t;
-    }
-  }
-
+  const budget = budgetFor(window, most);
+  const used = SYSTEM_TOKENS + fitToBudget((Array.isArray(messages) ? messages : []).flatMap(asSent), budget).tokens;
   const pct = budget > 0 ? Math.min(100, Math.round((used / budget) * 100)) : 0;
   return { used, budget, window, pct };
 }

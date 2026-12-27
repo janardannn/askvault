@@ -70,7 +70,7 @@ A background worker owns a SQLite database stored in Chrome's private file stora
 3. Limit how many sections one note can contribute, so a single long note can't crowd out the rest.
 4. Return the best sections with path, heading and line numbers.
 
-Reranking with a second model is left out until the quality test shows it is needed.
+A second model can put the best matches first. It is off until the user agrees to it. See the [design for it](2026-12-27-llm-engineering-design.md).
 
 The model gets these tools, all read-only:
 

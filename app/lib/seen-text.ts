@@ -1,0 +1,181 @@
+/** What a chat's messages hold of the notes, in a form that quotations can be compared with. */
+
+import type { UIMessage } from "ai";
+import { isTool } from "./tool-text";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** A page, a section or a line of a note. */
+interface Piece {
+  note: string;
+  run: string; // pieces of the same run that follow each other belong together
+  from: number;
+  to: number;
+  text: string;
+  words?: string; // kept once worked out, since a long chat compares it many times
+}
+
+export interface Seen {
+  pieces: Piece[];
+  paths: string[];
+  pages: { run: string; page: number; of: number }[];
+  cut: boolean; // a result is missing, or was shortened
+}
+
+const NAMES = "\u0001names"; // no note is called this
+const CLEARED = /^\[Result removed/;
+const EXACT_SHOWN = 40; // lines find_exact lists
+const OLD_MATCH = 400; // characters the first version kept of a match
+
+const kept = new WeakMap<UIMessage, Seen>();
+
+/** Everything one message shows of the notes, or of what the person said. Also reads what earlier versions saved. */
+export function seenIn(message: UIMessage): Seen {
+  let seen = kept.get(message);
+  if (!seen) kept.set(message, (seen = look(message)));
+  return seen;
+}
+
+function look(message: UIMessage): Seen {
+  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false };
+  const add = (note: unknown, run: string, from: number, to: number, text: unknown) => {
+    if (typeof text !== "string" || CLEARED.test(text)) seen.cut = true;
+    else seen.pieces.push({ note: String(note), run, from, to, text });
+  };
+  const name = (...names: unknown[]) => {
+    for (const text of names.flat()) if (typeof text === "string" && text) add(NAMES, NAMES, 0, -1, text);
+  };
+  const path = (value: unknown) => {
+    name(value);
+    if (typeof value === "string") seen.paths.push(value);
+  };
+  /** The entries of a list that is always there when the step went well. */
+  const each = (list: unknown, use: (entry: any) => void) => {
+    if (!Array.isArray(list)) seen.cut = true;
+    else for (const entry of list) use(Object(entry));
+  };
+
+  for (const part of message.parts as any[]) {
+    if (message.role === "user" && part.type === "text") add("", "said", 0, -1, part.text);
+    if (message.role === "user" || !isTool(part)) continue;
+    // an answer often says what it looked for, and a message about a failure can list headings
+    name(...Object.values(Object(part.input)), part.errorText);
+    if (part.state === "output-error") continue;
+    const output = Object(part.output);
+    switch (part.type) {
+      case "tool-search_notes":
+        each(part.output, (h) => {
+          path(h.path);
+          name(h.heading);
+          add(h.path, "sections", h.startLine, h.endLine, h.text);
+        });
+        break;
+      case "tool-search_vault":
+        each(part.output, (h) => {
+          path(h.path);
+          for (const m of Array.isArray(h.matches) ? h.matches : []) {
+            add(h.path, "lines", 0, -1, m?.text);
+            if (m?.text?.length >= OLD_MATCH) seen.cut = true;
+          }
+        });
+        break;
+      case "tool-find_exact":
+        each(output.hits, (h) => {
+          path(h.path);
+          add(h.path, "lines", 0, -1, h.text);
+          if (/^…|…$/.test(h.text)) seen.cut = true;
+        });
+        if (output.hits?.length >= EXACT_SHOWN && output.matches > output.hits.length) seen.cut = true;
+        break;
+      case "tool-list_notes":
+        each(output.notes ?? part.output, (n) => {
+          path(typeof n.path === "string" ? n.path : n.valueOf());
+          name(n.title);
+        });
+        break;
+      case "tool-related_notes":
+        each(part.output, (n) => {
+          path(n.path);
+          name(n.title);
+        });
+        break;
+      case "tool-read_note": {
+        const { page = 1, pages = 1 } = output;
+        const run = JSON.stringify([output.path, part.input?.heading, output.modifiedAt]);
+        path(output.path);
+        add(output.path, run, page, page, output.content);
+        seen.pages.push({ run, page, of: pages });
+        if (output.truncated) seen.cut = true;
+        break;
+      }
+      default:
+        seen.cut = true;
+    }
+  }
+  return seen;
+}
+
+/** Whether the notes may hold more than what is left of these results. */
+export function mayHoldMore(all: Seen[]): boolean {
+  const pages = all.flatMap((s) => s.pages);
+  const read = new Map<string, Set<number>>();
+  for (const p of pages) read.set(p.run, (read.get(p.run) ?? new Set()).add(p.page));
+  return !all.some((s) => s.paths.length) || all.some((s) => s.cut) || pages.some((p) => read.get(p.run)!.size < p.of);
+}
+
+/** The words of each note, with the pages and sections that follow one another joined. */
+export function wordsByNote(all: Seen[]): string[] {
+  const notes = new Map<string, Piece[]>();
+  for (const piece of all.flatMap((s) => s.pieces)) {
+    const pieces = notes.get(piece.note);
+    if (pieces) pieces.push(piece);
+    else notes.set(piece.note, [piece]);
+  }
+  return [...notes.values()].map((pieces) => {
+    pieces.sort((a, b) => (a.run === b.run ? a.from - b.from : a.run < b.run ? -1 : 1));
+    let text = "";
+    pieces.forEach((p, i) => {
+      const last = pieces[i - 1];
+      const goesOn = last?.run === p.run && last.to + 1 === p.from;
+      p.words ??= wordsIn(p.text);
+      text += (i ? (goesOn ? gap(text, p.words) : " | ") : "") + p.words;
+    });
+    return text;
+  });
+}
+
+// these scripts don't put spaces between words
+const UNSPACED = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]`;
+const HAS_UNSPACED = new RegExp(UNSPACED, "u");
+const SPACE_BESIDE = new RegExp(` (?=${UNSPACED})|(?<=${UNSPACED}) `, "gu");
+const SPACED_LETTER = new RegExp(`(?!${UNSPACED})[^ |\\ud800-\\udfff]`, "u");
+
+const gap = (before: string, after: string) => (HAS_UNSPACED.test(before.slice(-1)) || HAS_UNSPACED.test(after.slice(0, 1)) ? "" : " ");
+
+const LINKS = /!?\[\[([^\]|\n]{1,300})(?:\|([^\]\n]{1,300}))?\]\]|!?\[([^\]\n]{0,300})\]\([^)\n]{0,2000}\)/g;
+const NUMBERS_AND_BOXES = /^[ \t>]*(?:\d{1,3}[.)][ \t]+|(?:[-*+][ \t]+)?\[[ xX]\][ \t]+)/gm;
+const TAGS = /<\/?[a-z][^<>\n]{0,300}>|&(?:[a-z]{2,8}|#\d{1,5});/gi;
+const UNSEEN = /[*`~]|==|\[\^[^\]\s]{1,30}\]|[\u00ad\u200b-\u200d\u2060\ufe00-\ufe0f\ufeff]|(?<=\p{L})['’‘ʼ](?=\p{L})|(?<=\d),(?=\d{3}(?!\d))/gu;
+
+/** Only the words. Capitals, spacing, punctuation and Markdown can differ in a quote that is right. */
+export function wordsIn(text: string): string {
+  const words = text
+    .normalize("NFKC")
+    .replace(LINKS, (_, note?: string, alias?: string, label?: string) => alias ?? note ?? label ?? "")
+    .replace(NUMBERS_AND_BOXES, " ")
+    .replace(TAGS, " ")
+    .replace(UNSEEN, "")
+    .replace(/(?<=\d)[.,:](?=\d)/g, "\u0001") // "$10" isn't "$10.50"
+    .replace(/[^\p{L}\p{M}\p{N}\u0001]+/gu, " ")
+    .trim()
+    .toLowerCase();
+  return HAS_UNSPACED.test(words) ? words.replace(SPACE_BESIDE, "") : words;
+}
+
+/** Whether these words stand in the text, not only as part of longer ones. */
+export function hasWords(text: string, words: string): boolean {
+  const splits = (at: number) => SPACED_LETTER.test(text[at - 1] ?? " ") && SPACED_LETTER.test(text[at] ?? " ");
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1))
+    if (!splits(at) && !splits(at + words.length)) return true;
+  return false;
+}

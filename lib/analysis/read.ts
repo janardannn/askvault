@@ -9,7 +9,12 @@ import { checkQuotations, namesOf } from "./quotations";
 import { quoteChecker } from "./quotes";
 import type { Finding } from "./types";
 
-type Call = (request: Pick<AskRequest, "task" | "system" | "prompt">) => Promise<AskReply>;
+type Call = (request: Pick<AskRequest, "task" | "system" | "prompt" | "schema">) => Promise<AskReply>;
+
+const allOf = (properties: Record<string, object>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const words = { type: "string" };
+/** The form READ_SYSTEM describes. */
+const FINDINGS = allOf({ findings: { type: "array", items: allOf({ claim: words, quote: words }) } });
 
 /** The live file, every page of it. */
 export async function readWhole(engine: Engine, path: string): Promise<string> {
@@ -79,7 +84,7 @@ export async function findIn(o: {
 async function answer(prompt: string, call: Call, again: boolean, onUnusable: () => Promise<void>): Promise<RawFinding[]> {
   let cutOff = false;
   for (const more of again ? [READ_AGAIN] : ["", READ_AGAIN]) {
-    const reply = await call({ task: "read", system: READ_SYSTEM, prompt: prompt + more });
+    const reply = await call({ task: "read", system: READ_SYSTEM, prompt: prompt + more, schema: FINDINGS });
     const found = parseFindings(reply.text);
     // an answer that was cut off can't say that nothing was relevant
     if (found && (found.length || !reply.truncated)) return found;

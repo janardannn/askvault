@@ -1,62 +1,13 @@
-import { readUIMessageStream, type UIMessage } from "ai";
 import { beforeEach, expect, test, vi } from "vitest";
-import { resetCatalogForTests } from "@/lib/catalog";
 import { fitToBudget } from "@/lib/context";
 import type { Engine, Filters, SectionHit } from "@/lib/engine/protocol";
 import { localDate } from "@/lib/engine/indexer";
-import { createVaultTransport, type VaultTransportOptions } from "@/lib/transport";
 import { engineFor } from "./engine-fakes";
+import { ask, script, sent, user, type Step } from "./fake-chat";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Step = { text?: string; calls?: [string, object][]; usage?: object; status?: number; error?: string };
-let sent: any[] = [];
-/** A fake model that follows a script, one entry per request. */
-function script(...steps: Step[]) {
-  sent = [];
-  resetCatalogForTests();
-  vi.stubGlobal("fetch", async (url: any, init: any) => {
-    const u = String(url?.url ?? url);
-    if (u.includes("/endpoints")) return Response.json({ data: { endpoints: [] } });
-    if (u.includes("/models"))
-      return Response.json({
-        data: [{ id: "small/model", name: "Small: Model", context_length: 32000, pricing: { prompt: "0", completion: "0" } }],
-      });
-    sent.push(JSON.parse(init.body));
-    const step = steps[Math.min(sent.length, steps.length) - 1];
-    if (step.status)
-      return Response.json({ error: { code: step.status, message: step.error } }, { status: step.status, headers: { "retry-after-ms": "1" } });
-    const tool_calls = step.calls?.map(([name, args], index) => ({
-      index, id: `call-${sent.length}-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) },
-    }));
-    const chunk = (delta: object, finish_reason: string | null, usage?: object) => ({ id: "x", model: "m", choices: [{ index: 0, delta, finish_reason }], usage });
-    const chunks = [
-      chunk({ role: "assistant", content: step.text ?? "", tool_calls }, null),
-      chunk({}, step.calls ? "tool_calls" : "stop", step.usage),
-    ];
-    return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", {
-      headers: { "content-type": "text/event-stream" },
-    });
-  });
-}
 beforeEach(() => script({ text: "ok" }));
 
-const VAULT = {
-  "Work/Plan.md": "---\ntags: plan\ndate: 2024-03-01\n---\n# Plan\nLaunch in spring. See [[Diary]].",
-  "Work/Old.md": "---\ntags: plan\ndate: 2020-01-01\n---\n# Old plan\nLaunch someday.",
-  "Journal/Diary.md": "---\ndate: 2024-03-02\n---\n# Diary\nThe launch scares me. See [[Plan]].",
-};
-
-async function ask(messages: any[], opts: Partial<VaultTransportOptions> = {}) {
-  const { engine } = await engineFor(VAULT);
-  const transport = createVaultTransport({
-    apiKey: "k", getModel: () => "small/model", engine: engine as unknown as Engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e), ...opts,
-  });
-  const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });
-  let reply: UIMessage | undefined;
-  for await (const m of readUIMessageStream({ stream, onError: () => {} })) reply = m;
-  return reply as any;
-}
-const user = (id: string, text: string) => ({ id, role: "user", parts: [{ type: "text", text }] });
 const outputs = (reply: any) => reply.parts.filter((p: any) => p.type.startsWith("tool-")).map((p: any) => p.output ?? p.errorText);
 const run = async (calls: [string, object][], filters?: Filters) => {
   script({ calls }, { text: "done" });

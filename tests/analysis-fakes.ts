@@ -161,13 +161,19 @@ export const atListPrice = (req: AskRequest, answer: AskReply): AskReply => {
   return { ...answer, input, output, cost: priceOf(req.model, input, output) };
 };
 
-type MadeUpModel = { id: string; prompt?: string; completion?: string; context?: number };
+type MadeUpModel = { id: string; prompt?: string; completion?: string; context?: number; storing?: string; fixedForm?: boolean };
 
 /** Loads the real catalogue code with made-up models. */
 export async function loadModels(...models: MadeUpModel[]) {
   resetCatalogForTests();
   const bodies = stubOpenRouter(
-    models.map((m) => freeModel(m.id, m.id, { context_length: m.context ?? 128_000, pricing: { prompt: m.prompt ?? "0", completion: m.completion ?? "0" } })),
+    models.map((m) =>
+      freeModel(m.id, m.id, {
+        context_length: m.context ?? 128_000,
+        pricing: { prompt: m.prompt ?? "0", completion: m.completion ?? "0", ...(m.storing ? { input_cache_write: m.storing } : {}) },
+        supported_parameters: ["tools", ...(m.fixedForm ? ["response_format", "structured_outputs"] : ["response_format"])],
+      }),
+    ),
     () => Response.json({}),
   );
   await refreshCatalog(true);

@@ -10,6 +10,17 @@ export interface Sources {
   find: (quote: string) => FoundQuote | null; // in the notes, or in the quotes confirmed before
   names: Iterable<string>; // titles and paths of notes, which may stand in quotation marks too
   question: string;
+  missed?: (quotation: Missed) => void; // called for each quotation that couldn't be confirmed
+}
+
+/** A quotation that couldn't be confirmed, and what stands around it. */
+export interface Missed {
+  quote: string; // as written, without its marks
+  said: boolean; // the text says that these are someone's words
+  block: boolean; // set apart with ">"
+  before: string; // in the same paragraph, list item or table row
+  after: string; // the same, but all of it for a block quote
+  intro: string; // the paragraph that leads up to it, or to the list it is in
 }
 
 const LEFT_OUT = "(unconfirmed quote left out)";
@@ -25,10 +36,10 @@ const SHORTENED = /^(?:\d\ds?|tis|twas|em|til|cause|n)(?![\p{L}\p{N}])/iu; // '9
 const WORD = /[\p{L}\p{N}]/u;
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 
-const SAID = "wrote|writes?|written|said|says?|stated?|states|noted|quoted?|told|asked|replied|answered|added|concluded|admitted|promised|warned";
+export const SAID = "wrote|writes?|written|said|says?|stated?|states|noted|quoted?|told|asked|replied|answered|added|concluded|admitted|promised|warned";
 const SAID_IT = "wrote|writes?|said|says?|noted|quoted?|replied|concluded"; // "asked", "told" and "added" often take a name or a list
 const IN_WORDS = String.raw`in\s+(?:your|my|our|his|her|their)\s+(?:own\s+)?words`;
-const SAID_BEFORE = new RegExp(String.raw`(?:\b(?:${SAID})\b(?:\s+that|,|[^.!?\n]{0,60}[:,])?|\b${IN_WORDS}[:,]?)[\s*_(]*$`, "i");
+export const SAID_BEFORE = new RegExp(String.raw`(?:\b(?:${SAID})\b(?:\s+that|,|[^.!?\n]{0,60}[:,])?|\b${IN_WORDS}[:,]?)[\s*_(]*$`, "i");
 const SAID_AFTER = new RegExp(String.raw`^[\s*_,]*(?:you|i|we|he|she|they)\s+(?:${SAID})\b`, "i");
 const CITED = new RegExp(String.raw`^[\s*_.,;:!?)]*${CITATION}`, "i");
 const CITATIONS = new RegExp(CITATION, "gi");
@@ -52,6 +63,7 @@ const MARKS = Object.keys(CLOSED_BY).join("");
 const EDGES = new RegExp(String.raw`^(?:[\s.…,*_${MARKS}]|\[(?:…|\.{3})\])+|(?:[\s.…,*_${MARKS}]|\[(?:…|\.{3})\])+$`, "g");
 const BLOCK_QUOTE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(?:>\s?)+/;
 const NEW_BLOCK = /^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||(?:[-*_]\s*){3,}$)/;
+const LIST_ITEM = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/; // or a table row
 const FENCE = /^\s*(```+|~~~+)/;
 const ENTITIES: Record<string, string> = {
   quot: '"', "#34": '"', ldquo: "“", rdquo: "”", bdquo: "„", apos: "'", "#39": "'", lsquo: "‘", rsquo: "’", laquo: "«", raquo: "»",
@@ -63,17 +75,21 @@ export function namesOf(path: string, title = path): string[] {
   return [title, path, file].flatMap((name) => [name, name.replace(/\.md$/i, "")]);
 }
 
+/** Shortens what a model wrote while it was stuck on one character, which takes the patterns here very long. */
+export const unstuck = (text: string) => text.replace(/([^\p{L}\p{N}\n])\1{99,}/gu, (run) => run.slice(0, 100));
+
 /** `unmatched` counts the quotations that no longer look like one. */
 export function checkQuotations(text: string, sources: Sources): { text: string; unmatched: number } {
   const names = new Set([...sources.names].map((n) => n.toLowerCase()));
   let unmatched = 0;
-  const leaveOut = () => {
+  let intro = "";
+  const miss = (quotation: Omit<Missed, "intro">) => {
     unmatched++;
-    return LEFT_OUT;
+    sources.missed?.({ ...quotation, intro });
   };
 
-  /** What should stand in place of a quotation between marks. */
-  function judge(whole: string, inner: string, before: string, after: string): string {
+  /** What should stand in place of a quotation between marks. `around` is for reporting it, unless where it ends is a guess. */
+  function judge(whole: string, inner: string, before: string, after: string, around: Pick<Missed, "before" | "after"> | null): string {
     const words = wordsOf(inner);
     if (!WORD.test(words) || names.has(words.toLowerCase()) || sources.find(words) || sources.find(unnested(words))) return whole;
     const recased = sources.find(otherCase(words));
@@ -84,18 +100,21 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
     const asked = sources.question.toLowerCase().includes(words.toLowerCase());
     if (!said && (WORK.test(before) || (isTitleCase(words) && (!cited || asked)))) return whole;
     if (!said && !cited && (!long || asked)) return whole;
-    if (said || (long && (cited || !/^\p{Ll}/u.test(words)))) return leaveOut();
-    unmatched++;
+    if (around) miss({ quote: inner, said, block: false, ...around });
+    else unmatched++;
+    if (said || (long && (cited || !/^\p{Ll}/u.test(words)))) return LEFT_OUT;
     return inner.replace(/\\$/, "");
   }
 
   /** "You wrote:" may also stand in the paragraph before. */
   const checkEmphasis = (block: string, before: string) => {
-    const check = (whole: string, lead: string, mark: string, inner: string) =>
-      lengthOf(wordsOf(inner)) > 2 ? lead + judge(mark + inner + mark, inner, lead, "") : whole;
+    const check = (whole: string, lead: string, mark: string, inner: string, at: number, all: string) =>
+      lengthOf(wordsOf(inner)) > 2
+        ? lead + judge(mark + inner + mark, inner, lead, "", { before: all.slice(0, at) + lead, after: all.slice(at + whole.length) })
+        : whole;
     // a title or a few names
     const isName = (words: string) => lengthOf(words) <= 3 || isTitleCase(words);
-    const checkInside = (whole: string, lead: string, mark: string, inner: string) => (isName(wordsOf(inner)) ? whole : check(whole, lead, mark, inner));
+    const checkInside: typeof check = (whole, lead, mark, inner, at, all) => (isName(wordsOf(inner)) ? whole : check(whole, lead, mark, inner, at, all));
     return (before + block).replace(EMPHASISED, check).replace(EMPHASISED_INSIDE, checkInside).slice(before.length);
   };
 
@@ -121,7 +140,8 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
       }
       const from = block[i - 1] === "\\" ? i - 1 : i;
       const inner = block.slice(i + 1, close < 0 ? end : close);
-      out += block.slice(done, from) + judge(block.slice(from, end), inner, block.slice(done, from), block.slice(end));
+      const [before, after] = [block.slice(done, from), block.slice(end)];
+      out += before + judge(block.slice(from, end), inner, before, after, close < 0 ? null : { before: block.slice(0, from), after });
       done = end;
       i = end - 1;
     }
@@ -143,7 +163,16 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
     const checkPart = (part: string): string => {
       if (isFine(part)) return part;
       const lines = part.split("\n").map((line) => ({ line, fine: isFine(line) }));
-      return lines.flatMap(({ line, fine }, i) => (fine ? [line] : i && !lines[i - 1].fine ? [] : [leaveOut()])).join("\n");
+      return lines
+        .flatMap(({ line, fine }, i) => {
+          if (fine) return [line];
+          if (i && !lines[i - 1].fine) return [];
+          const next = lines.findIndex((l, j) => j > i && l.fine);
+          const quote = lines.slice(i, next < 0 ? undefined : next).map((l) => l.line).join("\n");
+          miss({ quote, said: false, block: true, before: "", after: text });
+          return [LEFT_OUT];
+        })
+        .join("\n");
     };
     const text = block.split("\n").map((line) => line.replace(BLOCK_QUOTE, "")).join("\n");
     // several quotes in one paragraph stand apart by their citations, or by line
@@ -156,12 +185,13 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
     return checked.split("\n").map((line, i) => (i ? rest : lead) + line).join("\n");
   }
 
-  const plain = text.replace(/&([a-z]+|#\d+);/gi, (entity, name: string) => ENTITIES[name.toLowerCase()] ?? entity);
+  const plain = unstuck(text).replace(/&([a-z]+|#\d+);/gi, (entity, name: string) => ENTITIES[name.toLowerCase()] ?? entity);
   let before = "";
   const checked = blocksOf(plain).map(({ kind, text }) => {
     if (kind === "text" && !text.trim()) return text;
     const done = kind === "code" ? text : kind === "quote" ? checkBlockQuote(text) : checkMarks(checkEmphasis(text, before));
     before = kind === "text" ? `${done}\n\n` : "";
+    if (kind === "text" && (!LIST_ITEM.test(text) || /:\W*$/.test(text))) intro = text;
     return done;
   });
   return { text: checked.join("\n"), unmatched };
@@ -223,10 +253,10 @@ function otherCase(words: string): string {
 const unnested = (words: string) => words.replace(/(?<![\p{L}\p{N}])['‘]|['’](?![\p{L}\p{N}])/gu, '"');
 
 /** In words. Scripts without spaces have about two characters to a word. */
-const lengthOf = (text: string) =>
+export const lengthOf = (text: string) =>
   text.replace(UNSPACED, " ").split(/\s+/).filter((w) => WORD.test(w)).length + (text.match(UNSPACED)?.length ?? 0) / 2;
 
-function isTitleCase(text: string): boolean {
+export function isTitleCase(text: string): boolean {
   const words = text.split(/[\s-]+/).filter((w) => WORD.test(w));
   const capital = (w: string) => /^[^\p{L}\p{N}]*[\p{Lu}\p{N}]/u.test(w);
   return text !== text.toUpperCase() && capital(words[0]) && words.filter(capital).length > 1 && words.every((w) => capital(w) || SMALL_WORD.test(w));

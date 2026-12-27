@@ -210,3 +210,30 @@ test("opening an old chat goes back to asking, also after an analysis was begun"
   await press(/^Berth prices/, $(".sidebar")!);
   await until(() => !$("textarea[aria-label='What do you want to find out?']"));
 });
+
+test("the cost of a chat says in its details what was reused, not in its label", async () => {
+  const answer = (usage: object, i: number) => [
+    { id: `q${i}`, role: "user", parts: [{ type: "text", text: "And?" }] },
+    { id: `a${i}`, role: "assistant", metadata: { usage }, parts: [{ type: "text", text: "Yes." }] },
+  ];
+  const paid = { input: 13_500, output: 90, cost: 0.03 };
+  const messages = [{ ...paid, cached: 8400 }, { ...paid, cached: 600 }, { ...paid, cost: 0, cached: 500 }].flatMap(answer) as never[];
+  await putChat({ ...chat, id: "a", title: "Berth prices", updatedAt: 5, messages });
+  await putChat({ ...chat, id: "b", title: "Bread times", updatedAt: 6, messages: answer(paid, 9) as never[] });
+  await openApp();
+  await press(/^Berth prices/, $(".sidebar")!);
+  const cost = await until(() => ($(".cost")?.textContent?.includes("$0.06") ? $(".cost") : null));
+  expect(cost.title).toBe("3 answers, 40,500 tokens in, 270 out. The provider still had 9,000 of the tokens in from earlier steps, so they cost less.");
+  expect(cost.textContent).toBe("This chat has cost $0.06");
+  await press(/^Bread times/, $(".sidebar")!);
+  await until(() => $(".cost")?.title === "1 answer, 13,500 tokens in, 90 out.");
+});
+
+test("the About panel says what is done about quotes, reused tokens and a second model", async () => {
+  await openApp();
+  type(await openMenu(), "about");
+  await until(() => chosen().includes("About"));
+  key("Enter");
+  const text = (await until(() => $(".about-panel"))).textContent!;
+  for (const part of ["Quotes are checked", "text they still hold", "second model", "off until you agree", "npm run eval"]) expect(text).toContain(part);
+});

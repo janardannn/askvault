@@ -60,11 +60,13 @@ export function useModelOrigin(id: string): string {
 
 const NAMES: Record<string, string> = {
   azure: "Azure",
+  cohere: "Cohere",
   deepinfra: "DeepInfra",
   "google-ai-studio": "Google AI Studio",
   "google-vertex": "Google",
   openai: "OpenAI",
   parasail: "Parasail",
+  voyageai: "VoyageAI by MongoDB",
 };
 /** For the places that only have the saved names, and shouldn't need a connection. */
 export const companyName = (slug: string) => NAMES[slug] ?? slug;

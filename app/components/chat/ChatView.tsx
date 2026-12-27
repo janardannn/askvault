@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { chatCost, NO_COST, type ChatCost } from "@/app/lib/cost";
+import { quotesNotFound, quoteWarning } from "@/app/lib/quote-check";
 import { sourcesOf, type Source } from "@/app/lib/sources";
 import type { Report } from "@/lib/analysis/types";
 import type { MetaEvt, StoredChat } from "@/lib/chats";
 import { getContextLength } from "@/lib/context";
 import type { Filters } from "@/lib/engine/protocol";
+import { getSettings, useSettings } from "@/lib/settings";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useChatSession } from "@/lib/use-chat-session";
@@ -35,7 +37,7 @@ export const emptyInfo = (model: string): ChatInfo => ({
   lastId: null,
   busy: false,
   cost: NO_COST,
-  usage: contextUsage([], model),
+  usage: contextUsage([], model, getSettings().chat.space),
   sources: [],
 });
 
@@ -90,10 +92,15 @@ export function ChatView(props: ChatViewProps) {
 
   const wasBusy = useRef(false);
   useEffect(() => {
-    if (busy) announce("Looking through your notes");
-    else if (wasBusy.current) announce(events.at(-1)?.kind === "error" ? "The answer failed" : "Answer ready");
+    if (busy === wasBusy.current) return;
     wasBusy.current = busy;
-  }, [busy, events]);
+    if (busy) announce("Looking through your notes");
+    else if (events.at(-1)?.kind === "error") announce("The answer failed");
+    else {
+      const { length } = quotesNotFound(messages, messages.length - 1);
+      announce(length ? `Answer ready. ${quoteWarning(length)}` : "Answer ready");
+    }
+  }, [busy, events, messages]);
 
   const stream = useRef<HTMLDivElement>(null);
   const follow = useRef(true); // keep the end in view, unless the person has scrolled up to read
@@ -156,6 +163,7 @@ export function ChatView(props: ChatViewProps) {
 
 /** Changes identity only when something the rest of the window shows has changed. */
 function useInfo(messages: UIMessage[], model: string, busy: boolean, sources: Source[]): ChatInfo {
+  const { space } = useSettings().chat;
   // the model's real size is known once the model list has loaded
   const [, sized] = useState(0);
   useEffect(() => {
@@ -171,11 +179,11 @@ function useInfo(messages: UIMessage[], model: string, busy: boolean, sources: S
     lastId: messages.at(-1)?.id ?? null,
     busy,
     cost: chatCost(messages),
-    usage: contextUsage(messages, model),
+    usage: contextUsage(messages, model, space),
     sources,
   };
   const key = JSON.stringify([
-    next.lastId, busy, next.cost, next.usage.pct, next.usage.window,
+    next.lastId, busy, next.cost, next.usage.pct, next.usage.budget, next.usage.window,
     sources.map((s) => [s.path, s.cited, s.read, s.sections.length]),
   ]);
   const kept = useRef({ key: "", info: next });

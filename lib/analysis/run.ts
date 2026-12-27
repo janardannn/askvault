@@ -6,7 +6,7 @@ import { nextEdit, writeState } from "../db";
 import { isPrivacyRefusal } from "../errors";
 import { putReport } from "../reports";
 import { isLeftOut } from "../vault-browser";
-import { problemWith, Unfinished, type Ask, type AskReply, type AskRequest } from "./ask";
+import { FormRefused, problemWith, Unfinished, type Ask, type AskReply, type AskRequest } from "./ask";
 import { finish, piecesOf, writeText, type Written } from "./compose";
 import type { Piece } from "./condense";
 import { reasonFor, vaultProblem } from "./folder";
@@ -177,7 +177,7 @@ export class Run {
   // ---- asking ----
 
   /** Asks about text from these notes. */
-  private callFor = (paths: string[]) => async (request: Pick<AskRequest, "task" | "system" | "prompt">): Promise<AskReply> => {
+  private callFor = (paths: string[]) => async (request: Pick<AskRequest, "task" | "system" | "prompt" | "schema">): Promise<AskReply> => {
     const { model } = this.report;
     const full: AskRequest = { ...request, model, maxTokens: roomFor(model).answer, signal: this.cutting.signal };
     for (let tries = 1; ; ) {
@@ -187,12 +187,15 @@ export class Run {
       const folders = this.deps.getLeftOut();
       if (paths.some((p) => isLeftOut(p, folders))) throw new LeftOut();
       try {
-        const reply = await this.deps.ask(full);
+        // some providers answer a form they can't handle as if they were down
+        const reply = await this.deps.ask(tries === TRIES ? { ...full, schema: undefined } : full);
         this.waits = 0;
         this.spend(full, reply);
         return reply;
       } catch (failure) {
         if (this.cutting.signal.aborted) throw new Stopped();
+        // it was free and no fault of the note, but a folder may have been left out since, so check that again
+        if (failure instanceof FormRefused) continue;
         const unfinished = failure instanceof Unfinished;
         const err = unfinished ? failure.cause : failure;
         const problem = problemWith(err, model);

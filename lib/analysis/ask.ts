@@ -2,8 +2,9 @@
 
 import { streamText } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { labelFor } from "../catalog";
-import { isPrivacyRefusal } from "../errors";
+import { forOnce } from "../caching";
+import { findModel, labelFor } from "../catalog";
+import { isPrivacyRefusal, settingsFor } from "../errors";
 import { tokensOf } from "./plan";
 
 export interface AskRequest {
@@ -13,6 +14,8 @@ export interface AskRequest {
   prompt: string;
   maxTokens: number;
   signal: AbortSignal;
+  /** JSON schema for the answer. Not every model can be held to one, so the prompt has to describe it too. */
+  schema?: object;
 }
 
 export interface AskReply {
@@ -23,7 +26,10 @@ export interface AskReply {
   truncated: boolean;
 }
 
-/** Rejects with `Unfinished` when a request fails after it was sent. */
+/**
+ * Rejects with `Unfinished` when a request fails after it was sent, and with
+ * `FormRefused` when the same request is worth sending again straight away.
+ */
 export type Ask = (request: AskRequest) => Promise<AskReply>;
 
 /** An answer that broke or was given up on. What arrived until then may have to be paid for. */
@@ -36,13 +42,20 @@ export class Unfinished extends Error {
   }
 }
 
+/** The model takes no schema after all. It costs nothing, and the next request to it goes without. */
+export class FormRefused extends Error {}
+
+/** Models that refused a schema, for as long as the app is open. */
+const refusedForm = new Set<string>();
+
 // a slow model may take as long as it likes, as long as it keeps going
 const LONGEST_SILENCE = 90_000;
 // OpenRouter says every few seconds that a model is still at it, also when it thinks without showing it
 const LONGEST_WITHOUT_WORDS = 10 * 60_000;
 
 export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: () => boolean }): Ask {
-  return async ({ model, system, prompt, maxTokens, signal }) => {
+  return async ({ model, system, prompt, maxTokens, signal, schema }) => {
+    const inForm = !!schema && !!findModel(model)?.fixedForm && !refusedForm.has(model);
     let answered = false;
     const openrouter = createOpenRouter({
       apiKey: deps.getApiKey(),
@@ -83,6 +96,11 @@ export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: ()
         model: openrouter(model, {
           provider: { data_collection: deps.allowTraining() ? "allow" : "deny" },
           usage: { include: true },
+          extraBody: {
+            ...forOnce(model),
+            // not through the SDK, which would hold back an answer in any other form
+            ...(inForm ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: true, schema } } } : {}),
+          },
         }),
         system,
         prompt,
@@ -108,6 +126,10 @@ export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: ()
       if (!finished) throw asError({ message: "The answer broke off." });
     } catch (err) {
       const cause = abortSignal.aborted ? abortSignal.reason : asError(err);
+      if (inForm && !arrived().output && mayMeanForm(cause, model)) {
+        refusedForm.add(model);
+        throw new FormRefused();
+      }
       // refused, or never got through, so there is nothing to pay for
       if (!answered && !abortSignal.aborted) throw cause;
       throw new Unfinished(arrived(), cause);
@@ -120,12 +142,25 @@ export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: ()
   };
 }
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** What goes wrong in the middle of an answer arrives as plain data, often without a status. */
 function asError(err: unknown): Error {
   if (err instanceof Error) return err;
   const { message, code } = (err ?? {}) as { message?: string; code?: unknown };
   return Object.assign(new Error(message), { statusCode: typeof code === "number" ? code : 502 });
 }
+
+const statusOf = (err: any): number | undefined => err?.statusCode ?? err?.status ?? err?.data?.error?.code;
+const wordsOf = (err: any) => `${err?.message ?? err} ${err?.responseBody ?? ""}`.toLowerCase();
+const TOO_LONG = /context.length|too many tokens|too long/;
+
+/** Providers word this in many ways, so it is any refusal that isn't clearly about something else. */
+const mayMeanForm = (err: unknown, model: string) =>
+  [400, 404, 422].includes(statusOf(err) ?? 0) &&
+  !isPrivacyRefusal(err) &&
+  settingsFor(err, model) !== "key" && // the key or the credit
+  !TOO_LONG.test(wordsOf(err));
 
 export interface Problem {
   /**
@@ -141,11 +176,10 @@ export interface Problem {
   wait?: number; // ms, when OpenRouter says how long
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export function problemWith(err: unknown, model: string): Problem {
   const e = err as any;
-  const status: number | undefined = e?.statusCode ?? e?.status ?? e?.data?.error?.code;
-  const text = `${e?.message ?? err} ${e?.responseBody ?? ""}`.toLowerCase();
+  const status = statusOf(err);
+  const text = wordsOf(err);
   const name = labelFor(model);
   const problem = (kind: Problem["kind"], message: string, more: Partial<Problem> = {}): Problem => ({
     kind, message, model: false, ...more,
@@ -178,7 +212,7 @@ export function problemWith(err: unknown, model: string): Problem {
     return problem("flaky", `${name} took too long to answer.`);
   if (/failed to fetch|cannot connect|load failed|network/.test(text))
     return problem("busy", "Couldn't reach OpenRouter. Check your connection, then continue.");
-  if (/context length|too many tokens|too long/.test(text))
+  if (TOO_LONG.test(text))
     return problem("note", `This was too long for ${name}.`);
   return problem("note", `${name} couldn't answer${status ? ` (error ${status})` : ""}.`);
 }

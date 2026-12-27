@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { checkQuotations } from "@/lib/analysis/quotations";
+import { checkQuotations, type Missed } from "@/lib/analysis/quotations";
 import { quoteChecker } from "@/lib/analysis/quotes";
 
 const confirmed = [
@@ -160,4 +160,35 @@ test("a possessive inside single quotation marks doesn't end them", () => {
 test("a long report full of marks is checked in reasonable time", () => {
   const text = 'It\'s "Dana is doing really well this quarter" and \'a stray one, the users\' own [1].\n'.repeat(5000) + '"'.repeat(5000);
   expect(check(text).unmatched).toBe(5000);
+});
+
+test("the quotations it can't confirm are handed over with what stands around them", () => {
+  const missed: Missed[] = [];
+  const text = [
+    "In your own notes:",
+    '- You wrote "I will fire Dana on Monday" in May.\n- "Nobody will miss her at all" [1]',
+    "And then:",
+    "> Dana is doing really well this quarter\n> She must go now\n> and so must Sam\n> le café du coin est fermé [2]",
+    "You wrote: *I will fire Dana soon* [1].",
+    'The "move fast and break things" attitude faded.',
+    'It goes on with "a mark that never closes',
+  ].join("\n\n");
+  const sources = { find: quoteChecker(confirmed.join(" \u0001 ")).find, names: [], question: "" };
+  const result = checkQuotations(text, { ...sources, missed: (m) => missed.push(m) });
+  expect(result).toEqual(checkQuotations(text, sources)); // listening changes nothing
+  expect(result.unmatched).toBe(6);
+
+  expect(missed.map((m) => [m.quote, m.said, m.block])).toEqual([
+    ["I will fire Dana on Monday", true, false],
+    ["Nobody will miss her at all", false, false],
+    ["She must go now\nand so must Sam", false, true],
+    ["I will fire Dana soon", true, false],
+    ["move fast and break things", false, false],
+    // the last one never ends, so nobody can say what it quotes
+  ]);
+  expect(missed[0]).toMatchObject({ before: "- You wrote ", after: " in May.", intro: "In your own notes:" });
+  expect(missed[1]).toMatchObject({ before: "- ", after: " [1]", intro: "In your own notes:" });
+  expect(missed[2]).toMatchObject({ before: "", intro: "And then:" });
+  expect(missed[2].after).toContain("[2]");
+  expect(missed[3].before).toContain("You wrote: ");
 });

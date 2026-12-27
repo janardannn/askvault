@@ -4,6 +4,31 @@ import type { EngineConfig } from "./engine/protocol";
 import { stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
 
+/** A yes to letting a model read notes. */
+export interface Agreement {
+  enabled: boolean;
+  model: string;
+  /** The vault this was agreed for. Another vault needs its own yes. */
+  vaultId: string | null;
+  /** OpenRouter's names for the companies this was agreed for. No other may receive anything. */
+  providers: string[];
+}
+
+/** What a chat may use, for people who want to steer cost and depth. */
+export const CHAT_CHOICES = {
+  /** How long a provider is asked to hold what a chat has sent, so that it costs less the next time. */
+  reuse: ["off", "short", "long"],
+  /** How many times the model may be asked for one answer. Each time it can look things up. */
+  steps: [8, 16, 32],
+  /** How many sections a search returns, unless the model asks for another number. */
+  matches: [4, 8, 16],
+  /** The most tokens of a chat that are sent at once. 0 is as many as the model can hold. */
+  space: [16_000, 64_000, 0],
+} as const;
+
+export type ChatOptions = { [K in keyof typeof CHAT_CHOICES]: (typeof CHAT_CHOICES)[K][number] };
+export type Reuse = ChatOptions["reuse"];
+
 export interface Settings {
   /** Allow providers that may train on what they receive. Off by default. */
   allowTraining: boolean;
@@ -14,14 +39,10 @@ export interface Settings {
   /** What a vault has already followed another one in, as "other vault's id/folder", by vault id. Taking it back then lasts. */
   followed: Record<string, string[]>;
   /** Search by meaning, which sends every note to an embedding provider once. */
-  meaning: {
-    enabled: boolean;
-    model: string;
-    /** The vault this was agreed for. Another vault needs its own yes. */
-    vaultId: string | null;
-    /** OpenRouter's names for the companies this was agreed for. No other may receive anything. */
-    providers: string[];
-  };
+  meaning: Agreement;
+  /** A second model that puts the best matches first, which sends it parts of notes with every search the assistant makes. */
+  rerank: Agreement;
+  chat: ChatOptions;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -30,6 +51,8 @@ export const DEFAULT_SETTINGS: Settings = {
   carriedOver: {},
   followed: {},
   meaning: { enabled: false, model: "openai/text-embedding-3-small", vaultId: null, providers: [] },
+  rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
+  chat: { reuse: "short", steps: 16, matches: 8, space: 0 },
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -38,14 +61,26 @@ const EVERY_VAULT = "*";
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x) => typeof x === "string") : []);
 const textsById = (lists: object | null | undefined) => Object.fromEntries(Object.entries(lists ?? {}).map(([id, list]) => [id, texts(list)]));
 
+const agreement = (usual: Agreement, saved: Partial<Agreement> | undefined): Agreement => ({ ...usual, ...saved, providers: texts(saved?.providers) });
+
+const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined) =>
+  Object.fromEntries(
+    Object.entries(CHAT_CHOICES).map(([key, choices]) => [
+      key,
+      (choices as readonly unknown[]).includes(saved?.[key]) ? saved![key] : DEFAULT_SETTINGS.chat[key as keyof ChatOptions],
+    ]),
+  ) as ChatOptions;
+
 const settings = stored<Settings>("askvault.settings.v1", (saved) => {
-  const { allowTraining, excluded, carriedOver, followed, meaning } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, meaning, rerank, chat } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
     carriedOver: textsById(carriedOver),
     followed: textsById(followed),
-    meaning: { ...DEFAULT_SETTINGS.meaning, ...meaning, providers: texts(meaning?.providers) },
+    meaning: agreement(DEFAULT_SETTINGS.meaning, meaning),
+    rerank: agreement(DEFAULT_SETTINGS.rerank, rerank),
+    chat: chatOptions(chat),
   };
 });
 
@@ -99,14 +134,17 @@ export function followOthers(vaultId: string, others: { from: string; folder: st
 }
 
 /** The yes to sending notes counts only for the vault and the companies it was given for. */
-export function meaningIsOn({ meaning }: Settings, vaultId: string): boolean {
-  return meaning.enabled && meaning.vaultId === vaultId && meaning.providers.length > 0;
-}
+const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId === vaultId && yes.providers.length > 0;
+
+export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
+export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
 
 export function engineConfig(settings: Settings, apiKey: string, vaultId: string): EngineConfig {
-  const { model, providers } = settings.meaning;
+  const { meaning, rerank, allowTraining } = settings;
+  const agreed = ({ model, providers }: Agreement) => ({ apiKey, model, providers, allowTraining });
   return {
     excluded: excludedIn(settings, vaultId),
-    embedding: meaningIsOn(settings, vaultId) ? { apiKey, model, providers, allowTraining: settings.allowTraining } : null,
+    embedding: meaningIsOn(settings, vaultId) ? agreed(meaning) : null,
+    ...(rerankIsOn(settings, vaultId) && { rerank: agreed(rerank) }),
   };
 }
