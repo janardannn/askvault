@@ -196,6 +196,7 @@ export class EngineHost implements Hosted {
   }
 
   search: Hosted["search"] = (...args) => this.ask((core) => core.search(...args));
+  relevant: Hosted["relevant"] = (...args) => this.ask((core) => core.relevant(...args));
   findExact: Hosted["findExact"] = (...args) => this.ask((core) => core.findExact(...args));
   listNotes: Hosted["listNotes"] = (...args) => this.ask((core) => core.listNotes(...args));
   readNote: Hosted["readNote"] = (...args) => this.ask((core) => core.readNote(...args));

@@ -77,6 +77,8 @@ export function toolText(part: any): ToolText {
         did: `Followed links from ${fileName(input?.path ?? "a note")}`,
         result: ok ? plural(list(output).length, "related note") : undefined,
       };
+    case "tool-about_askvault":
+      return { icon: "info", doing: "Looking up how askvault is set up", did: "Looked up how askvault is set up" };
     default: {
       const name = part.type.replace(/^tool-/, "").replace(/_/g, " ");
       return { icon: "sliders", doing: `Using ${name}`, did: `Used ${name}` };
@@ -97,6 +99,7 @@ export function summarize(parts: any[]): string {
     lists && (lists === 1 ? "listed notes" : `listed notes ${times(lists)}`),
     reads && `read ${plural(reads, "note")}`,
     links && "followed links",
+    n("about_askvault") && "looked up how askvault is set up",
   ].filter(Boolean) as string[];
   const text = out.join(", ") || plural(parts.length, "step");
   return text[0].toUpperCase() + text.slice(1);

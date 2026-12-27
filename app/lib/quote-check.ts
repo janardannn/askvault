@@ -34,8 +34,9 @@ const LEAST = 3;
 function check(answer: UIMessage, before: UIMessage[]): string[] {
   const text = unstuck(textOf(answer));
   if (!QUOTED.test(text) && !EMPHASISED.test(text)) return NONE;
-  const question = before.filter((m) => m.role === "user").at(-1);
   const everything = [...before, answer].map(seenIn);
+  if (everything.some((s) => s.picture)) return NONE; // the words may be in the picture
+  const question = before.filter((m) => m.role === "user").at(-1);
   const near = wordsByNote([seenIn(answer), ...(question ? [seenIn(question)] : [])]);
   const { marked, restore } = markNotes(text, everything.flatMap((s) => s.paths));
   const wantsQuotes = WANTS_QUOTES.test(textOf(question));

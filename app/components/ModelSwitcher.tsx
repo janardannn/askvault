@@ -10,6 +10,20 @@ import { useLayer } from "@/lib/use-layer";
 import { Icon } from "./ui/Icon";
 
 const TOP = 10;
+/** What the menu needs to know when it changes one chat instead of all of them. */
+export interface ChatChoice {
+  /** The chat has a model of its own. */
+  own: boolean;
+  /** The model for all chats. */
+  shared: string;
+  /** Has the chat follow the model for all chats again. */
+  onFollow: () => void;
+  /** Makes this chat's model the one for all chats. */
+  onShare: () => void;
+}
+
+const nameOf = (value: string) => (value === AUTO_FREE ? "the best free model" : labelFor(value));
+
 const TIERS: { tier: Tier; title: string; rule: string }[] = [
   { tier: "free", title: "Free", rule: "" },
   { tier: "affordable", title: "Low cost", rule: "up to $3 in, $5 out" },
@@ -19,10 +33,12 @@ const TIERS: { tier: Tier; title: string; rule: string }[] = [
 export function ModelSwitcher({
   value,
   onChange,
+  chat,
   block = false,
 }: {
   value: string;
   onChange: (model: string) => void;
+  chat?: ChatChoice;
   block?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -71,18 +87,20 @@ export function ModelSwitcher({
         type="button"
         className="switcher-trigger"
         onClick={() => setOpen((o) => !o)}
-        title={`Model: ${actual}`}
+        title={`Model: ${actual}${chat?.own ? ", only in this chat" : ""}`}
         aria-expanded={open}
         aria-haspopup="dialog"
       >
         <span className="switcher-label">
           {auto && best.current ? `Best free · ${labelFor(best.current)}` : labelFor(value)}
         </span>
+        {chat?.own && <span className="switcher-own">this chat</span>}
         <Icon name="down" size={13} />
       </button>
 
       {open && (
-        <div className="switcher-menu" ref={menu} role="dialog" aria-label="Choose a model" tabIndex={-1}>
+        <div className="switcher-menu" ref={menu} role="dialog" aria-label={chat ? "Choose a model for this chat" : "Choose a model"} tabIndex={-1}>
+          {chat && <ThisChat {...chat} value={value} onDone={() => setOpen(false)} />}
           <button
             type="button"
             className={`switcher-item switcher-auto ${auto ? "sel" : ""}`}
@@ -150,6 +168,34 @@ export function ModelSwitcher({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ThisChat({ own, shared, value, onFollow, onShare, onDone }: ChatChoice & { value: string; onDone: () => void }) {
+  if (!own)
+    return (
+      <p className="switcher-chat">
+        This chat uses the model for all chats. Choose another one here to change only this chat. The model for all chats is under Settings, Models.
+      </p>
+    );
+  const then = (work: () => void) => () => {
+    work();
+    onDone();
+  };
+  return (
+    <div className="switcher-chat">
+      <p>
+        Only this chat uses {nameOf(value)}. Other chats use {nameOf(shared)}, unless they have their own.
+      </p>
+      <div className="switcher-chat-actions">
+        <button type="button" className="ghost-sm" onClick={then(onFollow)}>
+          Use the model for all chats
+        </button>
+        <button type="button" className="ghost-sm" onClick={then(onShare)}>
+          Use this one for all chats
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,14 +1,18 @@
 "use client";
 
 import { reuseText } from "@/app/lib/reuse-text";
-import { AUTO_FREE, labelFor, resolveModel } from "@/lib/catalog";
+import { AUTO_FREE, findModel, labelFor, resolveModel } from "@/lib/catalog";
 import { budgetFor, cachedContextLength } from "@/lib/context";
 import { CHAT_CHOICES, DEFAULT_SETTINGS, saveSettings, useSettings, type ChatOptions } from "@/lib/settings";
 import { fmtTokens } from "@/lib/usage";
 import { useCatalog } from "@/lib/use-catalog";
 import { Segmented } from "../ui/controls";
 
-const NAMES: Record<string, string> = { off: "Off", short: "Standard", long: "Longer", 0: "All it can hold" };
+const NAMES: Record<string, string> = { off: "Off", short: "Standard", long: "Longer" };
+const nameOf = (of: keyof ChatOptions, choice: string | number) => {
+  if (of !== "space" && of !== "length") return NAMES[choice] ?? String(choice);
+  return choice ? `${Number(choice) / 1000}k` : of === "space" ? "All it can hold" : "No limit";
+};
 
 /** One of the choices a chat has, with what it means right now below it. */
 function Choice({ of, title, hint, now }: { of: keyof ChatOptions; title: string; hint: string; now?: string }) {
@@ -22,7 +26,7 @@ function Choice({ of, title, hint, now }: { of: keyof ChatOptions; title: string
         <Segmented
           label={title}
           value={String(chat[of])}
-          options={choices.map((c) => ({ id: String(c), label: NAMES[c] ?? (of === "space" ? fmtTokens(Number(c)) : String(c)) }))}
+          options={choices.map((c) => ({ id: String(c), label: nameOf(of, c) }))}
           onChange={(id) => saveSettings((s) => ({ chat: { ...s.chat, [of]: choices.find((c) => String(c) === id) } }))}
         />
       </div>
@@ -35,11 +39,12 @@ function Choice({ of, title, hint, now }: { of: keyof ChatOptions; title: string
   );
 }
 
-/** What a chat may use: how much is reused, looked up and sent. */
-export function AdvancedSection({ modelPref }: { modelPref: string }) {
+/** What a chat may use: how much is reused, looked up and sent. The examples are for the model of the chat in front. */
+export function AdvancedSection({ chatPref }: { chatPref: string }) {
   const { chat } = useSettings();
   const { best } = useCatalog();
-  const model = modelPref === AUTO_FREE ? (best.current ?? AUTO_FREE) : resolveModel(modelPref);
+  const model = chatPref === AUTO_FREE ? (best.current ?? AUTO_FREE) : resolveModel(chatPref);
+  const longest = findModel(model)?.longest;
   const usual = DEFAULT_SETTINGS.chat;
   const isUsual = (Object.keys(usual) as (keyof ChatOptions)[]).every((k) => chat[k] === usual[k]);
   return (
@@ -61,6 +66,12 @@ export function AdvancedSection({ modelPref }: { modelPref: string }) {
         title="Most text sent at once, in tokens"
         hint="When a chat outgrows this, its oldest parts aren't sent any more. On your screen it stays whole."
         now={`With ${labelFor(model)}, that is about ${fmtTokens(budgetFor(cachedContextLength(model), chat.space))} tokens.`}
+      />
+      <Choice
+        of="length"
+        title="Longest answer, in tokens"
+        hint="Where the model has to stop, even in the middle of a sentence. 1,000 tokens are about 750 words. Thinking counts too, so a low limit and a high effort can leave no room for the answer."
+        now={longest ? `${labelFor(model)} can write about ${fmtTokens(longest)} tokens at most.` : undefined}
       />
       {!isUsual && (
         <div className="set-actions">

@@ -27,6 +27,8 @@
 .starter:hover { border-color: var(--accent); background: var(--bg-2); }
 .starter small { color: var(--faint); font-size: 12px; }
 
+.start-tip { color: var(--muted); font-size: 13px; line-height: 1.8; }
+
 .offer { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--accent-line); border-radius: 13px; background: var(--accent-quiet); }
 .offer > .icon { color: var(--accent-soft); }
 .offer > div:nth-child(2) { flex: 1; min-width: 0; }

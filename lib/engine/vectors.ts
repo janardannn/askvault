@@ -71,6 +71,11 @@ export function dropUnused(db: Db, model: string): boolean {
   return true;
 }
 
+function usual(scores: number[]): { mean: number; spread: number } {
+  const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
+  return { mean, spread: Math.sqrt(scores.reduce((a, b) => a + (b - mean) ** 2, 0) / scores.length) };
+}
+
 /** Every vector of one model in one block of memory, searched by going through all of them. */
 export class VectorTable {
   private rowOf = new Map<string, number>();
@@ -133,15 +138,36 @@ export class VectorTable {
 
   /** Section ids, closest in meaning first. */
   search(query: ArrayLike<number>, filters: Filters | undefined, limit: number): number[] {
-    const where = filterNotes(this.db, filters);
-    let sections = this.located();
-    if (where.sql) {
-      const allowed = new Set(rows<[number]>(this.db, `select n.id from note n where ${where.sql}`, where.bind).map(([id]) => id));
-      sections = sections.filter((s) => allowed.has(s.note));
-    }
-    return this.closest(query, sections)
+    return this.closest(query, this.within(filters))
       .slice(0, limit)
       .map(([s]) => s.id);
+  }
+
+  /**
+   * How far each note's best section stands out from the rest of the vault. Null
+   * when there are too few sections to say what is usual.
+   */
+  closeness(query: ArrayLike<number>, filters: Filters | undefined): { steps: Map<number, number>; best: number } | null {
+    const all = this.located();
+    if (query.length !== this.dims || all.length < FEW) return null;
+    const { mean, spread } = usual(this.scores(query, all)); // of the whole vault, whatever the filters are
+    if (!spread) return null;
+    const sections = this.within(filters);
+    const steps = new Map<number, number>();
+    let best = 0;
+    this.scores(query, sections).forEach((score, i) => {
+      const step = (score - mean) / spread;
+      best = Math.max(best, step);
+      steps.set(sections[i].note, Math.max(step, steps.get(sections[i].note) ?? -Infinity));
+    });
+    return { steps, best };
+  }
+
+  private within(filters: Filters | undefined) {
+    const where = filterNotes(this.db, filters);
+    if (!where.sql) return this.located();
+    const allowed = new Set(rows<[number]>(this.db, `select n.id from note n where ${where.sql}`, where.bind).map(([id]) => id));
+    return this.located().filter((s) => allowed.has(s.note));
   }
 
   /** Notes closest in meaning to a whole note. */
@@ -156,21 +182,24 @@ export class VectorTable {
     return [...new Set(others.map(([s]) => s.note))].slice(0, limit);
   }
 
-  private closest<S extends { row: number }>(query: ArrayLike<number>, sections: S[]): [S, number][] {
-    if (query.length !== this.dims) return [];
+  private scores(query: ArrayLike<number>, sections: { row: number }[]): number[] {
     const { data, dims, norms } = this;
     const q = Float32Array.from(query);
-    const scored = sections.map(({ row }) => {
+    return sections.map(({ row }) => {
       let dot = 0;
       for (let i = 0, at = row * dims; i < dims; i++) dot += q[i] * data[at + i];
       return dot / norms[row];
     });
+  }
+
+  private closest<S extends { row: number }>(query: ArrayLike<number>, sections: S[]): [S, number][] {
+    if (query.length !== this.dims) return [];
+    const scored = this.scores(query, sections);
     // Something is always closest, so in a larger vault only keep what stands
     // out from the rest. Models disagree on what a "good" score is.
     let floor = 0;
     if (scored.length >= FEW) {
-      const mean = scored.reduce((a, b) => a + b, 0) / scored.length;
-      const spread = Math.sqrt(scored.reduce((a, b) => a + (b - mean) ** 2, 0) / scored.length);
+      const { mean, spread } = usual(scored);
       floor = Math.max(0, mean + spread);
     }
     return sections

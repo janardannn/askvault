@@ -2,32 +2,47 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { UIMessage } from "ai";
-import { filtersOf, lastQuestion, newChatId, type MetaEvt, type StoredChat } from "./chats";
+import { filtersOf, getChat, lastQuestion, newChatId, type MetaEvt, type StoredChat } from "./chats";
+import { editedAt } from "./db";
+import { asChoice, type EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
 
 export interface Session {
-  key: string; // changes when the chat is loaded again
+  key: string; // a new one every time the chat is loaded
   id: string;
   messages: UIMessage[];
   events: MetaEvt[];
   /** What the next question in this chat is limited to. */
   filters: Filters;
+  /** The model choice of this chat alone, or null when it follows the one for all chats. */
+  pref: string | null;
+  /** The same for how long the model thinks. */
+  effort: EffortChoice | null;
+  /** When one of the two was last chosen. */
+  choseAt?: number;
 }
 
-const blank = (): Session => {
-  const id = newChatId();
-  return { key: id, id, messages: [], events: [], filters: {} };
-};
+/** A chat without a question yet, and what was chosen for its first one. */
+export type NewChat = Pick<Session, "id" | "filters" | "pref" | "effort">;
 
-const from = (chat: StoredChat): Session => ({
-  key: `${chat.id}:${chat.updatedAt}`,
+const blank = (chat: NewChat = { id: newChatId(), filters: {}, pref: null, effort: null }): Session => ({ key: chat.id, messages: [], events: [], ...chat });
+
+/** `filters` for a question that isn't sent yet. Otherwise the last one's count. */
+const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))): Session => ({
+  key: crypto.randomUUID(),
   id: chat.id,
   messages: chat.messages,
   events: chat.events ?? [],
-  filters: filtersOf(lastQuestion(chat.messages)),
+  filters,
+  pref: chat.pref ?? null,
+  effort: asChoice(chat.effort),
+  choseAt: chat.choseAt,
 });
 
-/** The chat in front, plus any others still being answered, so leaving one doesn't cut it off. */
+/** In milliseconds. `busy` hears of a question a moment after it was asked, and by then another chat can be in front. */
+const PAUSE = 500;
+
+/** The chat in front, plus any others with something still going on, so leaving one doesn't cut it off. */
 export function useSessions(busy: ReadonlySet<string>) {
   const [{ sessions, active }, set] = useState(() => {
     const first = blank();
@@ -35,28 +50,50 @@ export function useSessions(busy: ReadonlySet<string>) {
   });
 
   useEffect(() => {
-    set((s) => {
-      const kept = s.sessions.filter((x) => x.id === s.active || busy.has(x.id));
-      return kept.length === s.sessions.length ? s : { ...s, sessions: kept };
-    });
+    const timer = setTimeout(() => {
+      set((s) => {
+        const kept = s.sessions.filter((x) => x.id === s.active || busy.has(x.id));
+        return kept.length === s.sessions.length ? s : { ...s, sessions: kept };
+      });
+    }, PAUSE);
+    return () => clearTimeout(timer);
   }, [busy, active]);
 
-  const startNew = useCallback(() => {
-    const next = blank();
-    set((s) => ({ sessions: [...s.sessions, next], active: next.id }));
+  /** Brings an open chat to the front, or adds this one. */
+  const show = useCallback((session: Session) => {
+    set((s) => ({ sessions: s.sessions.some((x) => x.id === session.id) ? s.sessions : [...s.sessions, session], active: session.id }));
   }, []);
 
-  const open = useCallback((chat: StoredChat) => {
-    set((s) => ({
-      sessions: s.sessions.some((x) => x.id === chat.id) ? s.sessions : [...s.sessions, from(chat)],
-      active: chat.id,
-    }));
-  }, []);
+  /** `left` is a new chat that was left before anything was sent. */
+  const startNew = useCallback((left?: NewChat) => show(blank(left)), [show]);
+
+  const open = useCallback(
+    (chat: StoredChat, filters?: Filters) => {
+      const session = from(chat, filters);
+      show(session);
+      // the list this comes from can be a moment behind what was just saved. The next
+      // question is saved with all that is shown here, so it would be saved over the rest
+      const update = (now: StoredChat | null) => {
+        if (!now || editedAt(now) <= editedAt(chat)) return;
+        // by its key, since a chat that was still open has everything already
+        set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.key === session.key ? from(now, filters) : x)) }));
+      };
+      void getChat(chat.id).then(update, () => {});
+    },
+    [show],
+  );
 
   /** A sync brought in a newer version of a chat that is open here. */
   const reload = useCallback((chat: StoredChat) => {
-    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...from(chat), filters: x.filters } : x)) }));
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? from(chat, x.filters) : x)) }));
   }, []);
+
+  /** Takes over the model and effort of a chat, which another device can change without a new message. */
+  const follow = useCallback((chat: StoredChat) => {
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id && (chat.choseAt ?? 0) >= (x.choseAt ?? 0) ? { ...x, pref: chat.pref ?? null, effort: asChoice(chat.effort), choseAt: chat.choseAt } : x)) }));
+  }, []);
+
+  const toFront = useCallback((id: string) => set((s) => (s.sessions.some((x) => x.id === id) ? { ...s, active: id } : s)), []);
 
   /** For a chat that was deleted. Closing it stops an answer that is still being written. */
   const drop = useCallback((id: string) => {
@@ -73,5 +110,15 @@ export function useSessions(busy: ReadonlySet<string>) {
     set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === s.active ? { ...x, filters: change(x.filters) } : x)) }));
   }, []);
 
-  return { sessions, active, startNew, open, reload, drop, setFilters };
+  /** Gives the chat in front its own model, or null to have it follow the one for all chats. */
+  const setPref = useCallback((pref: string | null) => {
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === s.active ? { ...x, pref, choseAt: Date.now() } : x)) }));
+  }, []);
+
+  /** The same for how long the model thinks. */
+  const setEffort = useCallback((effort: EffortChoice | null) => {
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === s.active ? { ...x, effort, choseAt: Date.now() } : x)) }));
+  }, []);
+
+  return { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort };
 }

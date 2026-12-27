@@ -19,6 +19,7 @@ import { Tabs } from "../ui/Tabs";
 import { LibraryRow } from "./LibraryRow";
 import { NoteBrowser, NoteRow } from "./NoteBrowser";
 import { SavedTo } from "./SavedTo";
+import { useAdd } from "./use-add";
 
 type Section = "chats" | "reports" | "notes";
 
@@ -26,6 +27,8 @@ export interface SidebarProps {
   library: Library;
   activeChat: string | null;
   activeReport: string | null;
+  /** The chat a new question goes to, also while a report is shown. It can't be used in its own question. */
+  frontChat?: string;
   /** Chats that are still being answered. */
   busy: ReadonlySet<string>;
   filters: Filters;
@@ -120,8 +123,9 @@ function RowBoundary({ kind, item, onRemove, children }: { kind: "chat" | "repor
   );
 }
 
-function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: StoredChat }) {
+function ChatRow({ chat, library, activeChat, frontChat = activeChat ?? undefined, busy }: SidebarProps & { chat: StoredChat }) {
   const { openChat } = useActions();
+  const add = useAdd();
   const { label } = useVault();
   const remove = () => void library.removeChat(chat.id);
   return (
@@ -136,6 +140,7 @@ function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: Sto
         onOpen={() => openChat(chat.id)}
         onRename={(t) => void library.renameChat(chat.id, t)}
         onPin={() => void library.pinChat(chat.id, !chat.pinned)}
+        onUse={chat.id === frontChat ? undefined : () => add({ kind: "chat", id: chat.id, title: chat.title }, chat.title)}
         onRemove={remove}
       />
     </RowBoundary>
@@ -144,6 +149,7 @@ function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: Sto
 
 function ReportRow({ report, library, activeReport }: SidebarProps & { report: Report }) {
   const { openReport } = useActions();
+  const add = useAdd();
   const { label } = useVault();
   const remove = () => void library.removeReport(report.id);
   return (
@@ -161,6 +167,7 @@ function ReportRow({ report, library, activeReport }: SidebarProps & { report: R
         active={report.id === activeReport}
         onOpen={() => openReport(report.id)}
         onRename={(t) => void library.renameReport(report.id, t)}
+        onUse={report.markdown ? () => add({ kind: "report", id: report.id, title: report.title }, report.title) : undefined}
         onRemove={remove}
       />
     </RowBoundary>

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { forOnce } from "@/lib/caching";
-import { chooseBestFree, ensureCatalog, findModel, parseCatalog, resetCatalogForTests, type BestFreeState, type Uptime } from "@/lib/catalog";
+import { chooseBestFree, ensureCatalog, findModel, parseCatalog, refreshCatalog, resetCatalogForTests, type BestFreeState, type Uptime } from "@/lib/catalog";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-27T00:00:00Z");
@@ -36,6 +36,59 @@ test("which models take a schema, and which charge for keeping a prompt, comes f
     raw("a/silent", priced()),
   ]);
   expect(models.map((m) => [m.fixedForm, m.paidStorage])).toEqual([[true, true], [false, false], [false, false]]);
+});
+
+test("which models can look at pictures comes from the list", () => {
+  const takes = (...input_modalities: string[]) => ({ architecture: { input_modalities, output_modalities: ["text"] } });
+  const models = parseCatalog([raw("a/sees", takes("text", "image")), raw("a/reads", takes("text", "file")), raw("a/silent")]);
+  expect(models.map((m) => m.sees)).toEqual([true, false, false]);
+});
+
+test("the levels of thinking come from the list, from least to most", () => {
+  const thinks = (reasoning: unknown) => parseCatalog([raw("a/b", { reasoning })])[0];
+  expect(thinks({ supported_efforts: ["high", "medium", "low", "none"], default_effort: "medium" })).toMatchObject({ efforts: ["none", "low", "medium", "high"], usualEffort: "medium" });
+  // it can't be switched off, whatever the list says
+  expect(thinks({ supported_efforts: ["high", "low", "none"], mandatory: true }).efforts).toEqual(["low", "high"]);
+  // null stands for all, and one level is no choice
+  expect(thinks({ supported_efforts: null }).efforts).toHaveLength(7);
+  for (const none of [undefined, {}, { mandatory: true }, { supported_efforts: ["high"] }, { supported_efforts: "high" }, { supported_efforts: ["warp", 9] }]) expect(thinks(none).efforts).toEqual([]);
+  expect(thinks({ supported_efforts: ["high", "low"], default_effort: "warp" }).usualEffort).toBeUndefined();
+});
+
+test("the longest answer comes from the list, when it says so", () => {
+  const longest = (top_provider: unknown) => parseCatalog([raw("a/b", { top_provider })])[0].longest;
+  expect([longest({ max_completion_tokens: 8000 }), longest({ max_completion_tokens: null }), longest(undefined)]).toEqual([8000, undefined, undefined]);
+});
+
+test("a list from before pictures is used at first, and fetched again at once", async () => {
+  const seeing = raw("a/sees", { architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } });
+  const [{ sees: _, efforts: __, ...old }] = parseCatalog([seeing]);
+  const best = { ...none, current: "a/sees" };
+  const saved = {
+    "askvault.catalog.v1": JSON.stringify({ models: [old], fetchedAt: Date.now() }),
+    "askvault.bestFree.v1": JSON.stringify({ best, notice: null, refused: {} }),
+  } as Record<string, string>;
+  vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null, setItem: (key: string, value: string) => void (saved[key] = value) });
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return Response.json({ data: url.includes("/endpoints") ? { endpoints: [] } : [seeing] });
+  });
+  const lists = () => asked.filter((url) => !url.includes("/endpoints")).length;
+
+  resetCatalogForTests();
+  await ensureCatalog();
+  expect(findModel("a/sees")?.label).toBe("a/sees");
+  await vi.waitFor(() => expect(findModel("a/sees")?.sees).toBe(true));
+  expect(lists()).toBe(1);
+  // the new list was saved, and is young enough to keep
+  await vi.waitFor(() => expect(saved["askvault.catalog.v1"]).toContain('"sees":true'));
+  resetCatalogForTests();
+  await ensureCatalog();
+  await refreshCatalog();
+  expect(findModel("a/sees")?.sees).toBe(true);
+  expect(lists()).toBe(1);
+  vi.unstubAllGlobals();
 });
 
 test("a list saved by an earlier version, which says neither, means no", async () => {

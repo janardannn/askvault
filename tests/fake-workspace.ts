@@ -3,6 +3,7 @@
 import type { Analysis, NextRun, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
 import type { Engine, EngineConfig, Filters, IndexStatus, NoteMeta, RelatedNote, SectionHit } from "@/lib/engine/protocol";
 import type { Storage, StorageStatus } from "@/lib/storage/types";
+import type { VaultFile, VaultFiles } from "@/lib/vault-files";
 import type { Workspace } from "@/lib/workspace";
 import { FAKE_NOTES, type FakeNote } from "./fake-notes";
 
@@ -52,6 +53,8 @@ function sectionsOf(path: string, text: string): Section[] {
 }
 
 export interface FakeOptions {
+  /** Notes that share something with a question, but not enough. */
+  maybe?: string[];
   notes?: Record<string, FakeNote>;
   vaultId?: string;
   blocked?: boolean;
@@ -62,6 +65,8 @@ export interface FakeOptions {
   unchecked?: string;
   /** Notes taken out of a report because their folder was left out since. */
   leftOut?: number;
+  /** Pictures and PDFs in the vault, by path. */
+  files?: Record<string, BlobPart>;
   /** Embedding models this vault is already prepared with. */
   prepared?: string[];
   /** Pause between notes in a thorough run. */
@@ -80,13 +85,15 @@ export function createFakeEngine(opts: FakeOptions = {}) {
   const visible = () =>
     Object.keys(notes).filter((p) => !config.excluded.some((x) => p.startsWith(`${x}/`)));
   const sections = () => visible().flatMap((p) => sectionsOf(p, notes[p].text));
-  const matches = (path: string, f: Filters = {}) => {
+  const matches = (path: string, f: Filters = {}): boolean => {
     const { date } = notes[path];
     return (
       (!f.folder || path.startsWith(`${f.folder}/`)) &&
       (f.tags ?? []).every((t) => tagsOf(notes[path]).includes(t)) &&
       (!f.after || date >= f.after) &&
-      (!f.before || date <= f.before)
+      (!f.before || date <= f.before) &&
+      (!f.paths || f.paths.includes(path)) &&
+      (!f.oneOf || f.oneOf.some((x) => matches(path, x)))
     );
   };
   const meta = (path: string): NoteMeta => ({
@@ -127,6 +134,10 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     async takeOver() {
       log("takeOver");
       return settle();
+    },
+    async relevant(question, o = {}) {
+      const hits = await engine.search(question, { ...o, limit: 60 });
+      return [...new Set(hits.map((h) => h.path))].map((path) => ({ path, likely: !opts.maybe?.includes(path) }));
     },
     async search(query, o = {}) {
       log("search", query, o);
@@ -265,12 +276,17 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
   const analysis: Analysis = {
     async plan(question, scope: Scope) {
       let paths: string[];
+      let maybe: string[] = [];
       if (scope.kind === "notes") paths = scope.paths;
-      else if (scope.kind === "relevant") paths = [...new Set((await engine.search(question, { filters: scope.filters, limit: 60 })).map((h) => h.path))];
-      else paths = (await engine.listNotes({ ...scope.filters, sort: "date", limit: 100 })).notes.map((n) => n.path);
-      const planned = paths.map((path) => ({ path, title: titleOf(path), date: notes[path].date, tokens: tokensOf(notes[path]) }));
+      else if (scope.kind === "relevant") {
+        const found = await engine.relevant(question, { filters: scope.filters });
+        paths = found.filter((n) => n.likely).map((n) => n.path);
+        maybe = found.filter((n) => !n.likely).map((n) => n.path);
+      } else paths = (await engine.listNotes({ ...scope.filters, sort: "date", limit: 100 })).notes.map((n) => n.path);
+      const plannedOf = (path: string) => ({ path, title: titleOf(path), date: notes[path].date, tokens: tokensOf(notes[path]) });
+      const planned = paths.map(plannedOf);
       const tokens = planned.reduce((a, n) => a + n.tokens, 0);
-      return { question, scope, notes: planned, unsure: opts.unsure ?? [], unchecked: opts.unchecked, model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
+      return { question, scope, notes: planned, maybe: maybe.map(plannedOf), unsure: opts.unsure ?? [], unchecked: opts.unchecked, model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
     },
     async start(plan) {
       started.push(plan);
@@ -360,10 +376,24 @@ export function createFakeStorage() {
   return { storage, calls, setStatus: set, incoming: () => incoming$.emit(), named: (name: string) => calls.filter((c) => c.name === name) };
 }
 
+/** Pictures and PDFs by path. Their contents are whatever a test puts in. */
+export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFiles {
+  const all = (): VaultFile[] => Object.keys(files).sort().map((path) => ({ path, kind: /\.pdf$/i.test(path) ? "pdf" : "picture" }));
+  return {
+    list: async () => all(),
+    find: async (target) => all().find((f) => f.path === target || f.path.endsWith(`/${target}`)) ?? null,
+    open: async (path) => {
+      if (!(path in files)) throw new Error(`There is no file at "${path}".`);
+      return new File([files[path]], path.split("/").at(-1)!);
+    },
+    refresh: () => {},
+  };
+}
+
 export function createFakeWorkspace(opts: FakeOptions = {}) {
   const engine = createFakeEngine(opts);
   const analysis = createFakeAnalysis(engine.engine, opts);
   const storage = createFakeStorage();
-  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, storage: storage.storage };
+  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, storage: storage.storage, files: createFakeFiles(opts.files) };
   return { workspace, engine, analysis, storage };
 }

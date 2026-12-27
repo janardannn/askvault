@@ -6,10 +6,14 @@ import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
 import { clock, fullTime, money, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
-import { sourcesOf } from "@/app/lib/sources";
+import { soundPieces, sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
+import { linksOf } from "@/lib/attach/links";
+import { attachedIn, isOnlyLinked } from "@/lib/attach/send";
+import type { QuestionMeta } from "@/lib/attach/types";
 import { labelFor } from "@/lib/catalog";
 import { filtersOf, lastQuestion, type MetaEvt } from "@/lib/chats";
+import { asChoice, EFFORT_NAMES } from "@/lib/effort";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
 import { useActions } from "@/lib/use-actions";
@@ -18,6 +22,9 @@ import { CopyButton } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "./Markdown";
 import { LocateContext, useNoteIndex } from "./NoteLinks";
+import { QuestionActions } from "./QuestionActions";
+import { QuestionPieces } from "./QuestionPieces";
+import { QuestionText } from "./QuestionText";
 import { QuoteCheck } from "./QuoteCheck";
 import { ToolSteps } from "./ToolSteps";
 
@@ -32,12 +39,12 @@ export interface MessagesProps {
 }
 
 const metaOf = (m: UIMessage) => (m.metadata ?? {}) as Partial<MessageMeta>;
-const textOf = (m: UIMessage) =>
+export const textOf = (m: UIMessage) =>
   m.parts.map((p) => (p.type === "text" ? p.text : "")).filter(Boolean).join("\n\n").trim();
 /** "Projects, #harbour", or nothing when every note was searched. */
 const scopeOf = (question?: UIMessage) => filterChips(filtersOf(question)).map((c) => c.label).join(", ");
 const NO_QUOTES: string[] = [];
-const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool);
+const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool) || !!metaOf(m).cut;
 
 /** The conversation, with markers and errors where they happened. */
 export function Messages({ messages, events, busy, selected, onSources, onRetry }: MessagesProps) {
@@ -64,7 +71,7 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
       {messages.map((m, i) => (
         <div key={m.id} className="turn">
           {m.role === "user" ? (
-            <Question message={m} />
+            <Question message={m} busy={busy} />
           ) : hasContent(m) ? (
             <Answer
               message={m}
@@ -72,7 +79,7 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
               notFound={isLive(m) ? NO_QUOTES : quotesNotFound(messages, i)}
               selected={m.id === selected}
               onSources={onSources}
-              scope={scopeOf(askedBy(i))}
+              asked={askedBy(i)}
               question={!busy && m === last && question ? question : null}
             />
           ) : null}
@@ -132,11 +139,26 @@ function Time({ iso }: { iso?: string }) {
   ) : null;
 }
 
-const Question = memo(function Question({ message }: { message: UIMessage }) {
+const Question = memo(function Question({ message, busy }: { message: UIMessage; busy: boolean }) {
+  const text = textOf(message);
+  const { pieces, damaged } = useMemo(() => {
+    const all = attachedIn(message);
+    const pieces = soundPieces(all);
+    return { pieces, damaged: all.length - pieces.length };
+  }, [message]);
+  const { createdAt, format } = (message.metadata ?? {}) as Partial<QuestionMeta>;
   return (
     <div className="row row-user">
-      <div className="bubble-user">{textOf(message)}</div>
-      <Time iso={metaOf(message).createdAt} />
+      {text && (
+        <div className="bubble-user">
+          <QuestionText text={text} pieces={pieces} />
+        </div>
+      )}
+      <QuestionPieces pieces={pieces} damaged={damaged} only={isOnlyLinked(message)} format={format} />
+      <div className="question-foot">
+        <QuestionActions message={message} text={text} pieces={pieces} busy={busy} />
+        <Time iso={createdAt} />
+      </div>
     </div>
   );
 });
@@ -162,7 +184,7 @@ const Answer = memo(function Answer({
   live,
   notFound,
   selected,
-  scope,
+  asked,
   question,
   onSources,
 }: {
@@ -170,17 +192,18 @@ const Answer = memo(function Answer({
   live: boolean;
   notFound: string[]; // quotes that aren't in what was read
   selected: boolean;
-  scope: string;
+  asked?: UIMessage; // the question this answers
   question: UIMessage | null; // set on the last answer only
   onSources: (id: string) => void;
 }) {
   const idx = useNoteIndex();
   const { draft } = useActions();
-  const { model, createdAt, usage } = metaOf(message);
+  const { model, createdAt, usage, effort, cut } = metaOf(message);
+  const level = asChoice(effort);
   const reused = reusedPart(usage);
   const text = textOf(message);
   const blocks = blocksOf(message);
-  const sources = useMemo(() => sourcesOf(message.parts, idx), [message, idx]);
+  const sources = useMemo(() => sourcesOf(message.parts, idx, attachedIn(asked)), [message, idx, asked]);
   const locate = useMemo(() => {
     const first = new Map(sources.map((s) => [s.path, s.sections[0]]));
     return (path: string) => {
@@ -189,11 +212,16 @@ const Answer = memo(function Answer({
     };
   }, [sources]);
 
+  function goThrough(question: UIMessage) {
+    const again = { mode: "thorough" as const, filters: filtersOf(question), links: linksOf(soundPieces(attachedIn(question))) };
+    draft(textOf(question), again);
+  }
+
   return (
     <div className="row row-assistant">
       <Avatar />
       <article className={`msg-body ${selected ? "selected" : ""}`} aria-label="Answer">
-        <Scope text={scope} live={live} />
+        <Scope text={scopeOf(asked)} live={live} />
         <LocateContext.Provider value={locate}>
           {blocks.map((b, i) =>
             b.kind === "text" ? (
@@ -203,6 +231,7 @@ const Answer = memo(function Answer({
             ),
           )}
         </LocateContext.Provider>
+        {!live && cut && <CutShort own={cut === "limit"} empty={!text} />}
         <QuoteCheck quotes={notFound} />
         {!live && (
           <footer className="msg-foot">
@@ -218,13 +247,14 @@ const Answer = memo(function Answer({
                 type="button"
                 className="foot-btn"
                 title="Read every relevant note about this, and write a report"
-                onClick={() => draft(textOf(question), { mode: "thorough", filters: filtersOf(question) })}
+                onClick={() => goThrough(question)}
               >
                 Go through all notes
               </button>
             )}
             <span className="foot-meta">
               {model && <ModelName id={model} />}
+              {level && <span title="How long the model was asked to think">{level === "none" ? "no thinking" : `${EFFORT_NAMES[level].toLowerCase()} effort`}</span>}
               {typeof usage?.cost === "number" && <span title={`${usage.input} tokens in, ${usage.output} out`}>{usage.cost === 0 ? "free" : money(usage.cost)}</span>}
               {reused && <span title={reused.title}>{reused.text}</span>}
               <Time iso={createdAt} />
@@ -235,6 +265,32 @@ const Answer = memo(function Answer({
     </div>
   );
 });
+
+/** Why an answer isn't finished, and what helps. */
+export const cutShort = (own: boolean, empty: boolean) =>
+  `${empty ? "There was no room left for an answer." : "This answer isn’t finished."} ${
+    own
+      ? `It reached the limit you set, which counts thinking as well. ${empty ? "Raise the limit or choose a lower effort, then ask again." : "Ask it to go on, or raise the limit."}`
+      : `The model can’t write more at once. ${empty ? "Choose a lower effort or another model, then ask again." : "Ask it to go on."}`
+  }`;
+
+/** An answer that looks finished but isn't would mislead. */
+function CutShort({ own, empty }: { own: boolean; empty: boolean }) {
+  const { openSettings } = useActions();
+  return (
+    <div className="cut-short" role="note">
+      <Icon name="warning" size={14} />
+      <p>
+        {cutShort(own, empty)}{" "}
+        {own && (
+          <button type="button" className="text-btn" onClick={() => openSettings("advanced")}>
+            Change the limit
+          </button>
+        )}
+      </p>
+    </div>
+  );
+}
 
 function ModelName({ id }: { id: string }) {
   const icon = providerIconSrc(id);

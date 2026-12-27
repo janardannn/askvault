@@ -74,6 +74,7 @@ export function connect(port: EnginePort): Engine {
     status: ask("status"),
     takeOver: ask("takeOver"),
     search: ask("search"),
+    relevant: ask("relevant"),
     findExact: ask("findExact"),
     listNotes: ask("listNotes"),
     readNote: ask("readNote"),

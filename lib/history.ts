@@ -7,7 +7,7 @@
  */
 
 import { asSchema, type ToolSet } from "ai";
-import { folderOf } from "./engine/filters";
+import { fold, folderOf } from "./engine/filters";
 import type { NoteList, NotePage, SectionHit } from "./engine/protocol";
 import { isLeftOut, isMarkdown, type NoteContent, type SearchHit } from "./vault-browser";
 
@@ -27,6 +27,24 @@ function repairPart(p: any): any | null {
 const isContent = (p: any) =>
   p.type !== "step-start" && !(p.type === "text" && !p.text?.trim());
 
+/** It says something or looked something up. An answer can also end while the model was still thinking. */
+export const hasAnswer = (m: { parts: any[] }): boolean => m.parts.some((p) => (p.type === "text" ? !!p.text?.trim() : p.type.startsWith("tool-") || p.type === "dynamic-tool"));
+
+const CUT_OFF = "(This answer was cut off before anything was written.)";
+
+/**
+ * An answer whose last step is only thoughts would be sent as an empty message,
+ * which some companies refuse. Leaving the step out isn't safe either: then the
+ * next question comes straight after what a tool returned.
+ */
+export function withLastWords<T>(message: T): T {
+  const m = message as any;
+  if (m.role !== "assistant") return message;
+  const start = m.parts.map((p: any) => p.type).lastIndexOf("step-start") + 1;
+  if (hasAnswer({ parts: m.parts.slice(start) })) return message;
+  return { ...m, parts: [...m.parts.slice(0, start), { type: "text", text: CUT_OFF }] };
+}
+
 /** Returns the same array when nothing needed fixing. */
 export function repairHistory<T>(messages: T[]): T[] {
   let changed = false;
@@ -34,7 +52,8 @@ export function repairHistory<T>(messages: T[]): T[] {
   for (const m of (messages ?? []) as any[]) {
     const parts = Array.isArray(m?.parts) ? m.parts : [];
     const fixed = parts.map(repairPart).filter(Boolean);
-    if (!fixed.some(isContent)) {
+    // one that ran out of room still has to say so, and what it cost
+    if (!fixed.some(isContent) && !(fixed.length && m.metadata?.cut)) {
       changed = true;
       continue;
     }
@@ -92,14 +111,35 @@ const toSections = ({ path, matches }: SearchHit): Omit<SectionHit, "score" | "v
   }));
 
 const LEFT_OUT = "This is in a folder the user has left out of askvault, so it can't be used.";
+const LINK_LEFT_OUT = "The user linked something here from a folder they have left out of askvault, so it can't be used.\n";
+
+const isGone = (path: unknown, folders: string[]) =>
+  typeof path === "string" && [path, folderOf({ folder: path.trim() })].some((p) => isLeftOut(p, folders));
+
+/** The parts of a question, with a sentence in place of what was linked from these folders. lib/attach/send.ts marks what each part is about. */
+const withoutLinked = (parts: any[], folders: string[], onlyElsewhere = false) =>
+  parts.flatMap((p) => {
+    const { paths, cites, elsewhere } = (p?.providerOptions ?? p?.providerMetadata)?.askvault ?? {};
+    if (onlyElsewhere && !elsewhere) return [p];
+    const isAbout = (Array.isArray(paths) && paths.some((path) => isGone(path, folders))) || (cites && namesFolder(p.text, folders));
+    if (!isAbout) return [p];
+    // the line before a picture has the same marks, and becomes the sentence
+    return p.type === "file" ? [] : [{ type: "text", text: LINK_LEFT_OUT }];
+  });
+
+/** Whether a text has a path in one of these folders. One too many is better here than one too few. */
+export function namesFolder(text: string, folders: string[]): boolean {
+  const words = fold(text);
+  return folders.map((f) => fold(folderOf({ folder: f }))).some((f) => f && words.includes(`${f}/`));
+}
 
 /**
- * What is about to be sent, without anything tools were asked or answered about
- * notes in these folders. What the assistant wrote itself stays.
+ * What is about to be sent, without what was linked from these folders, and
+ * without anything tools were asked or answered about notes in them. What the
+ * person and the assistant wrote themselves stays.
  */
-export function withoutLeftOut<T>(prompt: T[], folders: string[]): T[] {
-  const gone = (path: unknown) =>
-    typeof path === "string" && [path, folderOf({ folder: path.trim() })].some((p) => isLeftOut(p, folders));
+export function withoutLeftOut<T>(prompt: T[], folders: string[], anywhere: string[] = []): T[] {
+  const gone = (path: unknown) => isGone(path, folders);
   /** For errors, and for inputs that aren't valid JSON: there a path always follows a quotation mark. */
   const quotes = (text: string) => [...text.matchAll(/"/g)].some(({ index }) => gone(text.slice(index + 1)));
 
@@ -131,6 +171,7 @@ export function withoutLeftOut<T>(prompt: T[], folders: string[]): T[] {
   let hidden = new Set<string>(); // calls of the latest step, whose results come in the next message
   return (prompt as any[]).map((m, i) => {
     if (!Array.isArray(m.content)) return m;
+    if (m.role === "user") return { ...m, content: withoutLinked(withoutLinked(m.content, folders), anywhere, true) };
     if (m.role === "assistant") {
       const results = prompt[i + 1] as any;
       const parts = [...m.content, ...(results?.role === "tool" ? results.content : [])];
@@ -146,9 +187,16 @@ export function withoutLeftOut<T>(prompt: T[], folders: string[]): T[] {
   });
 }
 
-/** The same for one saved answer, before it becomes part of a prompt. */
-export function answerWithoutLeftOut<T>(message: T, folders: string[]): T {
+/** The same for what a question about this vault has from another one, and nothing else in it. */
+export function withoutLeftOutElsewhere<T>(message: T, folders: string[]): T {
   const m = message as any;
+  return m.role === "user" ? { ...m, parts: withoutLinked(m.parts, folders, true) } : message;
+}
+
+/** The same for one saved question or answer, before it becomes part of a prompt. A question has been through `forModel`. */
+export function messageWithoutLeftOut<T>(message: T, folders: string[]): T {
+  const m = message as any;
+  if (m.role === "user") return { ...m, parts: withoutLinked(m.parts, folders) };
   if (m.role !== "assistant") return message;
   const parts = m.parts.map((p: any) => {
     if (!p.type?.startsWith("tool-")) return p;

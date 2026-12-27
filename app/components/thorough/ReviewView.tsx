@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useModelOrigin } from "@/app/lib/companies";
 import { count, folderOf, plural, price, shortDate } from "@/app/lib/format";
 import { hasFilters } from "@/app/lib/filters";
@@ -17,9 +17,10 @@ import { Empty, Loading, Segmented } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Unsure } from "./Unsure";
 
-type Sort = "date" | "size" | "name";
+type Sort = "match" | "date" | "size" | "name";
 const SHOWN = 200;
 const SORTS: Record<Sort, (a: PlannedNote, b: PlannedNote) => number> = {
+  match: () => 0, // the order they come in
   date: (a, b) => b.date.localeCompare(a.date),
   size: (a, b) => b.tokens - a.tokens,
   name: (a, b) => a.path.localeCompare(b.path),
@@ -39,11 +40,13 @@ export function ReviewView({
 }) {
   const { analysis } = useWorkspace();
   const { openReport } = useActions();
-  const [kind, setKind] = useState<ScopeKind>(initial.kind === "filters" ? "filters" : "relevant");
+  const [kind, setKind] = useState<ScopeKind>(initial.kind === "notes" ? "linked" : initial.kind);
+  const linked = initial.kind === "notes" ? initial : null;
   const [filters, setFilters] = useState<Filters>((initial.kind !== "notes" && initial.filters) || {});
   const [plan, setPlan] = useState<RunPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  // what was ticked or unticked by hand, which outlives a new plan
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [starting, setStarting] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -51,11 +54,13 @@ export function ReviewView({
     let live = true;
     setPlan(null);
     setError(null);
-    analysis.plan(question, { kind, filters }).then(
+    analysis.plan(question, kind === "linked" ? linked! : { kind, filters }, model).then(
       (p) => {
         if (!live) return;
         setPlan(p);
-        announce(`${plural(p.notes.length, "note")} to review`);
+        const none = !p.notes.length && p.maybe?.length;
+        const ticked = p.maybe?.filter((n) => choices.get(n.path)).length;
+        announce(none ? `It isn’t clear which notes you mean. ${plural(none, "note")} listed, ${ticked ? `${count(ticked)} ticked` : "none ticked yet"}.` : `${plural(p.notes.length, "note")} to review`);
       },
       (err) => live && setError(err instanceof Error ? err.message : "The notes couldn't be listed."),
     );
@@ -63,12 +68,18 @@ export function ReviewView({
       live = false;
     };
     // the price depends on the model, so a change of model needs a new plan
-  }, [analysis, question, kind, filters, model, attempt]);
+  }, [analysis, question, kind, linked, filters, model, attempt]);
 
-  const chosen = useMemo(() => plan?.notes.filter((n) => !removed.has(n.path)) ?? [], [plan, removed]);
+  const { chosen, removed } = useMemo(() => {
+    const maybe = new Set(plan?.maybe?.map((n) => n.path));
+    const all = [...(plan?.notes ?? []), ...(plan?.maybe ?? [])];
+    const wanted = (n: PlannedNote) => choices.get(n.path) ?? !maybe.has(n.path);
+    return { chosen: all.filter(wanted), removed: new Set(all.filter((n) => !wanted(n)).map((n) => n.path)) };
+  }, [plan, choices]);
+  const untouched = !!plan && chosen.length === plan.notes.length && plan.notes.every((n) => !removed.has(n.path));
   const tokens = chosen.reduce((sum, n) => sum + n.tokens, 0);
   // writing the report costs about the same for any number of notes, so a share of the total won't do
-  const cost = !plan ? null : chosen.length === plan.notes.length ? plan.estimatedCost : estimate(chosen, plan.model, plan.question).cost;
+  const cost = !plan ? null : untouched ? plan.estimatedCost : estimate(chosen, plan.model, plan.question).cost;
 
   async function start() {
     if (!plan) return;
@@ -96,13 +107,14 @@ export function ReviewView({
               value={kind}
               onChange={setKind}
               options={[
+                ...(linked ? [{ id: "linked" as const, label: "Notes I linked" }] : []),
                 { id: "relevant", label: "Notes that look relevant" },
                 { id: "filters", label: hasFilters(filters) ? "All notes in the filter" : "All notes" },
               ]}
             />
-            <FilterButton filters={filters} onChange={setFilters} />
+            {kind !== "linked" && <FilterButton filters={filters} onChange={setFilters} />}
           </div>
-          <FilterChips filters={filters} onChange={setFilters} />
+          {kind !== "linked" && <FilterChips filters={filters} onChange={setFilters} />}
           <Unsure of={plan} />
 
           {error ? (
@@ -114,16 +126,23 @@ export function ReviewView({
             </Empty>
           ) : !plan ? (
             <Loading label={kind === "relevant" ? "Finding the notes that look relevant" : "Listing the notes"} />
-          ) : !plan.notes.length ? (
+          ) : !plan.notes.length && !plan.maybe?.length ? (
             <Empty title="No notes to read">
-              {kind === "relevant" ? "The search found nothing for this question. Try other words, or choose all notes." : "No notes match these filters. Remove one to see more."}
+              {kind === "relevant" ? "No note seems to be about this question. Try other words, or choose all notes." : "No notes match these filters. Remove one to see more."}
             </Empty>
           ) : (
-            <PlanList notes={plan.notes} removed={removed} onRemoved={setRemoved} />
+            <PlanList
+              key={kind}
+              notes={plan.notes}
+              maybe={plan.maybe ?? []}
+              ranked={kind === "relevant"}
+              removed={removed}
+              onChoose={(paths, keep) => setChoices((c) => new Map([...c, ...paths.map((p) => [p, keep] as const)]))}
+            />
           )}
         </div>
       </div>
-      {plan && plan.notes.length > 0 && !error && (
+      {plan && plan.notes.length + (plan.maybe?.length ?? 0) > 0 && !error && (
         <div className="dock column">
           <div className="review-foot">
             <div className="review-sum" role="status">
@@ -154,37 +173,53 @@ function Recipient({ model, cost }: { model: string; cost: number | null }) {
 }
 
 function PlanList({
-  notes,
+  notes: likely,
+  maybe,
+  ranked,
   removed,
-  onRemoved,
+  onChoose,
 }: {
   notes: PlannedNote[];
+  /** Weaker matches. They start out unticked, and out of sight when there are better ones. */
+  maybe: PlannedNote[];
+  ranked: boolean;
   removed: ReadonlySet<string>;
-  onRemoved: (r: ReadonlySet<string>) => void;
+  onChoose: (paths: string[], keep: boolean) => void;
 }) {
   const { openNote } = useActions();
   const { notes: metas } = useVault();
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort>("date");
+  const [sort, setSort] = useState<Sort>(ranked ? "match" : "date");
+  const [asked, setMore] = useState(false);
+  const more = asked || !likely.length;
+  const notes = useMemo(() => (more ? [...likely, ...maybe] : likely), [likely, maybe, more]);
   const [shown, setShown] = useState(SHOWN);
   const sizes = useMemo(() => new Map(metas?.map((m) => [m.path, m.sizeKB])), [metas]);
 
   const q = query.trim().toLowerCase();
   const list = useMemo(() => notes.filter((n) => n.path.toLowerCase().includes(q)).sort(SORTS[sort]), [notes, q, sort]);
-  const set = (paths: string[], keep: boolean) => {
-    const next = new Set(removed);
-    for (const p of paths) if (keep) next.delete(p); else next.add(p);
-    onRemoved(next);
-  };
   const kept = list.filter((n) => !removed.has(n.path)).length;
 
+  // the button that shows the weaker matches goes away, and they can be further up
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    const weak = new Set(maybe.map((n) => n.path));
+    const at = list.slice(0, shown).findIndex((n) => weak.has(n.path));
+    const boxes = box.current?.querySelectorAll<HTMLInputElement>(".plan-list input");
+    (boxes?.[at] ?? box.current?.querySelector("input"))?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
+
   return (
-    <section aria-label="Notes to read">
+    <section ref={box} aria-label="Notes to read">
+      {!likely.length && <p className="side-note plan-none">It isn’t clear which notes you mean, so none were ticked for you. These come closest. A name or a date in your question helps.</p>}
       <div className="plan-tools">
         <input type="search" className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Find in ${plural(notes.length, "note")}`} aria-label="Find in these notes" />
         <label className="plan-sort">
           Sort by
           <select className="field" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+            {ranked && <option value="match">Best match first</option>}
             <option value="date">Newest first</option>
             <option value="size">Largest first</option>
             <option value="name">Name</option>
@@ -199,7 +234,7 @@ function PlanList({
             ref={(el) => {
               if (el) el.indeterminate = kept > 0 && kept < list.length;
             }}
-            onChange={(e) => set(list.map((n) => n.path), e.target.checked)}
+            onChange={(e) => onChoose(list.map((n) => n.path), e.target.checked)}
           />
           {count(kept)} of {count(list.length)} chosen
         </label>
@@ -210,7 +245,7 @@ function PlanList({
       <ul className="plan-list">
         {list.slice(0, shown).map((n) => (
           <li key={n.path} className={removed.has(n.path) ? "off" : ""}>
-            <input type="checkbox" aria-label={`Read ${n.path}`} checked={!removed.has(n.path)} onChange={(e) => set([n.path], e.target.checked)} />
+            <input type="checkbox" aria-label={`Read ${n.path}`} checked={!removed.has(n.path)} onChange={(e) => onChoose([n.path], e.target.checked)} />
             <button type="button" className="plan-name" title={`Preview ${n.path}`} onClick={() => openNote({ path: n.path })}>
               <span className="lib-title">{n.title}</span>
               <span className="lib-meta">{folderOf(n.path)}</span>
@@ -224,6 +259,11 @@ function PlanList({
       {list.length > shown && (
         <button type="button" className="ghost-sm" onClick={() => setShown(list.length)}>
           Show all {count(list.length)}
+        </button>
+      )}
+      {!more && maybe.length > 0 && (
+        <button type="button" className="ghost-sm" onClick={() => setMore(true)}>
+          Show {plural(maybe.length, "weaker match", "weaker matches")}
         </button>
       )}
     </section>

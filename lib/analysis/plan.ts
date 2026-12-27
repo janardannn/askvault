@@ -2,7 +2,7 @@
 
 import { AUTO_FREE, ensureCatalog, findModel } from "../catalog";
 import { fold, folderOf } from "../engine/filters";
-import type { Engine, Filters, SectionHit } from "../engine/protocol";
+import type { Engine, Filters } from "../engine/protocol";
 import { explainError } from "../errors";
 import { condense, sizeOf, type Piece } from "./condense";
 import { checkFolder } from "./folder";
@@ -114,6 +114,7 @@ const unlisted = (path: string): PlannedNote => ({
 
 export interface Found {
   notes: PlannedNote[];
+  maybe: PlannedNote[]; // share something with the question, but not enough to read them unasked
   unlisted: PlannedNote[]; // the index doesn't hold these, but they are tried, so they can be reported
   unsure: string[]; // couldn't be opened, so nobody knows whether they match
 }
@@ -129,15 +130,18 @@ export async function findNotes(engine: Engine, question: string, scope: Scope, 
     const paths = [...new Set(scope.paths)];
     // when a report is run again, a note that is gone was deleted, unless it only couldn't be opened
     const missing = paths.filter((p) => !known.has(p) && (!before || failed.includes(p)));
-    return { notes: paths.flatMap((p) => known.get(p) ?? []), unlisted: missing.map(unlisted), unsure: [] };
+    return { notes: paths.flatMap((p) => known.get(p) ?? []), maybe: [], unlisted: missing.map(unlisted), unsure: [] };
   }
 
   const filters = scope.filters ?? {};
   let notes = await listAll(engine, filters);
+  let maybe: PlannedNote[] = [];
   if (scope.kind === "relevant") {
     const known = new Map(notes.map((n) => [n.path, n]));
-    const paths = await relevantPaths(engine, question, filters, !before);
-    notes = [...new Set([...(before ?? []), ...paths])].flatMap((p) => known.get(p) ?? []);
+    const found = await engine.relevant(question, { filters, mode: before ? "keyword" : "auto" });
+    const listed = (paths: string[]) => paths.flatMap((p) => known.get(p) ?? []);
+    notes = listed([...new Set([...(before ?? []), ...found.filter((n) => n.likely).map((n) => n.path)])]);
+    maybe = listed(found.filter((n) => !n.likely && !before?.has(n.path)).map((n) => n.path));
   } else notes.sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
 
   // the folder of a note that can't be opened is known, but not its tags, its date or what it is about
@@ -146,7 +150,7 @@ export async function findNotes(engine: Engine, question: string, scope: Scope, 
   const unopened = failed.filter((p) => !chosen.has(p) && (!folder || fold(p).startsWith(`${folder}/`)));
   const certain = scope.kind === "filters" && !filters.tags?.length && !filters.after && !filters.before;
   const belongs = (path: string) => certain || !!before?.has(path);
-  return { notes, unlisted: unopened.filter(belongs).map(unlisted), unsure: unopened.filter((p) => !belongs(p)) };
+  return { notes, maybe, unlisted: unopened.filter(belongs).map(unlisted), unsure: unopened.filter((p) => !belongs(p)) };
 }
 
 export async function planRun(engine: Engine, question: string, scope: Scope, model: string): Promise<RunPlan> {
@@ -159,51 +163,11 @@ export async function planRun(engine: Engine, question: string, scope: Scope, mo
     question,
     scope,
     notes,
+    maybe: found.maybe,
     unsure: found.unsure,
     unchecked,
     model,
     tokens: notes.reduce((sum, n) => sum + n.tokens, 0),
     estimatedCost: estimate(notes, model, question).cost,
   };
-}
-
-// ---- finding every relevant note ---------------------------------------------
-
-// words about the asking rather than the subject
-const FILLER = new Set(
-  `a about across after again all also am an and any anything are as at be because been before being between both but by can change changed
-  changes compare could did do does doing each ever every everything explain find for from get give had has have how i if in into is it its just
-  know list made make many me mention mentioned more most much my myself no not note notes of off on one only or other our out over said say
-  should show since so some something summarise summarize summary tell than that the their them then there these they thing things think
-  thinking this those thought thoughts through to under until up us use using vault very was we were what when where which while who why
-  will with would write written wrote you your`.split(/\s+/),
-);
-const EDGES = /^["'“”‘’([{<]+|["'“”‘’)\]}>,.;:!?]+$/g;
-const MOST_TOPICS = 4;
-
-/** The words that carry the subject, and the phrases they form: "remote work" and "office leases". */
-function subjectOf(question: string): { subject: string; topics: string[] } {
-  const topics: string[][] = [[]];
-  for (const raw of question.split(/\s+/)) {
-    const word = raw.replace(EDGES, "");
-    if (!word || FILLER.has(word.toLowerCase())) topics.push([]);
-    else topics.at(-1)!.push(word);
-    if (/[,;:.!?]$/.test(raw)) topics.push([]);
-  }
-  const phrases = topics.filter((t) => t.length).map((t) => t.join(" "));
-  return { subject: phrases.join(" ") || question, topics: phrases.slice(0, MOST_TOPICS) };
-}
-
-/** Best matches first, but every match: the user decides what to drop, not a cut-off. */
-async function relevantPaths(engine: Engine, question: string, filters: Filters, byMeaning: boolean): Promise<string[]> {
-  const { subject, topics } = subjectOf(question);
-  const limit = Math.max(500, (await engine.status()).sections);
-  const found = new Set<string>();
-  const keep = (hits: SectionHit[]) => hits.forEach((h) => found.add(h.path));
-  keep(await engine.search(subject, { filters, limit, mode: byMeaning ? "auto" : "keyword" }));
-  // the full question only adds what is close in meaning; its other words match anything
-  if (byMeaning && subject !== question)
-    keep((await engine.search(question, { filters, limit })).filter((h) => h.via.includes("meaning")));
-  for (const topic of topics) if (topic !== subject) keep(await engine.search(topic, { filters, limit, mode: "keyword" }));
-  return [...found];
 }

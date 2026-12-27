@@ -45,3 +45,18 @@ export function providerIconSrc(id: string): string | null {
 export function prettifyId(id: string): string {
   return (id.split("/").pop() ?? id).replace(/:free$/, "");
 }
+
+/** How long a model can be asked to think, from least to most. */
+export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+export const isEffort = (value: unknown): value is Effort => (EFFORTS as readonly unknown[]).includes(value);
+
+/** What OpenRouter's list says about a model's levels: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens */
+export function levelsIn(reasoning: unknown): { efforts: Effort[]; usualEffort?: Effort } {
+  const { supported_efforts: listed, default_effort: usual, mandatory } = (reasoning ?? {}) as Record<string, unknown>;
+  // null stands for all of them, and a missing list for none
+  const all = listed === null ? EFFORTS : Array.isArray(listed) ? EFFORTS.filter((e) => listed.includes(e)) : [];
+  const efforts = all.filter((e) => e !== "none" || mandatory !== true);
+  // without two levels there is nothing to choose
+  return efforts.length < 2 ? { efforts: [] } : { efforts: [...efforts], ...(isEffort(usual) && { usualEffort: usual }) };
+}

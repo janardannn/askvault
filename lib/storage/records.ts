@@ -1,6 +1,8 @@
 /** Checks everything that comes back from a folder or database before it is used. */
 
 import { z } from "zod";
+import { attachedSchema } from "../attach/schema";
+import { ATTACHED } from "../attach/types";
 import type { StoredChat } from "../chats";
 import { editedAt } from "../db";
 import type { SyncRecord } from "./sync";
@@ -48,6 +50,7 @@ const TOOL = "tool-";
 const partKinds = new Map<string, z.ZodType>([
   ["text", words],
   ["reasoning", words],
+  [ATTACHED, z.looseObject({ data: attachedSchema })],
   ...Object.keys(OUTPUTS).map((name): [string, z.ZodType] => [TOOL + name, step(name)]),
 ]);
 const kindOf = (type: string) => partKinds.get(type) ?? (type.startsWith(TOOL) ? step("") : anything);
@@ -61,6 +64,10 @@ const metadata = z.looseObject({
   vaultId: text.nullish(),
   usage: z.looseObject({ input: number, output: number, cost: number.nullish(), cached: number.optional() }).nullish(),
   filters: filters.nullish(),
+  only: z.boolean().nullish(),
+  format: text.nullish(),
+  effort: text.nullish(),
+  cut: text.nullish(),
 });
 
 const chat = z.looseObject({
@@ -96,6 +103,9 @@ const chat = z.looseObject({
     .optional(),
   pinned: z.boolean().optional(),
   titleCustom: z.boolean().optional(),
+  pref: text.optional(),
+  effort: text.optional(),
+  choseAt: time.optional(),
 });
 
 const report = z.looseObject({
@@ -135,9 +145,20 @@ const report = z.looseObject({
 
 const preferences = z.strictObject({ presets: z.array(text), custom: text });
 
+/** Strict, so that what a later version adds is left alone and not lost. */
+const prompts = z.strictObject({
+  at: time,
+  own: z.array(z.strictObject({ id: safeId, name: text, text, place: number, at: time })),
+  removed: z.array(z.strictObject({ id: safeId, at: time })),
+  hidden: z.array(text),
+  hiddenAt: time,
+});
+
 export const deletion = z.object({ kind: z.enum(["chat", "report"]), id: safeId, at: time });
 
+/** The two records of the kind "preferences". Versions before prompts only know the first, and leave the other as it is. */
 export const PREFERENCES_ID = "assistant";
+export const PROMPTS_ID = "prompts";
 
 /** The chat, untouched, or null when showing it or asking on from it could fail. */
 export const checkChat = (value: unknown): StoredChat | null => (chat.safeParse(value).success ? (value as StoredChat) : null);
@@ -150,6 +171,10 @@ export function toRecord(kind: "chat" | "report", id: string, data: unknown): Sy
 }
 
 export function isSound({ kind, id, at, data }: SyncRecord): boolean {
+  if (kind === "preferences" && id === PROMPTS_ID) {
+    const checked = prompts.safeParse(data);
+    return checked.success && checked.data.at === at;
+  }
   if (kind === "preferences") return id === PREFERENCES_ID && preferences.safeParse(data).success;
   if (data === null) return deletion.safeParse({ kind, id, at }).success;
   return toRecord(kind, id, data)?.at === at;

@@ -1,8 +1,10 @@
 /** A chat with a scripted model behind the real transport, and everything that was sent to it. */
 import { readUIMessageStream, type UIMessage } from "ai";
 import { vi } from "vitest";
+import { aboutChat } from "@/lib/about-app";
 import { resetCatalogForTests } from "@/lib/catalog";
 import type { Engine } from "@/lib/engine/protocol";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { createVaultTransport, type VaultTransportOptions } from "@/lib/transport";
 import { engineFor } from "./engine-fakes";
 
@@ -12,6 +14,7 @@ export interface Step {
   reasoning?: object[]; // reasoning_details, one per piece
   calls?: [name: string, input: object | string][]; // a string is sent as it is, valid or not
   usage?: object;
+  finish?: string; // why it stopped, when that isn't the usual reason
   status?: number;
   error?: string;
 }
@@ -24,6 +27,7 @@ const MODELS = [
   model("small/model", 32_000), model("wide/model", 1_000_000),
   // these charge for keeping what they read
   ...["qwen/keeps", "openai/keeps", "google/keeps"].map((id) => model(id, 200_000, "0.000001")), model("qwen/forgets", 200_000),
+  { ...model("thinks/some", 200_000), reasoning: { supported_efforts: ["xhigh", "high", "low", "none"], default_effort: "high" }, top_provider: { max_completion_tokens: 8_000 } },
 ];
 
 /** A fake model that follows a script, one entry per request. */
@@ -46,7 +50,7 @@ export function script(...steps: Step[]) {
     const chunks = [
       ...(step.reasoning ?? []).map((detail) => chunk({ role: "assistant", content: "", reasoning_details: [detail] }, null)),
       chunk({ role: "assistant", content: step.text ?? "", tool_calls }, null),
-      chunk({}, step.calls ? "tool_calls" : "stop", step.usage),
+      chunk({}, step.finish ?? (step.calls ? "tool_calls" : "stop"), step.usage),
     ];
     return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", {
       headers: { "content-type": "text/event-stream" },
@@ -62,8 +66,10 @@ export const VAULT = {
 
 export async function ask(messages: any[], opts: Partial<VaultTransportOptions> = {}) {
   const engine = opts.engine ?? ((await engineFor(VAULT)).engine as unknown as Engine);
+  const about = { model: "small/model", chosenBy: "the user, for all chats" as const, effort: { asked: "usual" as const, own: false }, settings: DEFAULT_SETTINGS, vaultId: "here", messages: [] };
   const transport = createVaultTransport({
-    apiKey: "k", getModel: () => "small/model", engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e), ...opts,
+    apiKey: "k", getModel: () => "small/model", engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e),
+    getAbout: async () => aboutChat({ ...about, status: await engine.status() }), ...opts,
   });
   const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });
   let reply: UIMessage | undefined;

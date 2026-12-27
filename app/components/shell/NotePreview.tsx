@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { fileName, folderOf, plural, shortDate } from "@/app/lib/format";
+import { partsIn } from "@/app/lib/link-menu";
 import { obsidianHref } from "@/app/lib/note-index";
 import type { RelatedNote } from "@/lib/engine/protocol";
 import { useActions, type NoteTarget } from "@/lib/use-actions";
@@ -12,15 +13,48 @@ import { blankFrontmatter, rehypeLines } from "../chat/markdown-plugins";
 import { Markdown } from "../chat/Markdown";
 import { CopyButton, Empty, Loading, Segmented } from "../ui/controls";
 import { Icon } from "../ui/Icon";
+import { Popover } from "../ui/Popover";
+import { AddNote } from "./AddNote";
+import { AddSelection, usePicked } from "./AddSelection";
+import { linesText, rehypeSource } from "./note-lines";
+import { useAdd } from "./use-add";
 
 export type PreviewStyle = "reading" | "source";
 
-/** The line a heading is on. `heading` may be a trail, "Project > Decisions". */
-function headingLine(text: string, heading: string): number | undefined {
-  const last = heading.split(" > ").pop()!.trim().toLowerCase();
-  const plain = (l: string) => l.replace(/^#+\s*/, "").replace(/[*_`[\]]/g, "").trim().toLowerCase();
-  const at = text.split("\n").findIndex((l) => /^#+\s/.test(l) && plain(l) === last.replace(/[*_`[\]]/g, ""));
-  return at < 0 ? undefined : at + 1;
+/** A heading without the Markdown around it, for comparing. */
+const plain = (s: string) =>
+  s.replace(/\[\[(?:[^[\]|]*\|)?([^[\]]*)\]\]/g, "$1").replace(/(^|\s)#+\s*$/, "").replace(/[*_`[\]]/g, "").trim().normalize("NFC").toLowerCase();
+
+/** The line a heading or a block is on. `heading` may be a trail, "Project > Decisions" or "Project#Decisions", and a block starts with "^". */
+function lineOf(text: string, heading: string): number | undefined {
+  const lines = text.split("\n");
+  if (heading.startsWith("^")) {
+    const at = lines.findIndex((l) => ` ${l.trimEnd()}`.endsWith(` ${heading}`));
+    return at < 0 ? undefined : at + 1;
+  }
+  const headings: { trail: string; name: string; line: number }[] = [];
+  const above: string[] = [];
+  let code = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) code = !code;
+    const m = code ? null : /^ {0,3}(#{1,6})\s+(.*)/.exec(l);
+    if (!m) return;
+    above.length = m[1].length - 1;
+    above.push(plain(m[2]));
+    headings.push({ trail: above.filter(Boolean).join(" > "), name: above.at(-1)!, line: i + 1 });
+  });
+  const last = (mark: string) => plain(heading.split(mark).pop()!);
+  const found =
+    headings.find((h) => h.trail === plain(heading)) ?? headings.find((h) => h.name === last(" > ")) ?? headings.find((h) => h.name === last("#"));
+  return found?.line;
+}
+
+/** Every section, by its own name when the note has only one of that name, or else with the headings above it. */
+function sectionsIn(text: string): { heading: string; trail: string[] }[] {
+  const trails = partsIn(text).headings.map((h) => h.split(" > "));
+  const uses = new Map<string, number>();
+  for (const t of trails) uses.set(plain(t.at(-1)!), (uses.get(plain(t.at(-1)!)) ?? 0) + 1);
+  return trails.map((trail) => ({ trail, heading: uses.get(plain(trail.at(-1)!)) === 1 ? trail.at(-1)! : trail.join(" > ") }));
 }
 
 export function NotePreview({
@@ -34,12 +68,14 @@ export function NotePreview({
 }) {
   const { engine } = useWorkspace();
   const { notes, label } = useVault();
-  const { draft, setFilters, openNote } = useActions();
+  const { setFilters, openNote } = useActions();
+  const add = useAdd();
   const meta = notes?.find((n) => n.path === target.path);
+  const name = meta?.title ?? fileName(target.path);
   const { note, error, more } = useNote(engine, target.path, target.startLine, meta?.modifiedAt ?? "");
 
   const text = note?.text ?? "";
-  const start = target.startLine ?? (target.heading ? headingLine(text, target.heading) : undefined);
+  const start = target.startLine ?? (target.heading ? lineOf(text, target.heading) : undefined);
   const end = target.endLine ?? start;
 
   const body = useRef<HTMLDivElement>(null);
@@ -51,11 +87,20 @@ export function NotePreview({
     // `target` changes on every request, so choosing the same place again scrolls back to it
   }, [target, note, start, style]);
 
+  const picked = usePicked(body, text, style);
+  function askAboutPicked() {
+    if (!picked) return;
+    const { startLine, endLine, text: selected } = picked;
+    add({ kind: "lines", path: target.path, startLine, endLine, text: selected }, `${name}, ${linesText(picked)},`);
+    window.getSelection()?.removeAllRanges();
+  }
+
   const folder = folderOf(target.path);
+  const sections = useMemo(() => sectionsIn(text), [text]);
   return (
     <div className="preview">
       <header className="preview-head">
-        <h3>{meta?.title ?? fileName(target.path)}</h3>
+        <h3>{name}</h3>
         <p className="preview-path">{target.path}</p>
         {meta && (
           <p className="preview-meta">
@@ -64,9 +109,33 @@ export function NotePreview({
         )}
         {!!meta?.tags.length && <p className="preview-tags">{meta.tags.map((t) => <span key={t}>#{t}</span>)}</p>}
         <div className="preview-actions">
-          <button type="button" className="primary-sm" onClick={() => draft(`About ${target.path}: `)}>
+          <button type="button" className="primary-sm" onClick={() => add({ kind: "note", path: target.path }, name)}>
             Ask about this note
           </button>
+          {sections.length > 0 && (
+            <Popover label="Sections of this note" button="Ask about a section" className="section-picker">
+              {(close) => (
+                <ul className="picker-list">
+                  {sections.map(({ heading, trail }) => (
+                    <li key={heading}>
+                      <button
+                        type="button"
+                        title={trail.join(" > ")}
+                        style={{ paddingLeft: 8 + (trail.length - 1) * 12 }}
+                        onClick={() => {
+                          close();
+                          add({ kind: "note", path: target.path, heading }, `${name}, ${trail.at(-1)},`);
+                        }}
+                      >
+                        <span className="picker-label">{trail.at(-1)}</span>
+                      </button>
+                    </li>
+                  ))}
+                  {note && note.page < note.pages && <li className="picker-note">Only the first part of this note is open. Show more of it to see later sections.</li>}
+                </ul>
+              )}
+            </Popover>
+          )}
           <a className="ghost-sm" href={obsidianHref(label, target.path)}>
             <Icon name="external" size={14} />
             Open in Obsidian
@@ -81,7 +150,11 @@ export function NotePreview({
       </header>
 
       <div className="preview-bar">
-        {start ? (
+        {picked ? (
+          <button type="button" className="text-btn preview-picked" onMouseDown={(e) => e.preventDefault()} onClick={askAboutPicked}>
+            Ask about {linesText(picked)}
+          </button>
+        ) : start ? (
           <span className="preview-where">
             <Icon name="quote" size={14} />
             {end && end > start ? `Lines ${start} to ${end}` : `Line ${start}`}
@@ -117,6 +190,7 @@ export function NotePreview({
             Show more ({plural(note.pages - note.page, "part")} left)
           </button>
         )}
+        {picked && <AddSelection picked={picked} onAdd={askAboutPicked} />}
       </div>
       <Related path={target.path} onOpen={openNote} />
     </div>
@@ -124,7 +198,8 @@ export function NotePreview({
 }
 
 function Reading({ text, start, end }: { text: string; start?: number; end?: number }) {
-  const plugins = useMemo(() => (start && end ? [() => rehypeLines(start, end)] : []), [start, end]);
+  // the lines go on first, while every node still has its position
+  const plugins = useMemo(() => [rehypeSource, ...(start && end ? [() => rehypeLines(start, end)] : [])], [start, end]);
   return (
     <Markdown className="note-text" plugins={plugins}>
       {blankFrontmatter(text)}
@@ -132,17 +207,17 @@ function Reading({ text, start, end }: { text: string; start?: number; end?: num
   );
 }
 
-function Source({ text, start = 0, end = 0 }: { text: string; start?: number; end?: number }) {
+const Source = memo(function Source({ text, start = 0, end = 0 }: { text: string; start?: number; end?: number }) {
   return (
     <ol className="source-lines">
       {text.split("\n").map((line, i) => (
-        <li key={i} className={i + 1 >= start && i + 1 <= end ? "hl" : undefined}>
-          {line || " "}
+        <li key={i} data-line={i + 1} data-end={i + 1} className={i + 1 >= start && i + 1 <= end ? "hl" : undefined}>
+          {line}
         </li>
       ))}
     </ol>
   );
-}
+});
 
 const WHY: Record<RelatedNote["why"], string> = {
   "links to": "This note links to it",
@@ -169,12 +244,13 @@ function Related({ path, onOpen }: { path: string; onOpen: (n: NoteTarget) => vo
       </summary>
       <ul>
         {found.list.map((r) => (
-          <li key={r.path}>
+          <li key={r.path} className="note-item">
             <button type="button" className="note-row" title={r.path} onClick={() => onOpen({ path: r.path })}>
               <Icon name="note" size={14} />
               <span className="lib-title">{r.title}</span>
               <span className="lib-meta">{WHY[r.why]}</span>
             </button>
+            <AddNote path={r.path} title={r.title} />
           </li>
         ))}
       </ul>

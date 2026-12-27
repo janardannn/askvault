@@ -8,6 +8,10 @@ export interface Filters {
   /** Inclusive YYYY-MM-DD, compared with the note's own date. */
   after?: string;
   before?: string;
+  /** Exactly these notes. */
+  paths?: string[];
+  /** Notes that pass at least one of these as well. */
+  oneOf?: Filters[];
 }
 
 /** One matching section of a note. Lines are 1-based and inclusive. */
@@ -84,6 +88,13 @@ export interface IndexStatus {
   updatedAt: number | null;
 }
 
+/** A note a question may be about. */
+export interface RelevantNote {
+  path: string;
+  /** Good enough to read. The others only share something with the question. */
+  likely: boolean;
+}
+
 export interface EngineConfig {
   excluded: string[]; // folders never indexed or read
   /** null keeps every note on the device: keyword search only. */
@@ -115,6 +126,8 @@ export interface Engine {
   takeOver(): Promise<IndexStatus>;
 
   search(query: string, opts?: { filters?: Filters; limit?: number; mode?: "auto" | "keyword"; rerank?: boolean }): Promise<SectionHit[]>;
+  /** Every note a question is about, best first. Unlike a search, it leaves out what only shares a word. */
+  relevant(question: string, opts?: { filters?: Filters; mode?: "auto" | "keyword" }): Promise<RelevantNote[]>;
   findExact(text: string, filters?: Filters): Promise<ExactResult>;
   listNotes(query?: ListQuery): Promise<NoteList>;
   /** The live file, not the index. `heading` narrows it to that section. */
@@ -134,6 +147,9 @@ export interface MessageMeta {
   createdAt: string;
   model?: string;
   vaultId?: string; // whose notes the tools looked at
+  effort?: string; // how long the model was asked to think, if it was
+  /** The answer ended before it was finished: at the person's own limit, or because the model can't write more. */
+  cut?: "limit" | "model";
   /** `cached` is the part of `input` the provider still had from an earlier request. `cost` is in US dollars. */
   usage?: { input: number; output: number; cost: number | null; cached?: number };
 }

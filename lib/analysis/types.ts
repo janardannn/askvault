@@ -18,6 +18,8 @@ export interface RunPlan {
   question: string;
   scope: Scope;
   notes: PlannedNote[]; // the user may remove some before starting
+  /** Notes that share something with the question, but not enough to read them unasked. Not in the totals. */
+  maybe?: PlannedNote[];
   /** Notes that couldn't be opened, so nobody knows whether they belong here. */
   unsure: string[];
   /** Set when the folder couldn't be checked, so newer notes may be missing. Written for the user. */
@@ -85,7 +87,8 @@ export interface NextRun {
 }
 
 export interface Analysis {
-  plan(question: string, scope: Scope): Promise<RunPlan>;
+  /** `model` is a choice for this run alone; without one, the model for all chats is used. */
+  plan(question: string, scope: Scope, model?: string): Promise<RunPlan>;
   /** Returns the report id at once; follow it with subscribe(). */
   start(plan: RunPlan): Promise<string>;
   pause(id: string): Promise<void>;

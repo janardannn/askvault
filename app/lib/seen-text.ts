@@ -1,6 +1,8 @@
 /** What a chat's messages hold of the notes, in a form that quotations can be compared with. */
 
 import type { UIMessage } from "ai";
+import { attachedSchema } from "@/lib/attach/schema";
+import { ATTACHED } from "@/lib/attach/types";
 import { isTool } from "./tool-text";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -20,12 +22,14 @@ export interface Seen {
   paths: string[];
   pages: { run: string; page: number; of: number }[];
   cut: boolean; // a result is missing, or was shortened
+  picture: boolean; // one was linked, and it can hold any words
 }
 
 const NAMES = "\u0001names"; // no note is called this
 const CLEARED = /^\[Result removed/;
 const EXACT_SHOWN = 40; // lines find_exact lists
 const OLD_MATCH = 400; // characters the first version kept of a match
+const PDF_PAGE = /^\[Page (\d+)\]$/m; // stands above the text of each page
 
 const kept = new WeakMap<UIMessage, Seen>();
 
@@ -37,7 +41,7 @@ export function seenIn(message: UIMessage): Seen {
 }
 
 function look(message: UIMessage): Seen {
-  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false };
+  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false, picture: false };
   const add = (note: unknown, run: string, from: number, to: number, text: unknown) => {
     if (typeof text !== "string" || CLEARED.test(text)) seen.cut = true;
     else seen.pieces.push({ note: String(note), run, from, to, text });
@@ -55,8 +59,36 @@ function look(message: UIMessage): Seen {
     else for (const entry of list) use(Object(entry));
   };
 
+  const page = (note: unknown, run: string, from: number, to: number, of: number, text: unknown) => {
+    add(note, run, from, to, text);
+    for (let n = from; n <= to; n++) seen.pages.push({ run, page: n, of });
+  };
+  /** The run a page of a note belongs to, whether it was linked or read with a tool. */
+  const runOf = (note: unknown, heading: unknown, modifiedAt: unknown) => JSON.stringify([note, heading, modifiedAt]);
+  /** What was sent along with a question. */
+  const linked = (a: any) => {
+    name(a.title, a.heading, a.filters?.folder, a.filters?.tags);
+    for (const p of [a.path, ...(a.paths ?? [])]) path(p);
+    if (a.kind === "picture") seen.picture = true;
+    else if (a.kind === "note") {
+      if (a.pages > 1) page(a.path, runOf(a.path, a.heading, a.modifiedAt), 1, a.page ?? 1, a.pages, a.text);
+      else {
+        add(a.path, "sections", a.startLine ?? 0, a.endLine ?? -1, a.text);
+        if (a.cut) seen.cut = true;
+      }
+    } else if (a.kind !== "group") {
+      // a sentence can go on over the end of a page
+      const [start, ...pages] = String(a.text).split(PDF_PAGE);
+      const note = `${a.kind} ${a.id ?? a.path ?? a.title}`;
+      add(note, "pages", 0, 0, start);
+      for (let i = 0; i < pages.length; i += 2) add(note, "pages", Number(pages[i]), Number(pages[i]), pages[i + 1]);
+      if (a.cut) seen.cut = true;
+    }
+  };
+
   for (const part of message.parts as any[]) {
     if (message.role === "user" && part.type === "text") add("", "said", 0, -1, part.text);
+    if (message.role === "user" && part.type === ATTACHED && attachedSchema.safeParse(part.data).success) linked(part.data);
     if (message.role === "user" || !isTool(part)) continue;
     // an answer often says what it looked for, and a message about a failure can list headings
     name(...Object.values(Object(part.input)), part.errorText);
@@ -100,14 +132,15 @@ function look(message: UIMessage): Seen {
         });
         break;
       case "tool-read_note": {
-        const { page = 1, pages = 1 } = output;
-        const run = JSON.stringify([output.path, part.input?.heading, output.modifiedAt]);
+        const { page: at = 1, pages = 1 } = output;
         path(output.path);
-        add(output.path, run, page, page, output.content);
-        seen.pages.push({ run, page, of: pages });
+        page(output.path, runOf(output.path, part.input?.heading, output.modifiedAt), at, at, pages, output.content);
         if (output.truncated) seen.cut = true;
         break;
       }
+      case "tool-about_askvault": // nothing about the notes, but an answer can repeat its words
+        add("", "about", 0, -1, JSON.stringify(part.output));
+        break;
       default:
         seen.cut = true;
     }

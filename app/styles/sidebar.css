@@ -30,8 +30,17 @@
 .lib-actions { display: none; flex-shrink: 0; padding-right: 4px; }
 .lib-row:hover .lib-actions, .lib-row:focus-within .lib-actions { display: flex; }
 .lib-actions .icon-btn { height: 28px; min-width: 28px; width: auto; padding: 0 6px; }
+
+/* ---- add it to the question ---- */
+.note-item { position: relative; display: flex; align-items: center; border-radius: 8px; }
+.note-item:hover, .note-item:focus-within { background: var(--hover); }
+.note-item .note-row { flex: 1; min-width: 0; }
+.note-item .note-row:hover { background: none; }
+.row-add { display: none; width: 28px; height: 28px; border-radius: 7px; }
+.note-item:hover .row-add, .note-item:focus-within .row-add, .tree-row:hover .row-add, .tree-row:focus-within .row-add { display: inline-grid; }
 @media (hover: none) {
   .lib-actions { display: flex; }
+  .row-add { display: inline-grid; }
 }
 
 /* ---- notes ---- */
@@ -61,6 +70,15 @@
 .tree-name > .icon { color: var(--accent-soft); }
 .tag-cloud { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 6px 8px; }
 .tag-cloud .pill { max-width: 100%; padding: 2px 9px; font-size: 12px; overflow-wrap: anywhere; }
+
+/* ---- the same in the command menu ---- */
+.command-add { display: none; flex-shrink: 0; padding: 2px 9px; border: 1px solid var(--accent-line); border-radius: 99px; color: var(--accent-soft); font-size: 12px; }
+.command-add:hover { border-color: var(--accent); color: var(--text); }
+.command-item[aria-selected="true"] .command-add { display: inline-flex; }
+.command-foot { flex-wrap: wrap; gap: 4px 18px; }
+@media (hover: none) {
+  .command-add { display: inline-flex; }
+}
 
 /* ---- where things are kept ---- */
 .saved-to {

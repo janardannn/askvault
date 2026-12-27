@@ -1,14 +1,17 @@
 /** Connects useChat to the agent, and records what each answer used and cost. */
 
 import { DirectChatTransport, type ChatTransport, type UIMessage } from "ai";
-import { createVaultAgent, type VaultAgentOptions } from "./agent";
+import { createVaultAgent, longestFor, type VaultAgentOptions } from "./agent";
+import { forModel } from "./attach/send";
+import { ensureCatalog, findModel } from "./catalog";
+import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
-import { answerWithoutLeftOut, modernTools } from "./history";
+import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
   /** The vault that is open. An old chat may be about another one. */
   vaultId: string;
-  /** Folders left out of any vault, for answers that aren't about this one. */
+  /** Folders left out of any vault, for messages that aren't about this one. */
   getLeftOutAnywhere: () => string[];
   /** Gets the original error, and returns the text to show. */
   onError: (err: unknown) => string;
@@ -19,9 +22,12 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 
   return {
     async sendMessages({ messages, abortSignal, ...rest }) {
+      await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
+      const model = opts.getModel();
+      const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
       const turn = new DirectChatTransport({
         agent,
-        messageMetadata: stamp(opts.getModel(), opts.vaultId),
+        messageMetadata: stamp({ model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined }, limited),
         onError: opts.onError,
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
@@ -29,9 +35,12 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
       // instructions come from askvault alone, never from a saved or imported chat
       const said = messages.filter((m) => m.role !== "system");
       const isHere = (m: UIMessage) => (m.metadata as MessageMeta | undefined)?.vaultId === opts.vaultId;
-      const sendable = (await modernTools(said, agent.tools)).map((m) =>
-        isHere(m) ? m : answerWithoutLeftOut(m, opts.getLeftOutAnywhere()),
-      ) as never[];
+      const sees = !!findModel(model)?.sees;
+      const sendable = (await modernTools(said, agent.tools))
+        .filter((m) => m.role === "user" || hasAnswer(m)) // some companies refuse a chat with an answer that is only thoughts
+        .map(withLastWords)
+        .map((m) => forModel(m, { sees }))
+        .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere())) as never[];
       return turn.sendMessages({ ...rest, messages: sendable, abortSignal });
     },
     reconnectToStream: async () => null, // there is no server to reconnect to
@@ -39,10 +48,10 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 }
 
 /** Metadata for one answer. A turn can take many calls, so usage is a running total. */
-function stamp(model: string, vaultId: string) {
+function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited: boolean) {
   const usage: NonNullable<MessageMeta["usage"]> = { input: 0, output: 0, cost: null };
   return ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
-    if (part.type === "start") return { createdAt: new Date().toISOString(), model, vaultId };
+    if (part.type === "start") return { createdAt: new Date().toISOString(), ...about };
     if (part.type !== "finish-step") return undefined;
     usage.input += part.usage?.inputTokens ?? 0;
     usage.output += part.usage?.outputTokens ?? 0;
@@ -52,12 +61,15 @@ function stamp(model: string, vaultId: string) {
     const cached = part.usage?.raw?.prompt_tokens_details?.cached_tokens;
     if (typeof cached === "number") usage.cached = (usage.cached ?? 0) + cached;
     // sent after every step, so an answer that is stopped still has its cost
-    return { usage: { ...usage } };
+    // no other step follows one that ran out of room
+    const cut = limited ? ("limit" as const) : ("model" as const);
+    return { usage: { ...usage }, ...(part.finishReason === "length" && { cut }) };
   };
 }
 
 interface StreamPart {
   type: string;
+  finishReason?: string;
   usage?: { inputTokens?: number; outputTokens?: number; raw?: { prompt_tokens_details?: { cached_tokens?: unknown } } };
   providerMetadata?: { openrouter?: { usage?: { cost?: number } } };
 }

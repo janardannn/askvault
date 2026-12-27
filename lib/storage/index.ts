@@ -82,7 +82,7 @@ export function createStorage({
       await place.prepare();
       show(place, { state: "syncing" });
       const { records, held, unsound } = await ownStorage(readLocal());
-      const local = records.filter((r) => mirror.kinds.has(r.kind));
+      const local = records.filter((r) => mirror.holds(r));
       const { records: theirs, unreadable, forged = [] } = await mirror.read(local);
       const leave = new Set([...held, ...unreadable, ...forged]);
       const movable = (r: SyncRecord) => !leave.has(keyOf(r));

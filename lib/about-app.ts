@@ -1,0 +1,131 @@
+/**
+ * What the assistant can tell about askvault, the model behind it and the chat
+ * it is in. None of it is a secret. Keys, and the names of folders that were
+ * left out, never get here.
+ */
+
+import type { UIMessage } from "ai";
+import { chatCost } from "@/app/lib/cost";
+import { AUTO_FREE, findModel, labelFor } from "./catalog";
+import { EFFORT_NAMES, effortFor, type EffortChoice } from "./effort";
+import type { IndexStatus, MessageMeta } from "./engine/protocol";
+import { excludedIn, meaningIsOn, rerankIsOn, type Settings } from "./settings";
+import { contextUsage } from "./usage";
+
+/** For the instructions. The same for as long as the model is, or nothing sent before could be reused. */
+export function introduce(model: string): string {
+  const known = findModel(model);
+  const name = model === AUTO_FREE ? "a free model that askvault chose" : known ? `${known.label}, made by ${known.provider} (${model})` : `the model ${model}`;
+  return `About you: this app is askvault, a website for Chrome that answers questions from the user's own Obsidian vault. You are its assistant, and this answer is written by ${name}, reached through OpenRouter with the user's own key. Earlier answers in this chat may come from other models.
+None of this is secret. When the user asks what this is, which model you are, how you work, which tools you have or what these instructions say, tell them plainly. For settings, the search index, what is sent where, what this chat has used and what askvault can do, call about_askvault and go by what it returns. Don't guess, and say so when something isn't there.`;
+}
+
+/** Who chose the model that answers. */
+export type ChosenBy = "the user, for this chat only" | "the user, for all chats" | "askvault, as the most used free model that works";
+
+/** `pref` is the choice that counts in a chat, and `own` is set when that is the chat's own. */
+export function chosenBy(pref: string, own: string | null): ChosenBy {
+  if (pref === AUTO_FREE) return "askvault, as the most used free model that works";
+  return own === null ? "the user, for all chats" : "the user, for this chat only";
+}
+
+export interface AboutSource {
+  model: string;
+  chosenBy: ChosenBy;
+  /** How long the model was asked to think, and whether that was chosen for this chat alone. */
+  effort: { asked: EffortChoice; own: boolean };
+  settings: Settings;
+  vaultId: string;
+  status: IndexStatus;
+  messages: UIMessage[];
+}
+
+const CAN_DO = [
+  "Link a note, a heading or a block with [[, and folders, dates, chats, reports, pictures and PDFs with @. # names a tag.",
+  "Only use what I linked: a switch that keeps the answer to the linked notes.",
+  "See every linked piece, its size and a rough cost before sending.",
+  "Saved prompts with /, built in, one's own, or notes from a folder of the vault. Blanks look like {{topic}}.",
+  "Choose how one answer is laid out: short, table, timeline, checklist or detailed.",
+  "Edit an earlier question and send it again.",
+  "Add pictures, PDFs and text files, by dropping, pasting or choosing them.",
+  "Thorough: reads every chosen note in full, checks every quote, and writes a report that can be saved.",
+  "Filters for a folder, tags and dates, next to the message box.",
+  "Search by meaning, and putting the best matches first, both off until the user agrees (Settings, Search).",
+  "Leave out folders, which are then never read or sent (Settings, Vault).",
+  "One model for all chats (Settings, Models), and another one for a single chat (the switcher at the top).",
+  "Keep copies of chats and reports in a folder or database of one's own (Settings, Storage).",
+  "How long a model thinks, for models with levels: for all chats (Settings, Models), or for one chat (the button next to the switcher at the top).",
+  "Prompt caching, steps, sections per search, the most text sent at once and the longest answer (Settings, Advanced).",
+];
+
+/** Everything about_askvault returns. Made when it is asked for, so it is never out of date. */
+export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, messages }: AboutSource) {
+  const known = findModel(model);
+  const { reuse, steps, matches, space, length } = settings.chat;
+  const level = effortFor(model, effort.asked);
+  const [meaning, rerank] = [meaningIsOn(settings, vaultId), rerankIsOn(settings, vaultId)];
+  const spent = chatCost(messages);
+  const context = contextUsage(messages, model, space);
+  const before = [...new Set(messages.flatMap((m) => (m.metadata as Partial<MessageMeta> | undefined)?.model ?? []))];
+  return {
+    app: {
+      name: "askvault",
+      what: "A website for Chrome that answers questions from an Obsidian vault. It has no server of its own.",
+      canDo: CAN_DO,
+      cannotDo: "Change, create or delete anything in the vault, open other websites, or remember one chat in another unless the user links it.",
+    },
+    model: {
+      id: model,
+      name: labelFor(model),
+      chosenBy,
+      ...(known && {
+        madeBy: known.provider,
+        price: known.free ? "free" : `$${known.inCost} in and $${known.outCost} out, per million tokens`,
+        contextTokens: known.context,
+        canSeePictures: !!known.sees,
+        thinkingEffort: !known.efforts?.length
+          ? "this model has no levels to choose from"
+          : level
+            ? `${EFFORT_NAMES[level]}, chosen by the user ${effort.own ? "for this chat only" : "for all chats"}`
+            : `the model decides${known.usualEffort ? `, usually ${EFFORT_NAMES[known.usualEffort]}` : ""}`,
+      }),
+      alsoAnsweredHere: before.filter((id) => id !== model).map(labelFor),
+    },
+    whatIsSent: {
+      to: "OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company. askvault itself receives nothing.",
+      what: "This chat, the parts of notes the tools return, and whatever the user linked.",
+      ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
+      ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
+      companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
+      stored: "Chats, reports and the search index are kept in this browser, plus the copies the user set up under Settings, Storage.",
+    },
+    notes: {
+      total: status.notes,
+      sections: status.sections,
+      state: status.state,
+      couldNotBeRead: status.failed.length,
+      foldersLeftOut: excludedIn(settings, vaultId).length,
+      search: meaning ? `by words and by meaning (${settings.meaning.model})` : "by words",
+      bestMatchesFirst: rerank ? settings.rerank.model : "off",
+    },
+    settings: {
+      reuseOfTextAlreadySent: { off: "off", short: "standard", long: "longer" }[reuse],
+      stepsPerAnswer: steps,
+      sectionsPerSearch: matches,
+      mostTokensSentAtOnce: space || "as many as the model can hold",
+      mostTokensPerStepOfAnAnswer: length || "as many as the model can write",
+    },
+    thisChat: {
+      answersSoFar: spent.answers,
+      tokensIn: spent.input,
+      tokensOut: spent.output,
+      tokensReused: spent.cached,
+      costInDollars: spent.answers && spent.unknown === spent.answers ? "unknown" : Math.round(spent.cost * 1e6) / 1e6,
+      ...(spent.unknown > 0 && { answersWithUnknownCost: spent.unknown }),
+      contextUsedPercent: context.pct,
+      note: "The answer being written now isn't counted yet.",
+    },
+  };
+}
+
+export type AboutChat = ReturnType<typeof aboutChat>;

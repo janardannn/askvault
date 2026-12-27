@@ -7,6 +7,9 @@
  * and dips by up to a quarter whenever older parts are left out.
  */
 
+import type { UIMessage } from "ai";
+import { forModel } from "./attach/send";
+import { findModel } from "./catalog";
 import { budgetFor, cachedContextLength, fitToBudget } from "./context";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,9 +19,9 @@ import { budgetFor, cachedContextLength, fitToBudget } from "./context";
 const SYSTEM_TOKENS = 240;
 
 /** What the SDK makes of a message: one for each step of an answer, and one for the results of its tools. */
-function asSent(m: any): any[] {
+function asSent(m: any, sees: boolean): any[] {
   const parts = (Array.isArray(m?.parts) ? m.parts : []).filter(Boolean);
-  if (m?.role !== "assistant") return [{ role: "user", content: parts.map(said) }];
+  if (m?.role !== "assistant") return [{ role: "user", content: m ? questionAsSent(m, parts, sees) : [] }];
   const steps: any[][] = [[]];
   for (const p of parts) {
     if (p.type === "step-start") steps.push([]);
@@ -37,9 +40,17 @@ function asSent(m: any): any[] {
     });
 }
 
+// measured on every bit of an answer that comes in, while questions with long notes and pictures stay the same
+const questions = new WeakMap<object, { sees: boolean; content: any[] }>();
+function questionAsSent(m: UIMessage, parts: any[], sees: boolean): any[] {
+  let made = questions.get(m);
+  if (made?.sees !== sees) questions.set(m, (made = { sees, content: forModel({ ...m, parts }, { sees }).parts.map(said) }));
+  return made.content;
+}
+
 const isTool = (p: any) => !!p.toolCallId;
 const nameOf = (p: any) => ({ toolCallId: p.toolCallId, toolName: p.toolName ?? String(p.type).replace(/^tool-/, "") });
-const said = ({ type, text }: any) => ({ type, text });
+const said = ({ type, text, providerMetadata }: any) => ({ type, text, providerOptions: providerMetadata });
 
 export interface CtxUsage {
   used: number; // estimated tokens sent next turn
@@ -52,7 +63,8 @@ export interface CtxUsage {
 export function contextUsage(messages: any[], model: string, most = 0): CtxUsage {
   const window = cachedContextLength(model);
   const budget = budgetFor(window, most);
-  const used = SYSTEM_TOKENS + fitToBudget((Array.isArray(messages) ? messages : []).flatMap(asSent), budget).tokens;
+  const sees = !!findModel(model)?.sees;
+  const used = SYSTEM_TOKENS + fitToBudget((Array.isArray(messages) ? messages : []).flatMap((m) => asSent(m, sees)), budget).tokens;
   const pct = budget > 0 ? Math.min(100, Math.round((used / budget) * 100)) : 0;
   return { used, budget, window, pct };
 }

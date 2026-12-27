@@ -61,7 +61,7 @@ test("older tool results are cleared when one turn grows too big, the newest sta
   expect(JSON.stringify(out[3])).toContain("cccc");
 });
 
-test("the five tools answer from the index", async () => {
+test("the five tools for notes answer from the index", async () => {
   const [search, exact, list, read, related] = await run([
     ["search_notes", { query: "launch in spring" }],
     ["find_exact", { text: "LAUNCH" }],
@@ -69,7 +69,7 @@ test("the five tools answer from the index", async () => {
     ["read_note", { path: "Work/Plan.md", heading: "Plan" }],
     ["related_notes", { path: "Work/Plan.md" }],
   ]);
-  expect(sent[0].tools.map((t: any) => t.function.name).sort()).toEqual(["find_exact", "list_notes", "read_note", "related_notes", "search_notes"]);
+  expect(sent[0].tools.map((t: any) => t.function.name).sort()).toEqual(["about_askvault", "find_exact", "list_notes", "read_note", "related_notes", "search_notes"]);
   expect(search[0]).toMatchObject({ path: "Work/Plan.md", heading: "Plan" });
   expect(exact).toMatchObject({ matches: 3, notes: 3 });
   expect(list).toMatchObject({ total: 3, notes: [{ path: "Journal/Diary.md" }, { path: "Work/Plan.md" }] });

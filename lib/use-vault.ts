@@ -39,7 +39,7 @@ export async function allNotes(engine: Engine): Promise<NoteMeta[]> {
 
 /** Keeps the engine configured and in step with the folder, and the lists fresh. */
 export function useVaultView(ws: Workspace, label: string, apiKey: string): VaultView {
-  const { engine, vaultId } = ws;
+  const { engine, vaultId, files } = ws;
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [notes, setNotes] = useState<NoteMeta[] | null>(null);
   const [facets, setFacets] = useState<Facets>(NO_FACETS);
@@ -48,7 +48,10 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
   // and either of these can be the moment this tab starts reading and sending notes
   const configure = useCallback(() => engine.configure(engineConfig(getSettings(), apiKey, vaultId)), [engine, apiKey, vaultId]);
   // a failed sync is reported through the engine's status, so nothing is lost here
-  const sync = useCallback(() => void configure().then(() => engine.sync()).then(setStatus, () => {}), [engine, configure]);
+  const sync = useCallback(() => {
+    files.refresh(); // pictures and PDFs may have changed as well
+    void configure().then(() => engine.sync()).then(setStatus, () => {});
+  }, [engine, files, configure]);
   const takeOver = useCallback(() => configure().then(() => engine.takeOver()), [engine, configure]);
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { FAKE_NOTES } from "./fake-notes";
 import type { RunPlan } from "@/lib/analysis/types";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
@@ -41,6 +42,34 @@ test("nothing is read or sent until Start, and removed notes stay out", async ()
   expect(analysis.started).toHaveLength(1);
   expect(analysis.started[0].notes).toHaveLength(all - 1);
   expect(analysis.started[0].notes.map((n) => n.path)).not.toContain(left);
+});
+
+test("weaker matches start out of sight and unticked, and can be added", async () => {
+  const weak = "Projects/Harbour app/Offline sync.md";
+  const { analysis } = await openApp({ maybe: [weak] });
+  await review();
+  const paths = () => $$(".plan-list input").map((b) => b.getAttribute("aria-label")!.replace("Read ", ""));
+  const likely = paths().length;
+  expect(paths()).not.toContain(weak);
+  expect(($(".plan-sort select") as HTMLSelectElement).value).toBe("match");
+  await press("Show 1 weaker match");
+  await until(() => rows().length === likely + 1);
+  expect(sum()).toContain(`${likely} notes`);
+  const box = $(`.plan-list input[aria-label="Read ${weak}"]`) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  box.click();
+  await until(() => sum().startsWith(`${likely + 1} notes`));
+  await press("Start reading");
+  await until(() => $(".report"));
+  expect(analysis.started[0].notes.map((n) => n.path)).toContain(weak);
+});
+
+test("when no note clearly fits, none is ticked and the review says why", async () => {
+  await openApp({ maybe: Object.keys(FAKE_NOTES) });
+  await review();
+  expect($(".review")!.textContent).toContain("none were ticked for you");
+  expect($$(".plan-list input").some((b) => (b as HTMLInputElement).checked)).toBe(false);
+  expect(control("Start reading")).toBeUndefined(); // it can't be pressed
 });
 
 test("filters decide which notes are read", async () => {

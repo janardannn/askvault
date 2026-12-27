@@ -31,6 +31,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     syncs: 0, // each may send changed notes out, when search by meaning is on
     searches: [] as { query: string; mode?: string; limit?: number }[],
     broken: new Set<string>(),
+    maybe: new Set<string>(), // only weak matches, whatever the question is
     leftOut: [] as string[], // folders, as chosen in Settings
     state: "idle" as IndexStatus["state"],
     checkedAt: 1,
@@ -79,6 +80,10 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
         .sort((a, b) => b.score - a.score)
         .slice(0, opts.limit ?? 10)
         .map(({ entry: [path, n], score }) => ({ path, heading: "", startLine: 1, endLine: 1, text: n.text, score, via: ["keyword" as const] }));
+    },
+    async relevant(question, opts = {}) {
+      const hits = await fake.engine.search(question, { ...opts, limit: 5000 });
+      return [...new Set(hits.map((h) => h.path))].map((path) => ({ path, likely: !fake.maybe.has(path) }));
     },
     findExact: async () => ({ matches: 0, notes: 0, hits: [] }),
     async listNotes(q = {}) {

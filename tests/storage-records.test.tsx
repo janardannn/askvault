@@ -13,7 +13,9 @@ import { vaultTools } from "@/lib/engine/tools";
 import { modernTools, repairHistory, withoutLeftOut } from "@/lib/history";
 import { checkChat, isSound } from "@/lib/storage/records";
 import { ActionsContext, type Actions } from "@/lib/use-actions";
+import { WorkspaceContext } from "@/lib/use-workspace";
 import { contextUsage } from "@/lib/usage";
+import { createFakeWorkspace } from "./fake-workspace";
 import { chat, report, uuid } from "./storage-samples";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -93,6 +95,7 @@ const WRITTEN: Record<string, unknown> = {
   "answers without a price": withMessages(question(), answer([{ type: "text", text: "ok" }], { createdAt: "2026-01-01T00:00:00.000Z", usage: { input: 1, output: 1, cost: null } })),
 };
 
+const { workspace } = createFakeWorkspace();
 const actions = new Proxy({}, { get: () => vi.fn() }) as Actions;
 
 /** Everything the app does with a saved chat, with every fold opened. */
@@ -102,13 +105,15 @@ async function use(c: StoredChat) {
   const root = createRoot(host, { onUncaughtError: (err) => (crash ??= err) });
   await act(async () =>
     root.render(
-      <ActionsContext.Provider value={actions}>
-        <h1>{c.title}</h1>
-        <Messages messages={c.messages} events={c.events ?? []} busy={false} selected={null} onSources={() => {}} onRetry={() => {}} />
-        {c.messages.map((m, i) => (
-          <SourcesPanel key={i} sources={sourcesOf(m.parts, null)} busy={false} />
-        ))}
-      </ActionsContext.Provider>,
+      <WorkspaceContext.Provider value={workspace}>
+        <ActionsContext.Provider value={actions}>
+          <h1>{c.title}</h1>
+          <Messages messages={c.messages} events={c.events ?? []} busy={false} selected={null} onSources={() => {}} onRetry={() => {}} />
+          {c.messages.map((m, i) => (
+            <SourcesPanel key={i} sources={sourcesOf(m.parts, null)} busy={false} />
+          ))}
+        </ActionsContext.Provider>
+      </WorkspaceContext.Provider>,
     ),
   );
   for (let fold; !crash && (fold = host.querySelector<HTMLElement>("[aria-expanded=false]")); ) await act(async () => fold.click());

@@ -59,15 +59,64 @@ export function AboutContent() {
             <strong>You decide what is sent.</strong> To answer, the parts of your
             notes the model needs go through OpenRouter, which picks the company that
             runs the model you chose. A thorough analysis sends the notes you picked
-            in full, after showing you the list and the price. Search by meaning is
+            in full, after showing you the list and the price. What you link or add to
+            a question goes along with it: the text of notes and files, and the
+            pictures themselves. PDFs are read in your browser, and only their text is
+            sent, unless they are scans. Search by meaning is
             off until you agree to send every note once, and a second model that puts
             matches in order is off until you agree as well. Only the companies named
             there get anything. None of it comes to me.
           </li>
           <li>
-            <strong>Your chats are yours.</strong> Chats and reports stay in this
-            browser. If you want copies, save them to a folder of your own, or to
-            your own database, where they are encrypted before they are sent.
+            <strong>Your chats are yours.</strong> Chats, reports and the prompts you
+            write stay in this browser. If you want copies, save them to a folder of
+            your own, or to your own database, where they are encrypted before they are
+            sent. Pictures you add are kept in the chat, so they are in its copies too.
+          </li>
+        </ul>
+      </section>
+
+      <section className="about-section">
+        <h2>Say exactly what you mean</h2>
+        <ul className="about-points">
+          <li>
+            <strong>Link it.</strong> Type <code>[[</code> for a note, or for one
+            heading or block of it, and its text goes with your question.{" "}
+            <code>@</code> is for folders, dates, earlier chats and reports, and{" "}
+            <code>#</code> for tags. You can also select text in an open note and ask
+            about just that, bring in the notes a note links to, or have the answer use
+            only what you linked.
+          </li>
+          <li>
+            <strong>Add pictures and files.</strong> Take them from your vault, or drop
+            them in from your computer.
+          </li>
+          <li>
+            <strong>See it before you send it.</strong> askvault shows every piece that
+            goes with a question, how large it is, and roughly what it costs.
+          </li>
+          <li>
+            <strong>Keep the questions you ask often.</strong> Type <code>/</code> at the
+            start of the box for saved prompts. Some are built in, you can write your
+            own, and every note in a folder you choose can be one. Blanks like{" "}
+            <code>{"{{today}}"}</code> are filled in for you, and Tab takes you through
+            the rest.
+          </li>
+          <li>
+            <strong>Choose how it answers.</strong> Pick short, a table, a timeline, a
+            checklist or detailed for one question. If a question came out wrong, change
+            it and send it again. The new answer replaces what came after it.
+          </li>
+          <li>
+            <strong>Use another model for one chat.</strong> Settings, Models has the
+            model for all your chats. The switcher at the top only changes the chat in
+            front of you.
+          </li>
+          <li>
+            <strong>Choose how long a model thinks.</strong> For models with levels, the
+            button next to the model sets the effort for the chat in front of you, and
+            Settings, Models has the one for all chats. More effort helps with hard
+            questions, takes longer and usually costs more.
           </li>
         </ul>
       </section>

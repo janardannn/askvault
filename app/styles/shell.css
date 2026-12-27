@@ -113,6 +113,9 @@
   .column { padding-inline: 14px; }
   .dock { padding-bottom: 10px; }
 }
+@media (max-width: 600px) {
+  .topbar .cost { display: none; } /* every answer says what it cost */
+}
 @media (max-width: 480px) {
   .brand-sm span:last-child, .ctx-num { display: none; }
   .topbar-group { gap: 2px; }

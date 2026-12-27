@@ -100,7 +100,7 @@ export function DisconnectDatabase({ name, onDone }: { name: string; onDone: (s:
           <input type="radio" name="remote" checked={deleteRemote} onChange={() => setDeleteRemote(true)} />
           <span className="lib-text">
             <strong>Delete it</strong>
-            <span className="muted">Chats and reports stay in this browser. This can’t be undone.</span>
+            <span className="muted">Chats, reports and your prompts stay in this browser. This can’t be undone.</span>
           </span>
         </label>
       </fieldset>

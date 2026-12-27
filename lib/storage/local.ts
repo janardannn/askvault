@@ -16,8 +16,9 @@ import {
   type Deletion,
   type ItemKind,
 } from "../db";
-import { isSound, PREFERENCES_ID } from "./records";
-import { canonical, compare, keyOf, type SyncRecord } from "./sync";
+import { loadPrompts, mergePrompts, savePrompts, type SavedPrompts } from "../prompts";
+import { isSound, PREFERENCES_ID, PROMPTS_ID } from "./records";
+import { canonical, compare, isPrompts, keyOf, type SyncRecord } from "./sync";
 
 /** `held` lists what has to stay as it is for now, here and in the copy. */
 export async function readLocal(): Promise<{ records: SyncRecord[]; held: string[]; unsound: number }> {
@@ -51,11 +52,21 @@ export async function readLocal(): Promise<{ records: SyncRecord[]; held: string
   }
   const preferences = await readPreferences();
   if (preferences) add(preferences);
+  const prompts = loadPrompts();
+  if (prompts.at) add({ kind: "preferences", id: PROMPTS_ID, at: prompts.at, data: prompts });
   return { records: [...found.values()].filter((r) => !held.includes(keyOf(r))), held, unsound };
 }
 
 /** Saves what came from elsewhere, unless it changed here in the meantime. Resolves with whether it was saved. */
 export async function applyLocal(record: SyncRecord): Promise<boolean> {
+  if (isPrompts(record)) {
+    // once more, because one may have been written since
+    const now = loadPrompts();
+    const both = mergePrompts(now, record.data as SavedPrompts);
+    if (both.at === now.at) return false;
+    savePrompts(both, { announce: false });
+    return true;
+  }
   if (record.kind === "preferences") {
     const now = await readPreferences();
     if (now && compare(record, now) <= 0) return false;

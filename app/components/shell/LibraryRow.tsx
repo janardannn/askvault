@@ -15,6 +15,7 @@ export function LibraryRow({
   onOpen,
   onRename,
   onPin,
+  onUse,
   onRemove,
 }: {
   icon: IconName;
@@ -26,6 +27,8 @@ export function LibraryRow({
   onOpen: () => void;
   onRename: (title: string) => void;
   onPin?: () => void;
+  /** Links it to the question that is being written. */
+  onUse?: () => void;
   onRemove: () => void;
 }) {
   const [name, setName] = useState<string | null>(null); // while renaming
@@ -48,6 +51,7 @@ export function LibraryRow({
           onFocus={(e) => e.target.select()}
           onBlur={commit}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") commit();
             if (e.key !== "Escape") return;
             e.stopPropagation(); // only the rename closes, not what's around it
@@ -67,6 +71,7 @@ export function LibraryRow({
         </span>
       </button>
       <span className="lib-actions">
+        {onUse && <IconButton icon="plus" size={14} label={`Use ${title} in a question`} title="Use in a question" onClick={onUse} />}
         {onPin && <IconButton icon="pin" size={14} label={pinned ? `Unpin ${title}` : `Pin ${title}`} title={pinned ? "Unpin" : "Pin"} aria-pressed={!!pinned} onClick={onPin} />}
         <IconButton icon="pencil" size={14} label={`Rename ${title}`} title="Rename" onClick={() => setName(title)} />
         <ConfirmButton className="icon-btn" label={`Delete ${kind} ${title}`} confirm="Delete?" onConfirm={onRemove}>

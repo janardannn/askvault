@@ -10,6 +10,7 @@ import type { Library } from "@/lib/use-library";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Markdown } from "../chat/Markdown";
 import { LocateContext } from "../chat/NoteLinks";
+import { useAdd } from "../shell/use-add";
 import { ResultLine, type Result } from "../settings/parts";
 import { ConfirmButton, CopyButton, Empty } from "../ui/controls";
 import { Icon } from "../ui/Icon";
@@ -41,6 +42,7 @@ export function ReportView({ report, library }: { report: Report; library: Libra
   const workspace = useWorkspace();
   const { busy, asking, result, act, take, agree, decline } = useNextStep(report.id);
   const { newAnalysis } = useActions();
+  const add = useAdd();
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const tab = chosen ?? (report.markdown ? "report" : "findings");
@@ -74,6 +76,7 @@ export function ReportView({ report, library }: { report: Report; library: Libra
                 onChange={(e) => setNaming(e.target.value)}
                 onBlur={rename}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") rename();
                   if (e.key !== "Escape") return;
                   e.stopPropagation();
@@ -86,6 +89,12 @@ export function ReportView({ report, library }: { report: Report; library: Libra
               {shortDate(report.createdAt)}, {labelFor(report.model)}, {report.cost ? `cost ${money(report.cost)}` : report.state === "done" ? "free" : "no cost so far"}
             </p>
             <div className="report-actions">
+              {report.markdown && (
+                <button type="button" className="primary-sm" onClick={() => add({ kind: "report", id: report.id, title: report.title }, report.title)}>
+                  <Icon name="chat" size={14} />
+                  Ask about this report
+                </button>
+              )}
               {report.markdown && (
                 <button
                   type="button"

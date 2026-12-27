@@ -83,12 +83,14 @@ test("an answer that doesn't keep to the form is read as before", async () => {
 
 test("a folder left out just after a refusal isn't sent the second time", async () => {
   const fake = notesEngine({ "Private/diary.md": "Decision: ZANZIBAR is the word", "Work/a.md": "Decision: pricing goes up in May" });
+  // both notes are read at the same time, in no fixed order
   const { refused, answered } = openRouter((body) => {
+    if (!body.response_format || !JSON.stringify(body).includes("ZANZIBAR")) return false;
     fake.leftOut = ["Private"];
-    return !!body.response_format;
+    return true;
   });
   const report = await run(open(fake, ask(), { model: () => strict }));
-  expect(JSON.stringify(refused)).toContain("ZANZIBAR");
+  expect(refused).toHaveLength(1);
   expect(JSON.stringify(answered)).not.toContain("ZANZIBAR");
   expect(report).toMatchObject({ state: "done", leftOut: 1 });
 });

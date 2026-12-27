@@ -7,7 +7,7 @@
  * through `notice` before the next message goes out.
  */
 
-import { prettifyId, tierFor, type Tier } from "./models";
+import { levelsIn, prettifyId, tierFor, type Effort, type Tier } from "./models";
 
 export const AUTO_FREE = "auto:free";
 
@@ -41,6 +41,10 @@ export interface CatalogModel {
   // missing in lists saved by an earlier version, which means no
   fixedForm?: boolean; // can be held to a JSON schema
   paidStorage?: boolean; // charges extra for keeping what it read, to reuse it
+  sees?: boolean; // can look at pictures
+  efforts?: Effort[]; // how long it can be asked to think, from least to most
+  usualEffort?: Effort; // when it isn't asked
+  longest?: number; // the most tokens in one answer
 }
 
 export interface Uptime {
@@ -106,6 +110,9 @@ export function parseCatalog(raw: any[]): CatalogModel[] {
       tier: tierFor(inCost, outCost),
       fixedForm: !!m.supported_parameters?.includes?.("structured_outputs"),
       paidStorage: (perMillion(m.pricing?.input_cache_write) ?? 0) > 0,
+      sees: !!m.architecture?.input_modalities?.includes?.("image"),
+      ...levelsIn(m.reasoning),
+      ...(m.top_provider?.max_completion_tokens > 0 && { longest: Number(m.top_provider.max_completion_tokens) }),
     });
   }
   return out;
@@ -259,9 +266,12 @@ function hydrate() {
     refused: Record<string, number>;
   }>(BEST_KEY);
   refused = best?.refused ?? {};
+  const models = Array.isArray(cached?.models) ? cached.models : [];
+  // a list from an earlier version doesn't say which models see pictures or can think longer: use it, but fetch again now
+  const complete = models.some((m) => m.efforts !== undefined);
   setState({
-    models: Array.isArray(cached?.models) ? cached.models : [],
-    fetchedAt: cached?.fetchedAt ?? null,
+    models,
+    fetchedAt: complete ? (cached?.fetchedAt ?? null) : null,
     best: best?.best ?? EMPTY_BEST,
     notice: best?.notice ?? null,
   });

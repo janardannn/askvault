@@ -12,6 +12,7 @@ import {
   transact,
   type Deletion,
 } from "./db";
+import type { EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
 import { checkChat } from "./storage/records";
 
@@ -38,6 +39,12 @@ export interface StoredChat {
   events?: MetaEvt[];
   pinned?: boolean;
   titleCustom?: boolean; // user renamed it — don't auto-overwrite
+  /** The model choice of this chat alone. Missing means it follows the one for all chats. */
+  pref?: string;
+  /** The same for how long the model thinks. */
+  effort?: string;
+  /** When one of the two was last chosen. */
+  choseAt?: number;
 }
 
 export function newChatId(): string {
@@ -83,7 +90,7 @@ export async function getChat(id: string): Promise<StoredChat | null> {
   const chat = await transact<StoredChat | undefined>([CHATS_STORE], "readonly", (tx) =>
     tx.objectStore(CHATS_STORE).get(id),
   );
-  return chat ?? null;
+  return chat ? listable(chat) : null;
 }
 
 export function putChat(chat: StoredChat): Promise<void> {
@@ -177,6 +184,10 @@ export async function saveTurn(params: {
   model: string;
   vaultLabel: string;
   events?: MetaEvt[];
+  /** The chat's own model choice, or null for none. Missing leaves it as it is. */
+  pref?: string | null;
+  /** The same for how long the model thinks. */
+  effort?: EffortChoice | null;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
   late?: boolean;
 }): Promise<void> {
@@ -186,6 +197,7 @@ export async function saveTurn(params: {
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
   if (messages.length === 0) return;
+  const isNew = (choice: string | null | undefined, before: string | undefined) => choice !== undefined && choice !== (before ?? null);
   await change(params.id, (existing, gone) => {
     if (params.late && gone) return null;
     const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
@@ -201,6 +213,9 @@ export async function saveTurn(params: {
       messages,
       events: params.events ?? existing?.events ?? [],
       pinned: existing?.pinned,
+      pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
+      effort: params.effort === undefined ? existing?.effort : (params.effort ?? undefined),
+      choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
 }
@@ -215,4 +230,14 @@ export async function renameChat(id: string, title: string): Promise<void> {
 /** Pin / unpin a chat. */
 export async function setChatPinned(id: string, pinned: boolean): Promise<void> {
   await change(id, (c) => (c ? { ...c, pinned, editedAt: nextEdit(editedAt(c)) } : null));
+}
+
+/** Gives a chat its own model, or null to have it follow the one for all chats again. */
+export async function setChatModel(id: string, pref: string | null): Promise<void> {
+  await change(id, (c) => (c && (c.pref ?? null) !== pref ? { ...c, pref: pref ?? undefined, choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) } : null));
+}
+
+/** Gives a chat its own thinking effort, or null to have it follow the one for all chats again. */
+export async function setChatEffort(id: string, effort: EffortChoice | null): Promise<void> {
+  await change(id, (c) => (c && (c.effort ?? null) !== effort ? { ...c, effort: effort ?? undefined, choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) } : null));
 }

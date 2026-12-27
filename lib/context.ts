@@ -16,11 +16,18 @@ export function estimateTokens(text: string): number {
   return Math.ceil((text?.length ?? 0) / 4);
 }
 
+/** For a picture that doesn't say how much it takes. */
+const PICTURE = 1_600;
+
 function msgTokens(m: any): number {
+  const all: any[] | null = Array.isArray(m?.content) ? m.content : null;
   // a step's reasoning is also attached to several of its parts, but the model reads it once
-  const parts = Array.isArray(m?.content) ? m.content.map(({ providerOptions: _, ...part }: any) => part) : m?.content;
-  return estimateTokens(typeof parts === "string" ? parts : JSON.stringify(parts ?? "")) + 4; // small per-message overhead
+  const parts = all ? all.filter((p) => !isFile(p)).map(({ providerOptions: _, ...part }) => part) : m?.content;
+  // looking at a picture has little to do with how long its address is. One in an answer isn't sent back
+  const pictures = m?.role === "user" && all ? all.filter(isFile).map((p) => p.providerOptions?.askvault?.tokens || PICTURE) : [];
+  return estimateTokens(typeof parts === "string" ? parts : JSON.stringify(parts ?? "")) + total(pictures) + 4; // small per-message overhead
 }
+const isFile = (part: any) => part?.type === "file";
 const total = (sizes: number[]) => sizes.reduce((a, n) => a + n, 0);
 
 /** Context length for a model (fallback 32000). */

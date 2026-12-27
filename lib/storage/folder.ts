@@ -1,5 +1,5 @@
 /**
- * A copy of chats and reports as plain files, in a folder the user picked. This
+ * A copy of chats, reports and prompts as plain files, in a folder the user picked. This
  * is the only code in askvault that writes files, and it never gets the vault.
  */
 
@@ -7,10 +7,11 @@ import { exportMarkdown } from "../analysis/export";
 import type { Report } from "../analysis/types";
 import type { Deletion } from "../db";
 import { canStillRead } from "../vault-browser";
-import { deletion, toRecord } from "./records";
-import { compare, keyOf, type Mirror, type SyncRecord } from "./sync";
+import { deletion, isSound, PROMPTS_ID, toRecord } from "./records";
+import { compare, isPrompts, keyOf, type Mirror, type SyncRecord } from "./sync";
 
 const DELETIONS = "deletions.json";
+const PROMPTS = "prompts.json";
 const FOLDERS = { chat: "chats", report: "reports" } as const;
 const JSON_FILE = /^([A-Za-z0-9_-]{1,64})\.json$/;
 const OUR_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -68,7 +69,27 @@ export function folderMirror(root: FileSystemDirectoryHandle, signal: AbortSigna
     }
   }
 
-  async function save(record: SyncRecord & { kind: Kind }) {
+  async function readPrompts(records: Map<string, SyncRecord>, unreadable: string[]) {
+    const name = { kind: "preferences", id: PROMPTS_ID } as const;
+    try {
+      const text = await readFile(root, PROMPTS);
+      if (text === null) return;
+      const data = JSON.parse(text);
+      const record: SyncRecord = { ...name, at: data?.at, data };
+      if (isSound(record)) records.set(keyOf(name), record);
+      else unreadable.push(keyOf(name));
+    } catch (err) {
+      if (!(err instanceof SyntaxError) && !(await canStillRead(root))) throw err;
+      unreadable.push(keyOf(name));
+    }
+  }
+
+  async function save(record: SyncRecord) {
+    if (isPrompts(record)) return writeFile(root, PROMPTS, JSON.stringify(record.data, null, 2));
+    return saveItem(record as SyncRecord & { kind: Kind });
+  }
+
+  async function saveItem(record: SyncRecord & { kind: Kind }) {
     const folder = await root.getDirectoryHandle(FOLDERS[record.kind], { create: true });
     const page = record.kind === "report" && (await savePage(folder, record.data as Report));
     const data = page ? { ...(record.data as Report), markdownFile: page } : record.data;
@@ -122,7 +143,7 @@ export function folderMirror(root: FileSystemDirectoryHandle, signal: AbortSigna
   }
 
   return {
-    kinds: new Set(["chat", "report"]),
+    holds: (record) => record.kind !== "preferences" || isPrompts(record),
 
     async read() {
       // a folder that is gone must not look like an empty one
@@ -132,6 +153,7 @@ export function folderMirror(root: FileSystemDirectoryHandle, signal: AbortSigna
       const unreadable: string[] = [];
       await readFiles("chat", files, unreadable);
       await readFiles("report", files, unreadable);
+      await readPrompts(files, unreadable);
       deletions = new Map((await readDeletions(root)).map((d) => [keyOf(d), d]));
 
       leftovers = [];
@@ -167,9 +189,7 @@ export function folderMirror(root: FileSystemDirectoryHandle, signal: AbortSigna
       // written before the files go, so stopping halfway can't bring anything back
       if (changed) await writeFile(root, DELETIONS, JSON.stringify([...deletions.values()], null, 2));
       for (const record of records)
-        await attempt(keyOf(record), () =>
-          record.data === null ? remove(record) : save(record as SyncRecord & { kind: Kind }),
-        );
+        await attempt(keyOf(record), () => (record.data === null ? remove(record) : save(record)));
       const handled = new Set(records.map(keyOf));
       for (const file of leftovers) if (!handled.has(keyOf(file))) await attempt(keyOf(file), () => remove(file));
       leftovers = [];

@@ -5,6 +5,7 @@ import { createEngine } from "./engine/client";
 import type { Secrets } from "./secrets";
 import { excludedIn, getSettings } from "./settings";
 import { createStorage } from "./storage";
+import { createVaultFiles } from "./vault-files";
 import type { Workspace } from "./workspace";
 
 export async function createWorkspace(opts: {
@@ -28,5 +29,6 @@ export async function createWorkspace(opts: {
       getLeftOut: () => excludedIn(getSettings(), opts.vaultId),
     }),
     storage: createStorage({ vault: opts.handle, getSecrets: opts.getSecrets }),
+    files: createVaultFiles(opts.handle, () => excludedIn(getSettings(), opts.vaultId)),
   };
 }

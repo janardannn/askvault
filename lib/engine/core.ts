@@ -8,9 +8,10 @@ import { embedBatch, embedMissing } from "./embed";
 import { EngineError, LOST_ACCESS, readingTrouble, trouble, type Trouble } from "./errors";
 import { removeNotes, syncIndex } from "./indexer";
 import { readHeading } from "./parse";
-import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
+import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, RelevantNote, SectionHit } from "./protocol";
 import { inOrder, RERANKED, Reranker, rerankTexts } from "./rerank";
 import { count, getMeta, isDamaged, prepareDb, rows, type Db } from "./schema";
+import { findRelevant } from "./relevant";
 import { facets, findExact, keywordSearch, listNotes, mergeHits, relatedNotes, resolveNote, similarByWords, toPages } from "./search";
 import { countEmbedded, countSections, dropUnused, estimateMissing, keepModels, lastModel, VectorTable } from "./vectors";
 
@@ -247,6 +248,16 @@ export class EngineCore {
       if (places) return inOrder(hits, rerankTexts(this.db, hits), places).slice(0, limit);
     }
     return hits.slice(0, limit);
+  }
+
+  async relevant(question: string, opts: { filters?: Filters; mode?: "auto" | "keyword" } = {}): Promise<RelevantNote[]> {
+    const text = question.trim();
+    if (!text) return [];
+    const model = this.config.embedding?.model;
+    const vector = opts.mode === "keyword" ? null : await this.embedQuery(text);
+    this.mustBeOpen();
+    const close = vector && this.config.embedding?.model === model ? (this.vectors()?.closeness(vector, opts.filters) ?? null) : null;
+    return findRelevant(this.db, text, opts.filters, close).filter((n) => !isLeftOut(n.path, this.config.excluded));
   }
 
   async findExact(text: string, filters?: Filters): Promise<ExactResult> {

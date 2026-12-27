@@ -6,7 +6,7 @@
 import { decryptSecret, encryptSecret, type EncryptedBlob } from "../crypto";
 import { isSound } from "./records";
 import { newKey, openBox, type Box } from "./seal";
-import { canonical, keyOf, type Mirror, type SyncRecord } from "./sync";
+import { canonical, isPrompts, keyOf, type Mirror, type SyncRecord } from "./sync";
 import {
   DatabaseError,
   execute,
@@ -140,7 +140,7 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
   }
 
   return {
-    kinds: new Set(["chat", "report", "preferences"]),
+    holds: () => true,
 
     async read(local) {
       const [keys, list] = await execute(cfg, [{ sql: KEY }, { sql: LIST }], signal);
@@ -163,8 +163,9 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
           const outdated = own !== undefined && own.at > at; // so it can't do anything, and is replaced
           if (outdated || (isSound(gone) && (await markOf(gone)) === mark)) records.push(gone);
           else forged.push(keyOf(row));
-        } else if (own && (own.at > at || (own.at === at && own.data !== null && (await markOf(own)) === mark)))
-          // already here, or older than what is here: either way its contents don't matter
+        } else if (own && ((own.at > at && !isPrompts(own)) || (own.at === at && own.data !== null && (await markOf(own)) === mark)))
+          // already here, or older than what is here: either way its contents don't matter.
+          // Prompts are put together from both, so there an older version matters too
           records.push({ kind, id, at, data: own.at > at ? "older" : own.data });
         else if (own?.at === at && own.data === null) records.push({ kind, id, at, data: "older" });
         else wanted.push(row);

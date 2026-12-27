@@ -36,6 +36,12 @@ export function filterNotes(db: Db, filters: Filters = {}): Where {
   const before = dayOf(filters, "before");
   if (after) add("n.date >= ?", after);
   if (before) add("n.date <= ?", before);
+  // as one value, since SQLite takes only so many
+  if (filters.paths) add("n.id in (select value from json_each(?))", JSON.stringify(idsOf(db, filters.paths)));
+  if (filters.oneOf) {
+    const any = filters.oneOf.map((f) => filterNotes(db, f));
+    add(any.map((w) => w.sql || "1").join(" or ") || "0", ...any.flatMap((w) => w.bind));
+  }
   return { sql: parts.map((p) => `(${p})`).join(" and "), bind };
 }
 
@@ -49,6 +55,18 @@ export function dayOf(f: Filters, edge: "after" | "before"): string | null {
   const day = /^(\d{4}(?:-\d\d(?:-\d\d)?)?)(?:T.*)?$/.exec(text)?.[1];
   if (!day) throw new EngineError(`"${text}" isn't a date askvault understands. Use YYYY-MM-DD.`);
   return day + (edge === "after" ? "-01-01" : "-99-99").slice(day.length - 4);
+}
+
+/** The notes with these paths. A note with exactly that path goes before one that only differs in case or accents. */
+function idsOf(db: Db, paths: string[]): number[] {
+  if (!paths.length) return [];
+  const exact = new Map<string, number>();
+  const alike = new Map<string, number[]>();
+  for (const [id, path] of rows<[number, string]>(db, "select id, path from note")) {
+    exact.set(path, id);
+    alike.set(fold(path), [...(alike.get(fold(path)) ?? []), id]);
+  }
+  return [...new Set(paths.flatMap((p) => exact.get(p) ?? alike.get(fold(p)) ?? []))];
 }
 
 function realFolders(db: Db, folder: string): string[] {

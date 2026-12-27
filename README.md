@@ -11,6 +11,19 @@ indexed and searched inside your browser.
 
 - **Ask.** Finds the right sections of your notes, answers, and opens each source
   at the lines it used. Limit a question to folders, tags or dates.
+- **Say exactly what you mean.** `[[` links a note, or one heading or block of it, and
+  its text goes with the question. `@` is for folders, dates, earlier chats and reports,
+  and `#` for tags. You can also select text in an open note and ask about just that,
+  include the notes a note links to, or have the answer use only what you linked.
+- **Add pictures and files** from the vault or your computer. PDFs are read in the
+  browser, so they work with every model. A scanned one has no text, so its first 8
+  pages are sent as pictures, if the model can see.
+- **See what will be sent**: every piece, its size and a rough cost, before you send it.
+- **Saved prompts.** Type `/` at the start of the box. Some are built in, you can write
+  your own, and every note in a folder you choose can be one. Blanks such as `{{today}}`
+  and `{{note}}` are filled in, and Tab goes through the others.
+- **Shape the answer.** Ask for it short, detailed, or as a table, timeline or
+  checklist. Change an earlier question, and its new answer replaces what came after it.
 - **Thorough.** Reads every note you choose instead of the best few, then writes a
   report. You see the list of notes and the price before anything is sent. Quotes
   are checked against the notes, and the report says what couldn't be read.
@@ -31,20 +44,31 @@ indexed and searched inside your browser.
   model, how much was reused.
 - **Models stay current.** The list comes live from OpenRouter. "Best free" follows
   the most used free model that is working, and tells you when it changes.
-- **Copies you own.** Chats and reports live in your browser. You can also save them
-  to a folder, or to your own Turso database.
+- **A model per chat.** Settings, Models has the model for all chats. The switcher at the
+  top changes only the chat in front of you.
+- **How long a model thinks.** For models with levels, Settings, Models has the effort for
+  all chats, and the button next to the model changes it for one. A model without the
+  chosen level gets its closest one. Settings, Advanced can also limit how long an answer
+  may get. An answer that was cut off says so.
+- **Copies you own.** Chats, reports and your own prompts live in your browser. You can
+  also save them to a folder, or to your own Turso database.
 
 ## What leaves your browser
 
 | What | Goes to | When |
 |---|---|---|
 | Your question, the chat so far, and the parts of notes the answer needs | The chosen model, through OpenRouter | When you ask |
+| What you link or add: the text of notes, chats, reports and files, and pictures | The chosen model, through OpenRouter | When you ask, and again with later questions in that chat |
 | Every note you selected, in full | The chosen model, through OpenRouter | When you start a thorough analysis |
 | Every note once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
-| Chats, reports and assistant preferences, encrypted first | Your own Turso database | Only if you connect one |
+| Chats with the pictures in them, reports, your own prompts and assistant preferences, encrypted first | Your own Turso database | Only if you connect one |
 | Your OpenRouter key | OpenRouter | With each of the requests to it |
+
+PDFs are opened in the browser, and only their text is sent, unless they are scans.
+Pictures are made smaller first, and are kept in the chat, so copies and exports of the
+chat hold them too.
 
 Nothing is sent to the people who made askvault. By default, requests that carry
 your notes only go to providers that promise not to train on them.
@@ -93,6 +117,8 @@ git ignores. They cost a little, and send only the made-up notes.
 | `app/` | The interface: chat, thorough mode, settings, side panels |
 | `lib/engine/` | The search engine, in a web worker: reading, indexing, searching |
 | `lib/analysis/` | Thorough mode: planning, reading, checking quotes, writing the report |
+| `lib/attach/` | What goes with a question: links, pictures, PDFs and other files |
+| `lib/prompts.ts` | Saved prompts and their blanks |
 | `lib/storage/` | Copies in a folder or database. The only code that writes files |
 | `lib/agent.ts` | What the model is told, and the five tools it can use |
 | `lib/catalog.ts` | The live model list and the best free pick |

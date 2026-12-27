@@ -68,6 +68,22 @@
 .agent-pills { display: flex; flex-wrap: wrap; gap: 7px; }
 .agent-foot { margin-top: 7px; font-size: 13px; }
 
+/* ---- prompts ---- */
+.prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.prompt-head strong { font-weight: 560; }
+.prompt-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.prompt-list > .muted { padding: 5px 0; }
+.prompt-row { display: flex; align-items: center; gap: 6px; min-height: 42px; }
+.prompt-row .ghost-sm { flex-shrink: 0; }
+.prompt-row .set-toggle { margin-left: 5px; }
+.prompt-row .icon-btn:disabled { opacity: 0.35; }
+.prompt-up .icon { transform: rotate(180deg); }
+.prompt-vault { max-height: 232px; margin-bottom: 14px; padding: 5px 13px; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 11px; background: var(--well); }
+.prompt-folders { margin-bottom: 14px; }
+.prompt-form { display: flex; flex-direction: column; gap: 12px; margin: 4px 0; padding: 14px 16px; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--bg-2); }
+.prompt-form label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 13px; }
+.prompt-form p { font-size: 13px; overflow-wrap: anywhere; }
+
 @media (max-width: 640px) {
   .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 32px); max-height: none; }
   .settings-nav { flex-direction: row; padding: 52px 10px 9px; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border-subtle); }
@@ -76,7 +92,10 @@
   .settings-nav .settings-about { margin-top: 0; }
   .settings-body { --side: 16px; }
   .set-row { flex-wrap: wrap; gap: 10px; }
+  .prompt-built-in .prompt-row { padding: 4px 0; }
+  .prompt-built-in .lib-text > span { white-space: normal; }
   .option { flex-wrap: wrap; row-gap: 2px; }
   .option .lib-text { flex: 1 1 70%; }
   .option-price { width: 100%; padding-left: 27px; }
 }
+.set-block .segmented { flex-wrap: wrap; }

@@ -36,7 +36,7 @@ export function ResetSection({ onRemoveKey, onRemoveAll }: { onRemoveKey: () => 
       </Row>
       <Row
         title="Remove everything from this browser"
-        hint={`Deletes your key, chats, reports, settings and search index here. This can't be undone. Your notes are not touched.${copies ? ` Copies in ${copies} stay.` : ""}`}
+        hint={`Deletes your key, chats, reports, prompts, settings and search index here. This can't be undone. Your notes are not touched.${copies ? ` Copies in ${copies} stay.` : ""}`}
       >
         <ConfirmButton confirm="Yes, delete it all" disabled={busy} onConfirm={() => void removeAll()}>
           Remove everything

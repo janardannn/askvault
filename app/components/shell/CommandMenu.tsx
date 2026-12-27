@@ -3,6 +3,7 @@
 import { useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import { findChats, findNotes, findReports, useInNotes } from "@/app/lib/find";
 import { ago, folderOf, shortDate } from "@/app/lib/format";
+import type { Link } from "@/lib/attach/types";
 import { useActions } from "@/lib/use-actions";
 import { useLayer } from "@/lib/use-layer";
 import type { Library } from "@/lib/use-library";
@@ -10,6 +11,7 @@ import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { SECTIONS } from "../settings/sections";
 import { Icon, type IconName } from "../ui/Icon";
+import { useAdd } from "./use-add";
 
 export interface Command {
   label: string;
@@ -20,13 +22,15 @@ export interface Command {
 
 interface Item extends Command {
   id: string;
-  note?: boolean;
+  /** For a note, or a part of one: what Alt + Enter adds to the question. */
+  link?: Link;
 }
 
 export function CommandMenu({ library, commands, onClose }: { library: Library; commands: Command[]; onClose: () => void }) {
   const { engine } = useWorkspace();
   const { notes } = useVault();
   const actions = useActions();
+  const add = useAdd();
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query.trim());
   const [active, setActive] = useState(0);
@@ -51,13 +55,14 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
       {
         title: q ? "Notes" : "Recently edited notes",
         items: (q ? findNotes(notes ?? [], q, 8) : recent).map((n) => ({
-          note: true, label: n.title, icon: "note", hint: folderOf(n.path) || shortDate(n.date), run: () => actions.openNote({ path: n.path }),
+          link: { kind: "note", path: n.path }, label: n.title, icon: "note", hint: folderOf(n.path) || shortDate(n.date), run: () => actions.openNote({ path: n.path }),
         })),
       },
       {
         title: "Inside notes",
         items: inside.map((h) => ({
-          note: true, label: h.heading.split(" > ").pop() || h.path, icon: "search", hint: `${h.path}, line ${h.startLine}`,
+          link: { kind: "note", path: h.path, heading: h.heading || undefined },
+          label: h.heading.split(" > ").pop() || h.path, icon: "search", hint: `${h.path}, line ${h.startLine}`,
           run: () => actions.openNote({ path: h.path, startLine: h.startLine, endLine: h.endLine, heading: h.heading }),
         })),
       },
@@ -77,11 +82,12 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
   const items = groups.flatMap((g) => g.items);
   const at = Math.min(active, Math.max(0, items.length - 1));
 
-  function choose(item: Item) {
+  function choose(item: Item, toQuestion = false) {
     onClose();
+    if (toQuestion && item.link) return add(item.link, item.label);
     item.run();
     // an opened note takes the focus, so it can be read and scrolled from the keyboard
-    if (item.note) requestAnimationFrame(() => document.querySelector<HTMLElement>(".preview-body")?.focus());
+    if (item.link) requestAnimationFrame(() => document.querySelector<HTMLElement>(".preview-body")?.focus());
   }
   function move(to: number) {
     const next = (to + items.length) % items.length;
@@ -92,7 +98,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
     if (e.nativeEvent.isComposing || !items.length) return;
     if (e.key === "ArrowDown") move(at + 1);
     else if (e.key === "ArrowUp") move(at - 1);
-    else if (e.key === "Enter") choose(items[at]);
+    else if (e.key === "Enter") choose(items[at], e.altKey);
     else return;
     e.preventDefault();
   }
@@ -116,6 +122,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
             aria-activedescendant={items[at]?.id}
             aria-autocomplete="list"
             aria-label="Search notes, chats, reports, settings and actions"
+            aria-description="Alt and Enter adds the chosen note to your question"
             placeholder="Find a note, chat, report, setting or action"
             spellCheck={false}
           />
@@ -140,6 +147,19 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
                   <Icon name={item.icon} />
                   <span className="list-main">{item.label}</span>
                   {item.hint && <span className="list-side">{item.hint}</span>}
+                  {item.link && (
+                    // for a mouse or a finger. The keyboard has Alt + Enter
+                    <span
+                      className="command-add"
+                      aria-hidden
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        choose(item, true);
+                      }}
+                    >
+                      Add to question
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -148,6 +168,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
         <footer className="command-foot" aria-hidden>
           <span><kbd>↑</kbd> <kbd>↓</kbd> to move</span>
           <span><kbd>Enter</kbd> to open</span>
+          <span><kbd>{/Mac/.test(navigator.userAgent) ? "⌥" : "Alt"}</kbd> <kbd>Enter</kbd> to add a note to your question</span>
           <span><kbd>Esc</kbd> to close</span>
         </footer>
       </div>

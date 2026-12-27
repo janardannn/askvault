@@ -7,13 +7,16 @@ import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { ContextRing } from "../ContextRing";
 import { Gem } from "../Gem";
-import { ModelSwitcher } from "../ModelSwitcher";
+import { EffortSwitcher, type EffortProps } from "../EffortSwitcher";
+import { ModelSwitcher, type ChatChoice } from "../ModelSwitcher";
 import { Icon, IconButton } from "../ui/Icon";
 
 export function TopBar({
   info,
   pref,
   onPref,
+  chat,
+  effort,
   sidebarOpen,
   onSidebar,
   panelOpen,
@@ -24,6 +27,9 @@ export function TopBar({
   info: ChatInfo;
   pref: string;
   onPref: (model: string) => void;
+  chat: ChatChoice;
+  /** Null where it has no effect. */
+  effort: Omit<EffortProps, "started"> | null;
   sidebarOpen: boolean;
   onSidebar: () => void;
   panelOpen: boolean;
@@ -48,7 +54,8 @@ export function TopBar({
           <span className="menu-btn-text">Go to</span>
           <kbd>{/Mac/.test(navigator.userAgent) ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
-        <ModelSwitcher value={pref} onChange={onPref} />
+        <ModelSwitcher value={pref} onChange={onPref} chat={chat} />
+        {effort && <EffortSwitcher {...effort} started={info.started} />}
         <Cost info={info} />
         <ContextRing usage={info.usage} onClick={() => openSettings("assistant")} />
         <IconButton icon="sliders" label="Settings" onClick={() => openSettings("key")} />

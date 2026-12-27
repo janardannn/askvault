@@ -1,5 +1,6 @@
 /** Preferences that aren't secret, kept in localStorage. */
 
+import { asChoice, type EffortChoice } from "./effort";
 import type { EngineConfig } from "./engine/protocol";
 import { stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
@@ -24,6 +25,8 @@ export const CHAT_CHOICES = {
   matches: [4, 8, 16],
   /** The most tokens of a chat that are sent at once. 0 is as many as the model can hold. */
   space: [16_000, 64_000, 0],
+  /** The most tokens in one step of an answer, thinking included. 0 is as many as the model can write. */
+  length: [4_000, 16_000, 0],
 } as const;
 
 export type ChatOptions = { [K in keyof typeof CHAT_CHOICES]: (typeof CHAT_CHOICES)[K][number] };
@@ -38,11 +41,15 @@ export interface Settings {
   carriedOver: Record<string, string[]>;
   /** What a vault has already followed another one in, as "other vault's id/folder", by vault id. Taking it back then lasts. */
   followed: Record<string, string[]>;
+  /** The folder whose notes are prompts, by vault id. */
+  promptFolder: Record<string, string>;
   /** Search by meaning, which sends every note to an embedding provider once. */
   meaning: Agreement;
   /** A second model that puts the best matches first, which sends it parts of notes with every search the assistant makes. */
   rerank: Agreement;
   chat: ChatOptions;
+  /** How long models think in chats that have no choice of their own. */
+  effort: EffortChoice;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,9 +57,11 @@ export const DEFAULT_SETTINGS: Settings = {
   excluded: {},
   carriedOver: {},
   followed: {},
+  promptFolder: {},
   meaning: { enabled: false, model: "openai/text-embedding-3-small", vaultId: null, providers: [] },
   rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
-  chat: { reuse: "short", steps: 16, matches: 8, space: 0 },
+  chat: { reuse: "short", steps: 16, matches: 8, space: 0, length: 0 },
+  effort: "usual",
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -60,6 +69,8 @@ const EVERY_VAULT = "*";
 
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x) => typeof x === "string") : []);
 const textsById = (lists: object | null | undefined) => Object.fromEntries(Object.entries(lists ?? {}).map(([id, list]) => [id, texts(list)]));
+const textById = (saved: unknown) =>
+  Object.fromEntries(Object.entries(saved && typeof saved === "object" ? saved : {}).filter(([, text]) => typeof text === "string" && text)) as Record<string, string>;
 
 const agreement = (usual: Agreement, saved: Partial<Agreement> | undefined): Agreement => ({ ...usual, ...saved, providers: texts(saved?.providers) });
 
@@ -72,15 +83,17 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 const settings = stored<Settings>("askvault.settings.v1", (saved) => {
-  const { allowTraining, excluded, carriedOver, followed, meaning, rerank, chat } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
     carriedOver: textsById(carriedOver),
     followed: textsById(followed),
+    promptFolder: textById(promptFolder),
     meaning: agreement(DEFAULT_SETTINGS.meaning, meaning),
     rerank: agreement(DEFAULT_SETTINGS.rerank, rerank),
     chat: chatOptions(chat),
+    effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
   };
 });
 
@@ -130,6 +143,16 @@ export function followOthers(vaultId: string, others: { from: string; folder: st
       excluded: { ...now.excluded, [vaultId]: [...own, ...added] },
       carriedOver: { ...now.carriedOver, [vaultId]: [...new Set([...(now.carriedOver[vaultId] ?? []), ...added])] },
     };
+  });
+}
+
+export const promptFolderIn = ({ promptFolder }: Settings, vaultId: string): string | null => promptFolder[vaultId] ?? null;
+
+/** Null stops taking prompts from the vault. */
+export function choosePromptFolder(vaultId: string, folder: string | null): void {
+  saveSettings(({ promptFolder }) => {
+    const { [vaultId]: _, ...others } = promptFolder;
+    return { promptFolder: folder ? { ...others, [vaultId]: folder } : others };
   });
 }
 

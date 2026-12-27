@@ -3,11 +3,15 @@
 import { useMemo, useState } from "react";
 import { folderTree, type FolderNode } from "@/app/lib/folder-tree";
 import { count, shortDate } from "@/app/lib/format";
+import { tokenFor } from "@/lib/attach/links";
 import type { Filters, NoteMeta } from "@/lib/engine/protocol";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
+import { useNoteIndex } from "../chat/NoteLinks";
 import { Empty, Loading } from "../ui/controls";
-import { Icon } from "../ui/Icon";
+import { Icon, IconButton } from "../ui/Icon";
+import { AddNote } from "./AddNote";
+import { useAdd } from "./use-add";
 
 const SHOWN = 40;
 const TAGS = 18;
@@ -100,6 +104,7 @@ function Children({ node, filters }: { node: FolderNode; filters: Filters }) {
 
 function Folder({ node, filters }: { node: FolderNode; filters: Filters }) {
   const { setFilters } = useActions();
+  const add = useAdd();
   const [open, setOpen] = useState(false);
   const chosen = filters.folder === node.path;
   return (
@@ -119,6 +124,14 @@ function Folder({ node, filters }: { node: FolderNode; filters: Filters }) {
           <span className="lib-title">{node.name}</span>
           <span className="count">{count(node.count)}</span>
         </button>
+        <IconButton
+          icon="plus"
+          size={14}
+          className="row-add"
+          label={`Ask about the folder ${node.name}`}
+          title="Ask about this folder"
+          onClick={() => add({ kind: "folder", folder: node.path }, `The folder ${node.name}`)}
+        />
       </div>
       {open && (
         <ul>
@@ -130,13 +143,23 @@ function Folder({ node, filters }: { node: FolderNode; filters: Filters }) {
 }
 
 export function NoteRow({ note, side, onOpen }: { note: NoteMeta; side?: string; onOpen: (n: { path: string }) => void }) {
+  const idx = useNoteIndex();
   return (
-    <li>
-      <button type="button" className="note-row" title={note.path} onClick={() => onOpen({ path: note.path })}>
+    <li className="note-item">
+      <button
+        type="button"
+        className="note-row"
+        title={note.path}
+        draggable
+        // dropped on the message box, it is the text that links the note
+        onDragStart={(e) => e.dataTransfer.setData("text/plain", tokenFor({ kind: "note", path: note.path }, idx) ?? note.path)}
+        onClick={() => onOpen({ path: note.path })}
+      >
         <Icon name="note" size={14} />
         <span className="lib-title">{note.title}</span>
         {side && <span className="lib-meta">{side}</span>}
       </button>
+      <AddNote path={note.path} title={note.title} />
     </li>
   );
 }

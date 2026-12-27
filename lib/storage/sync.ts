@@ -1,6 +1,8 @@
 /** Decides what has to move between this browser and a copy elsewhere. No reading or writing here. */
 
 import type { ItemKind } from "../db";
+import { mergePrompts, type SavedPrompts } from "../prompts";
+import { PROMPTS_ID } from "./records";
 
 export interface SyncRecord {
   kind: ItemKind | "preferences";
@@ -11,8 +13,8 @@ export interface SyncRecord {
 
 /** Somewhere records are copied to. */
 export interface Mirror {
-  /** What it can hold. */
-  kinds: ReadonlySet<SyncRecord["kind"]>;
+  /** Whether it takes this record. */
+  holds(record: SyncRecord): boolean;
   /**
    * `local` lets it leave out contents that can't matter, because this browser
    * has something newer. `unreadable` lists records to leave exactly as they are,
@@ -24,6 +26,9 @@ export interface Mirror {
 }
 
 export const keyOf = (r: Pick<SyncRecord, "kind" | "id">) => `${r.kind}/${r.id}`;
+
+/** The person's own prompts. They are all in one record, so two versions are put together: one replacing the other would lose what someone wrote. */
+export const isPrompts = ({ kind, id }: Pick<SyncRecord, "kind" | "id">) => kind === "preferences" && id === PROMPTS_ID;
 
 /** JSON that is the same for equal contents, whatever order the fields are in. */
 export function canonical(value: unknown): string {
@@ -56,6 +61,13 @@ export function syncRecords(
   for (const key of new Set([...mine.keys(), ...theirs.keys()])) {
     const [a, b] = [mine.get(key), theirs.get(key)];
     try {
+      if (a?.data && b?.data && isPrompts(a)) {
+        const data = mergePrompts(a.data as SavedPrompts, b.data as SavedPrompts);
+        const both = { ...a, at: data.at, data };
+        if (both.at !== a.at) toLocal.push(both);
+        if (both.at !== b.at) toMirror.push(both);
+        continue;
+      }
       const order = !a ? -1 : !b ? 1 : compare(a, b);
       if (order < 0) toLocal.push(b!);
       if (order > 0) toMirror.push(a!);

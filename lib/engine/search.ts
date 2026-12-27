@@ -12,17 +12,17 @@ const SNIPPET = 300;
 
 // ---- keyword search ---------------------------------------------------------
 
-const FILLER = new Set(
+export const FILLER = new Set(
   ("a about after all also am an and any are as at be been before but by can could did do does doing done for from get got had has have " +
     "how i if in into is it its just like may me might more most my no not of on or our out over should so some such than that the " +
     "their them then there these they this those to up us was we were what when where which while who whom why will with would you your " +
     "find show tell note notes").split(" "),
 );
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
+export const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
 // Chinese, Japanese, Thai and others don't put spaces between words
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+export const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 // characters the word index drops but people do search for: c++, c#, 50%, $20
-const SYMBOL = /[+#@$€£%*&=<>~^|\\]/;
+export const SYMBOL = /[+#@$€£%*&=<>~^|\\]/;
 
 export interface KeywordQuery {
   words: string[];
@@ -61,7 +61,7 @@ export function keywordSearch(db: Db, text: string, filters: Filters | undefined
   const ranked = query ? [...matchWords(db, query, where, limit)].sort((a, b) => b[1] - a[1]).map(([id]) => id) : [];
   const special = SYMBOL.test(text) || UNSPACED.test(text);
   if (ranked.length && !special) return ranked.slice(0, limit);
-  const plain = plainSearch(db, text, where, limit, ranked.length > 0);
+  const plain = byScore(plainSearch(db, text, where, ranked.length > 0)).slice(0, limit);
   return byScore(fuse([plain, ranked])).slice(0, limit);
 }
 
@@ -82,16 +82,17 @@ function matchWords(db: Db, q: KeywordQuery, where: Where, limit: number): Map<n
   return scores;
 }
 
-/** Match the characters themselves, for text the word index can't find. */
-function plainSearch(db: Db, text: string, where: Where, limit: number, onlySpecial: boolean): number[] {
+/** Scores by section for matching the characters themselves, for text the word index can't find. */
+export function plainSearch(db: Db, text: string, where: Where, onlySpecial: boolean): Map<number, number> {
   const whole = foldSame(text).trim().replace(/^["'“]|["'”]$/g, "");
-  if (!whole) return [];
+  if (!whole) return new Map();
   const needles = new Set([whole]);
   for (const raw of whole.split(/\s+/).slice(0, 60)) {
     const term = raw.replace(/^["'([{]+|["')\]},.;:!?]+$/g, "");
     if (UNSPACED.test(term)) {
       const letters = [...term.replace(/[^\p{L}\p{N}\p{M}]/gu, "")];
-      for (let i = 0; i + 1 < letters.length; i++) needles.add(letters[i] + letters[i + 1]);
+      for (let i = 0; i + 1 < letters.length; i++) if (UNSPACED.test(letters[i] + letters[i + 1])) needles.add(letters[i] + letters[i + 1]);
+      for (const word of letters.join("").match(/[a-z\d]{3,}/g) ?? []) needles.add(word); // "docker" in it, but not "oc" and "ck"
     } else if (onlySpecial ? SYMBOL.test(term) && term.length > 1 : term.length > 2 && !FILLER.has(term)) needles.add(term);
   }
 
@@ -109,7 +110,7 @@ function plainSearch(db: Db, text: string, where: Where, limit: number, onlySpec
       if (score) scores.set(section, score);
     });
   });
-  return byScore(scores).slice(0, limit);
+  return scores;
 }
 
 /** Lower case that keeps every character in place, so positions stay valid. */

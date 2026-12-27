@@ -124,10 +124,10 @@ export function createAnalysis(
   }
 
   return {
-    async plan(question, scope) {
+    async plan(question, scope, model) {
       if (!question.trim()) throw new Error("Type a question first.");
       await ensureCatalog();
-      const plan = await planRun(engine, question.trim(), scope, resolveModel(deps.getModel()));
+      const plan = await planRun(engine, question.trim(), scope, resolveModel(model ?? deps.getModel()));
       listed.set(planKey(plan), plan.notes.map((n) => n.path));
       return plan;
     },

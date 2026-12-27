@@ -21,7 +21,7 @@ const focusable = (el: HTMLElement) =>
 
 function onKey(e: KeyboardEvent) {
   const top = stack[stack.length - 1];
-  if (!top || e.defaultPrevented) return;
+  if (!top || e.defaultPrevented || e.isComposing) return;
   if (e.key === "Escape") {
     e.preventDefault();
     top.close();

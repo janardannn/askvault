@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Report } from "./analysis/types";
 import { deleteChat, listChats, renameChat, setChatPinned, type StoredChat } from "./chats";
+import { editedAt } from "./db";
 import type { Workspace } from "./workspace";
 
 export interface Library {
@@ -18,21 +19,24 @@ export interface Library {
 }
 
 /** `onChanged` hears about chats that a sync brought in or changed. */
-export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat) => void): Library {
+export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: boolean) => void): Library {
   const { analysis, storage } = ws;
   const [chats, setChats] = useState<StoredChat[] | null>(null);
   const [reports, setReports] = useState<Report[] | null>(null);
-  const known = useRef(new Map<string, number>());
+  const known = useRef(new Map<string, StoredChat>());
   const changedRef = useRef(onChanged);
   changedRef.current = onChanged;
 
   const refresh = useCallback(async () => {
     const [c, r] = await Promise.all([listChats(), analysis.list()]);
     const before = known.current;
-    known.current = new Map(c.map((x) => [x.id, x.updatedAt]));
+    known.current = new Map(c.map((x) => [x.id, x]));
     setChats(c);
     setReports(r);
-    return c.filter((x) => (before.get(x.id) ?? 0) < x.updatedAt);
+    return c.flatMap((chat) => {
+      const was = before.get(chat.id);
+      return was && editedAt(was) >= editedAt(chat) ? [] : [{ chat, said: !was || was.updatedAt < chat.updatedAt }];
+    });
   }, [analysis]);
 
   const saved = useCallback(async () => {
@@ -42,7 +46,7 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat) => void)
 
   useEffect(() => {
     void refresh();
-    const offIncoming = storage.onIncoming(async () => (await refresh()).forEach((c) => changedRef.current(c)));
+    const offIncoming = storage.onIncoming(async () => (await refresh()).forEach(({ chat, said }) => changedRef.current(chat, said)));
     const offReports = analysis.subscribe((r) =>
       setReports((list) => [r, ...(list ?? []).filter((x) => x.id !== r.id)].sort((a, b) => b.createdAt - a.createdAt)),
     );

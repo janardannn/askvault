@@ -85,6 +85,12 @@ export function StartPage({
         </section>
       )}
 
+      {!!notes?.length && (
+        <p className="start-tip">
+          Say exactly what you mean: type <kbd>[[</kbd> for a note, <kbd>@</kbd> for a folder or a date, <kbd>#</kbd> for a tag, or <kbd>/</kbd> for a saved prompt.
+        </p>
+      )}
+
       {!thorough && !!notes?.length && <MeaningOffer />}
 
       <div className="start-cols">

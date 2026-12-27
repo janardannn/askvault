@@ -68,6 +68,9 @@ export function explainError(err: unknown, model: string): string {
     return `${name} has no provider that promises not to train on your data, so your message wasn't answered. Choose another model, or allow training in Settings.`;
   if (isKeyProblem(e))
     return "OpenRouter rejected your key. It may have been changed or revoked. You can replace it in Settings.";
+  // it reserves the price of the longest possible answer, so a small credit can be too little for one
+  if (/fewer max_tokens/.test(text))
+    return `Your OpenRouter credit doesn't cover the longest answer ${name} may write. Add credit at openrouter.ai/credits, or choose a lower “Longest answer” under Settings, Advanced.`;
   if (isCreditProblem(e))
     return `Your OpenRouter credit has run out for ${name}. Add credit at openrouter.ai/credits${isFree ? "" : ", or choose a free model"}.`;
   if (status === 429 || /\b429\b|rate.?limit|too many/.test(text))

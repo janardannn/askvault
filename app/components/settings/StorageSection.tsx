@@ -45,7 +45,7 @@ export function StorageSection({ onSecrets, onSaved }: { onSecrets: (s: Secrets)
       const handle = await pickDataFolder();
       if (!handle) return;
       await storage.connectFolder(handle);
-      return { ok: true, text: `Chats and reports are now also saved to ${handle.name}.` };
+      return { ok: true, text: `Chats, reports and your prompts are now also saved to ${handle.name}.` };
     }, setFolderResult);
   const reopen = () =>
     run(async () => ((await storage.reopenFolder()) ? null : { ok: false, text: "Chrome didn't get permission, so nothing is saved to the folder for now." }), setFolderResult);
@@ -54,9 +54,9 @@ export function StorageSection({ onSecrets, onSaved }: { onSecrets: (s: Secrets)
   return (
     <>
       <h3>Storage</h3>
-      <p className="side-note">Chats and reports are always kept in this browser. You can also keep copies in places you own.</p>
+      <p className="side-note">Chats, reports and your own prompts are always kept in this browser. You can also keep copies in places you own.</p>
 
-      <Row title={folder ? `Folder: ${folder.name}` : "A folder on this computer"} hint={folder ? placeText(folder) : "Reports are saved as Markdown and chats as JSON. A synced folder works too."}>
+      <Row title={folder ? `Folder: ${folder.name}` : "A folder on this computer"} hint={folder ? placeText(folder) : "Reports are saved as Markdown, chats and your prompts as JSON. A synced folder works too."}>
         {folder?.state === "needs-permission" ? (
           <button type="button" className="primary-sm" onClick={reopen} disabled={busy}>
             Reconnect
@@ -83,7 +83,7 @@ export function StorageSection({ onSecrets, onSaved }: { onSecrets: (s: Secrets)
 
       <Row
         title={database ? `Database: ${database.name}` : "Your own online database"}
-        hint={database ? placeText(database) : "Keeps your chats, reports and preferences in step between devices. Needs a free Turso account."}
+        hint={database ? placeText(database) : "Keeps your chats, reports, prompts and preferences in step between devices. Needs a free Turso account."}
       >
         {database && (
           <>

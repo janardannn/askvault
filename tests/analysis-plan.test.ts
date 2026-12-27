@@ -27,31 +27,15 @@ test("a note the index couldn't read is still planned, so it can be reported", a
   expect(plan.notes.map((n) => n.path).sort()).toEqual(["Work/a.md", "Work/locked.md"]);
 });
 
-test("relevant keeps every note the search can find, within the filters", async () => {
+test("every note that fits is planned, within the filters, and weaker matches are kept apart", async () => {
   const docker: Record<string, string> = {};
   for (let i = 0; i < 700; i++) docker[`Ops/${i}.md`] = "We moved to Docker.";
-  const { engine } = notesEngine({ ...docker, "Home/docker.md": "Docker at home", "Ops/lunch.md": "Soup" });
-  const plan = await planRun(engine, "How has my thinking on Docker changed?", { kind: "relevant", filters: { folder: "Ops" } }, "a/cheap");
+  const fake = notesEngine({ ...docker, "Home/docker.md": "Docker at home", "Ops/lunch.md": "Soup near the Docker office" });
+  fake.maybe.add("Ops/lunch.md");
+  const plan = await planRun(fake.engine, "Docker", { kind: "relevant", filters: { folder: "Ops" } }, "a/cheap");
   expect(plan.notes).toHaveLength(700);
-});
-
-test("relevant searches for the subject in a few wordings, not for the words around it", async () => {
-  const fake = notesEngine({
-    "a.md": "The kettle leaks.", "b.md": "Water pressure is low.", "c.md": "How has every thing about my changed", "d.md": "We moved to C++ in May.",
-  });
-  const paths = async (question: string) =>
-    (await planRun(fake.engine, question, { kind: "relevant" }, "a/cheap")).notes.map((n) => n.path).sort();
-  expect(await paths("How has every kettle, and the water pressure, changed?")).toEqual(["a.md", "b.md"]);
-  expect(new Set(fake.searches.map((s) => s.query)).size).toBeGreaterThan(2);
-  fake.searches.length = 0;
-  await paths("What do my notes say about C++?");
-  expect(fake.searches[0].query).toBe("C++");
-});
-
-test("a question made only of common words is searched as it is", async () => {
-  const { engine } = notesEngine({ "a.md": "What have I written about this?", "b.md": "Soup" });
-  const plan = await planRun(engine, "What have I written?", { kind: "relevant" }, "a/cheap");
-  expect(plan.notes.map((n) => n.path)).toEqual(["a.md"]);
+  expect(plan.maybe!.map((n) => n.path)).toEqual(["Ops/lunch.md"]);
+  expect(plan.tokens).toBe(plan.notes.reduce((sum, n) => sum + n.tokens, 0));
 });
 
 test("named notes are used as given, including ones that no longer exist", async () => {

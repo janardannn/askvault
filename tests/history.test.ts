@@ -1,6 +1,6 @@
 import { convertToModelMessages, validateUIMessages } from "ai";
 import { expect, test } from "vitest";
-import { repairHistory } from "@/lib/history";
+import { repairHistory, withLastWords } from "@/lib/history";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const user = (id: string) => ({ id, role: "user", parts: [{ type: "text", text: "q" }] });
@@ -37,4 +37,18 @@ test("a call to a tool that doesn't exist, cut off midway, is repaired too", asy
   ];
   const model = await convertToModelMessages(await validateUIMessages({ messages: repairHistory(messages) }));
   expect(JSON.stringify(model)).toContain('"tool-result"');
+});
+
+test("an answer that ends in thoughts gets words in their place, and other messages stay as they are", () => {
+  const step = { type: "step-start" };
+  const thought = { type: "reasoning", text: "hm" };
+  const call = { type: "tool-search_notes", toolCallId: "a", state: "output-available", input: {}, output: [] };
+  const cut = { id: "1", role: "assistant", parts: [step, thought, call, step, thought] };
+  expect(withLastWords(cut).parts).toEqual([step, thought, call, step, { type: "text", text: expect.stringContaining("cut off") }]);
+  for (const parts of [[step, thought, call], [step, thought, { type: "text", text: "Half" }], [{ type: "text", text: "old" }]]) {
+    const whole = { id: "1", role: "assistant", parts };
+    expect(withLastWords(whole)).toBe(whole);
+  }
+  const question = { id: "2", role: "user", parts: [{ type: "file" }] };
+  expect(withLastWords(question)).toBe(question);
 });
