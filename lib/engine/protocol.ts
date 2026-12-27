@@ -1,0 +1,116 @@
+/** The one interface between the app and the search engine. No code here, only shapes. */
+
+export interface Filters {
+  /** Vault-relative folder, including everything below it. */
+  folder?: string;
+  /** Notes must have all of these. Without "#". */
+  tags?: string[];
+  /** Inclusive YYYY-MM-DD, compared with the note's own date. */
+  after?: string;
+  before?: string;
+}
+
+/** One matching section of a note. Lines are 1-based and inclusive. */
+export interface SectionHit {
+  path: string;
+  heading: string; // heading trail, "Project > Decisions"; "" above the first heading
+  startLine: number;
+  endLine: number;
+  text: string;
+  score: number;
+  via: ("keyword" | "meaning")[];
+}
+
+export interface NoteMeta {
+  path: string;
+  title: string;
+  /** Frontmatter date or created, else a date in the filename, else the last edit. YYYY-MM-DD. */
+  date: string;
+  modifiedAt: string; // ISO
+  sizeKB: number;
+  tags: string[];
+}
+
+export interface NoteList {
+  total: number; // before limit and offset
+  notes: NoteMeta[];
+}
+
+export interface ListQuery extends Filters {
+  sort?: "date" | "modified" | "size" | "path"; // newest or largest first; path is A to Z
+  limit?: number; // at most 100
+  offset?: number;
+}
+
+export interface NotePage {
+  path: string;
+  content: string;
+  page: number; // 1-based
+  pages: number;
+  modifiedAt: string;
+}
+
+export interface ExactResult {
+  matches: number; // true total, never capped
+  notes: number;
+  hits: { path: string; line: number; text: string }[]; // the first 100
+}
+
+export interface RelatedNote {
+  path: string;
+  title: string;
+  why: "links to" | "linked from" | "similar";
+}
+
+export interface Facets {
+  folders: { path: string; notes: number }[]; // counts include subfolders
+  tags: { tag: string; notes: number }[]; // most used first
+}
+
+export interface IndexStatus {
+  /** "blocked" means another tab is running the engine. */
+  state: "idle" | "indexing" | "embedding" | "blocked" | "error";
+  notes: number;
+  sections: number;
+  embedded: number; // sections with a vector for the current embedding model
+  failed: string[]; // notes that couldn't be read
+  done?: number;
+  total?: number;
+  message?: string; // written for the user
+  updatedAt: number | null;
+}
+
+export interface EngineConfig {
+  excluded: string[]; // folders never indexed or read
+  /** null keeps every note on the device: keyword search only. */
+  embedding: { apiKey: string; model: string; allowTraining: boolean } | null;
+}
+
+export interface Engine {
+  configure(config: EngineConfig): Promise<void>;
+  /** Pick up added, changed, moved and deleted notes. */
+  sync(): Promise<IndexStatus>;
+  rebuild(): Promise<IndexStatus>;
+  status(): Promise<IndexStatus>;
+  onStatus(cb: (s: IndexStatus) => void): () => void;
+  /** Move the engine from another tab to this one. */
+  takeOver(): Promise<IndexStatus>;
+
+  search(query: string, opts?: { filters?: Filters; limit?: number; mode?: "auto" | "keyword" }): Promise<SectionHit[]>;
+  findExact(text: string, filters?: Filters): Promise<ExactResult>;
+  listNotes(query?: ListQuery): Promise<NoteList>;
+  /** The live file, not the index. `heading` narrows it to that section. */
+  readNote(path: string, opts?: { heading?: string; page?: number }): Promise<NotePage>;
+  related(path: string, limit?: number): Promise<RelatedNote[]>;
+  facets(): Promise<Facets>;
+  /** What turning on search by meaning would send. */
+  estimateEmbedding(): Promise<{ sections: number; tokens: number }>;
+  close(): Promise<void>;
+}
+
+/** Stored on every chat message. */
+export interface MessageMeta {
+  createdAt: string;
+  model?: string;
+  usage?: { input: number; output: number; cost: number | null }; // cost in US dollars
+}
