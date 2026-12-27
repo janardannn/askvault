@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Engine, Facets, IndexStatus, NoteMeta } from "./engine/protocol";
-import { engineConfig, useSettings } from "./settings";
+import { engineConfig, getSettings, useSettings } from "./settings";
 import type { Workspace } from "./workspace";
 
 export interface VaultView {
@@ -12,6 +12,8 @@ export interface VaultView {
   notes: NoteMeta[] | null;
   facets: Facets;
   sync: () => void;
+  /** Moves the notes from another tab to this one. */
+  takeOver: () => Promise<IndexStatus>;
 }
 
 const NO_FACETS: Facets = { folders: [], tags: [] };
@@ -23,6 +25,7 @@ export const VaultContext = createContext<VaultView>({
   notes: null,
   facets: NO_FACETS,
   sync: () => {},
+  takeOver: () => Promise.reject(new Error("No vault is open.")),
 });
 export const useVault = () => useContext(VaultContext);
 
@@ -41,8 +44,12 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
   const [notes, setNotes] = useState<NoteMeta[] | null>(null);
   const [facets, setFacets] = useState<Facets>(NO_FACETS);
 
+  // always with the settings as they are now: another tab may have left out a folder since,
+  // and either of these can be the moment this tab starts reading and sending notes
+  const configure = useCallback(() => engine.configure(engineConfig(getSettings(), apiKey, vaultId)), [engine, apiKey, vaultId]);
   // a failed sync is reported through the engine's status, so nothing is lost here
-  const sync = useCallback(() => void engine.sync().then(setStatus, () => {}), [engine]);
+  const sync = useCallback(() => void configure().then(() => engine.sync()).then(setStatus, () => {}), [engine, configure]);
+  const takeOver = useCallback(() => configure().then(() => engine.takeOver()), [engine, configure]);
 
   useEffect(() => {
     let live = true;
@@ -54,11 +61,8 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
     };
   }, [engine]);
 
-  const settings = useSettings();
-  const config = JSON.stringify(engineConfig(settings, apiKey, vaultId));
-  useEffect(() => {
-    void engine.configure(JSON.parse(config)).then(sync, () => {});
-  }, [engine, config, sync]);
+  const config = JSON.stringify(engineConfig(useSettings(), apiKey, vaultId));
+  useEffect(sync, [sync, config]);
 
   useEffect(() => {
     window.addEventListener("focus", sync);
@@ -82,5 +86,5 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
     };
   }, [engine, updatedAt]);
 
-  return useMemo(() => ({ label, status, notes, facets, sync }), [label, status, notes, facets, sync]);
+  return useMemo(() => ({ label, status, notes, facets, sync, takeOver }), [label, status, notes, facets, sync, takeOver]);
 }

@@ -83,7 +83,7 @@ test("an import edited after the deletion brings the chat back", async () => {
   await putChat(chat());
   await deleteChat("c1");
   const [gone] = await listDeletions();
-  expect(await importChats([chat({ updatedAt: gone.at + 5, title: "Newer" })])).toBe(1);
+  expect(await importChats([chat({ updatedAt: gone.at + 5, title: "Newer" })])).toEqual({ added: 1, damaged: 0 });
   expect((await getChat("c1"))?.title).toBe("Newer");
   expect(await listDeletions()).toEqual([]);
 });
@@ -92,7 +92,7 @@ test("restoring a deleted chat from a backup sticks, instead of being deleted ag
   await putChat(chat());
   await deleteChat("c1");
   const [gone] = await listDeletions();
-  expect(await importChats({ chats: [chat()] })).toBe(1);
+  expect(await importChats({ chats: [chat()] })).toEqual({ added: 1, damaged: 0 });
   const back = (await getChat("c1"))!;
   expect(back.updatedAt).toBe(100); // its place in the list is unchanged
   expect(editedAt(back)).toBeGreaterThan(gone.at);
@@ -101,7 +101,7 @@ test("restoring a deleted chat from a backup sticks, instead of being deleted ag
 
 test("an older import never replaces a newer chat, and times that aren't numbers are ignored", async () => {
   await putChat(chat({ updatedAt: 500, title: "Mine" }));
-  expect(await importChats([chat({ updatedAt: 400, title: "Theirs" })])).toBe(0);
+  expect(await importChats([chat({ updatedAt: 400, title: "Theirs" })])).toEqual({ added: 0, damaged: 0 });
   expect((await getChat("c1"))?.title).toBe("Mine");
   await importChats([{ id: "c2", messages: hello, updatedAt: "yesterday", createdAt: null }]);
   expect(Number.isFinite((await getChat("c2"))?.updatedAt)).toBe(true);
@@ -125,6 +125,40 @@ test("a message sent in a chat that was just deleted keeps the chat", async () =
   await saveTurn({ id: "c1", messages: hello, model: "a/b", vaultLabel: "Garden" });
   expect(await getChat("c1")).not.toBeNull();
   expect(await listDeletions()).toEqual([]);
+});
+
+test("an answer that finishes after its chat was deleted leaves it deleted", async () => {
+  const turn = { id: "c1", messages: hello, model: "a/b", vaultLabel: "Garden" };
+  await saveTurn(turn);
+  await deleteChat("c1");
+  await saveTurn({ ...turn, late: true });
+  expect(await getChat("c1")).toBeNull();
+  expect(await listDeletions()).toHaveLength(1);
+
+  // whichever of the two gets there first
+  await saveTurn(turn);
+  await Promise.all([saveTurn({ ...turn, late: true }), deleteChat("c1"), saveTurn({ ...turn, late: true }), renameChat("c1", "Back"), setChatPinned("c1", true)]);
+  expect(await getChat("c1")).toBeNull();
+  expect(await listDeletions()).toHaveLength(1);
+});
+
+test("damaged chats in a file are counted, and never stored", async () => {
+  const bad = [
+    { ...chat({ id: "b1" }), title: { a: 1 } },
+    { ...chat({ id: "b2" }), messages: [{ id: "m", role: "user", parts: [{ type: "text" }] }] },
+    { ...chat({ id: "../b3" }) },
+    null,
+  ];
+  expect(await importChats([...bad, chat({ id: "ok" })])).toEqual({ added: 1, damaged: 4 });
+  expect((await listChats()).map((c) => c.id)).toEqual(["ok"]);
+  await expect(importChats({ notes: [] })).rejects.toThrow();
+});
+
+test("a chat stored before imports were checked can still be listed", async () => {
+  await putChat({ ...chat(), title: { a: 1 }, messages: [null, { id: "m", role: "user" }, ...hello] } as any);
+  const [found] = await listChats();
+  expect(found.title).toBe("Untitled chat");
+  expect(found.messages).toEqual(hello);
 });
 
 test("reports are listed newest first", async () => {

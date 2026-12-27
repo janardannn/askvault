@@ -1,0 +1,214 @@
+import "fake-indexeddb/auto";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { AskRequest } from "@/lib/analysis/ask";
+import type { NextRun } from "@/lib/analysis/types";
+import { getReport } from "@/lib/reports";
+import {
+  atListPrice, careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply,
+  run, scriptedModel, settled, type chromeLocks,
+} from "./analysis-fakes";
+
+const LEEWAY = 1.25;
+let locks: ReturnType<typeof chromeLocks>;
+
+beforeEach(async () => {
+  const price = { prompt: "0.0000001", completion: "0.0000004" };
+  locks = await freshStart(
+    { id: "a/32k", context: 32_000, ...price },
+    { id: "a/128k", context: 128_000, ...price },
+    { id: "a/dear", prompt: "0.000003", completion: "0.000015" },
+    { id: "a/free:free" },
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const REASONS = "because it was the best of all the options we had looked at so far, ";
+const longNote = (i: number, more = "") => `# Day ${i}\n\nDecision: number ${i}${more} ${REASONS.repeat(12)}and that was that.\n`;
+const longNotes = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`Log/${String(i).padStart(3, "0")}.md`, longNote(i)]));
+
+/** Says about as much as real models do, and is billed for exactly that. */
+const billed = (req: AskRequest) => {
+  if (req.task === "read") {
+    const lines = noteIn(req).split("\n").filter((l) => l.startsWith("Decision:"));
+    return atListPrice(req, reply(findings(...lines.map((l) => ({ claim: `It was decided to go with ${l.slice(10, 130)}`, quote: l })))));
+  }
+  const numbers = [...new Set([...req.prompt.matchAll(/\[(\d+)\]/g)].map((m) => m[1]))];
+  const words = req.task === "combine" ? "This option was picked over all of the others that were looked at at the time, " : "A choice ";
+  return atListPrice(req, reply(numbers.map((n) => `- ${words.repeat(req.task === "combine" ? 4 : 1)}[${n}]`).join("\n")));
+};
+
+// ---- large reports ----------------------------------------------------------
+
+const sizes = [["a/32k", 120], ["a/32k", 500], ["a/128k", 320], ["a/128k", 700]] as const;
+
+test.each(sizes)("on %s, a report over %i notes is finished within its estimate, and so is every step after it", async (id, n) => {
+  const fake = notesEngine(longNotes(n));
+  fake.broken.add("Log/007.md");
+  const model = scriptedModel(billed);
+  const analysis = open(fake, model.ask, { model: () => id });
+  const plan = await analysis.plan("What was decided?", everything);
+  let report = await settled(analysis, await analysis.start(plan));
+  expect(report.state).toBe("done");
+  expect(report.cost).toBeLessThan(plan.estimatedCost! * LEEWAY);
+  expect(model.of("combine").length).toBeGreaterThan(1);
+
+  const steps: [NextRun["step"], () => unknown, number][] = [
+    ["retry", () => fake.broken.clear(), 1],
+    ["rerun", () => fake.write("Log/003.md", longNote(3, " after all")), 1],
+    ["rerun", () => fake.notes.delete("Log/004.md"), 0],
+  ];
+  for (const [step, change, notes] of steps) {
+    change();
+    const next = await analysis.preview(report.id, step);
+    expect(next).toMatchObject({ step, notes, model: id, modelChanged: false, needsYes: true });
+    const before = report.cost;
+    await analysis.proceed(report.id, next);
+    report = await settled(analysis, report.id);
+    expect(report, step).toMatchObject({ state: "done", error: undefined });
+    const spent = report.cost - before;
+    expect(spent, step).toBeLessThanOrEqual(next.estimatedCost! * LEEWAY);
+    expect(spent, step).toBeGreaterThan(next.estimatedCost! * 0.4); // a number that is far too high doesn't help either
+  }
+  expect(readCount(report)).toBe(n - 1);
+});
+
+test.each(sizes)("on %s, a report over %i notes that stops while condensing goes on without paying twice", async (id, n) => {
+  const fake = notesEngine(longNotes(n));
+  let stopAfter = 3;
+  const model = scriptedModel((req) => {
+    // the first condensed pieces turn out far more expensive than on the list
+    const answer = billed(req);
+    return req.task === "combine" && stopAfter-- > 0 ? { ...answer, cost: 1 } : answer;
+  });
+  const analysis = open(fake, model.ask, { model: () => id });
+  const stopped = await run(analysis);
+  expect(stopped).toMatchObject({ state: "over-budget", markdown: "" });
+  const paidFor = model.of("combine").map((r) => r.prompt.replace(/findings-\w+/g, ""));
+
+  const next = await analysis.preview(stopped.id, "resume");
+  expect(next).toMatchObject({ notes: 0, needsYes: true });
+  await analysis.proceed(stopped.id, next);
+  const report = await settled(analysis, stopped.id);
+  expect(report.state).toBe("done");
+  const all = model.of("combine").map((r) => r.prompt.replace(/findings-\w+/g, ""));
+  expect(new Set(all).size).toBe(all.length);
+  expect(all.length).toBeGreaterThanOrEqual(paidFor.length);
+  expect(report.cost - stopped.cost).toBeLessThanOrEqual(next.estimatedCost! * LEEWAY);
+});
+
+test("once everything is condensed, only writing the report is left to pay for", async () => {
+  let refused = true;
+  const model = scriptedModel((req) => {
+    if (req.task === "write" && refused) throw httpError(402, "Insufficient credits");
+    return billed(req);
+  });
+  const analysis = open(notesEngine(longNotes(320)), model.ask, { model: () => "a/128k" });
+  const { id, state } = await run(analysis);
+  expect(state).toBe("paused");
+  refused = false;
+  const next = await analysis.preview(id, "resume");
+  expect(next).toMatchObject({ notes: 0, needsYes: false });
+  const combined = model.of("combine").reduce((sum, r) => sum + billed(r).cost!, 0);
+  expect(next.estimatedCost).toBeLessThan(combined / 2);
+  await analysis.proceed(id, next);
+  expect((await settled(analysis, id)).state).toBe("done");
+});
+
+test("a tab that closes while condensing keeps the finished pieces, and what they cost", async () => {
+  const fake = notesEngine(longNotes(320));
+  let paid = 0;
+  const stuck = scriptedModel((req) => {
+    if (req.task === "combine" && stuck.of("combine").length > 1) return new Promise<never>(() => {});
+    const answer = billed(req);
+    paid += answer.cost!;
+    return answer;
+  });
+  const before = open(fake, stuck.ask, { model: () => "a/128k" });
+  const id = await before.start(await before.plan("Q?", everything));
+  await vi.waitFor(() => expect(stuck.of("combine").length).toBeGreaterThan(1), { timeout: 8000 });
+  await vi.waitFor(async () => expect((await getReport(id))!.cost).toBeCloseTo(paid, 8), { timeout: 4000 });
+  locks.closeTab();
+
+  const model = scriptedModel(billed);
+  const after = open(fake, model.ask, { model: () => "a/128k" });
+  const next = await after.preview(id, "resume");
+  expect(next).toMatchObject({ notes: 0, needsYes: false }); // the same model, and money already agreed to
+  await after.proceed(id, next);
+  expect((await settled(after, id)).state).toBe("done");
+  expect(model.of("read")).toHaveLength(0);
+  expect(model.of("combine").map((r) => r.prompt.slice(0, 200))).not.toContain(stuck.of("combine")[0].prompt.slice(0, 200));
+});
+
+// ---- one note, or one answer, that costs more than expected -----------------
+
+/** Agrees again each time the run stops itself. Returns how often that was needed. */
+async function keepAgreeing(analysis: ReturnType<typeof open>, id: string) {
+  for (let times = 0; times < 20; times++) {
+    if ((await settled(analysis, id)).state === "done") return times;
+    await go(analysis, id, "resume");
+  }
+  throw new Error("It never got done.");
+}
+
+test("a huge note that stops at the limit goes on where it was", async () => {
+  const lines = Array.from({ length: 6000 }, (_, i) => (i % 400 ? `Line ${i} of a long story that goes on` : `Decision: number ${i}`));
+  const model = scriptedModel((req) => ({ ...billed(req), ...(req.task === "read" && { cost: 0.01 }) }));
+  const analysis = open(notesEngine({ "huge.md": lines.join("\n") }), model.ask, { model: () => "a/32k" });
+  const plan = await analysis.plan("Q?", everything);
+  const id = await analysis.start(plan);
+  await settled(analysis, id);
+  expect((await analysis.preview(id, "resume")).tokens).toBeLessThan(plan.tokens * 0.9); // what is read already isn't counted again
+  expect(await keepAgreeing(analysis, id)).toBeGreaterThan(0);
+  const parts = model.of("read").map((r) => /part (\d+) of/.exec(r.prompt)![1]);
+  expect(parts.length).toBeGreaterThan(3);
+  expect(new Set(parts).size).toBe(parts.length);
+  expect((await getReport(id))!.notes[0].findings).toHaveLength(15);
+});
+
+test("a huge note that changes in between is read from the start", async () => {
+  const text = (last: string) => [...Array.from({ length: 4000 }, (_, i) => `Line ${i} of a long story that goes on`), last].join("\n");
+  const fake = notesEngine({ "huge.md": text("Decision: one") });
+  const model = scriptedModel((req) => ({ ...billed(req), ...(model.requests.length === 1 && { cost: 1 }) }));
+  const analysis = open(fake, model.ask, { model: () => "a/32k" });
+  const { id } = await run(analysis);
+  fake.write("huge.md", text("Decision: two"));
+  await go(analysis, id, "resume");
+  expect((await settled(analysis, id)).notes[0].findings.map((f) => f.quote)).toEqual(["Decision: two"]);
+  expect(model.of("read").map((r) => /part (\d+) of/.exec(r.prompt)![1]).slice(0, 2)).toEqual(["1", "1"]);
+});
+
+test("an answer that can't be used is paid for once, however often the run stops", async () => {
+  const model = scriptedModel((req) => ({ ...reply(req.task === "read" ? "I think it is about paint." : "No numbers."), cost: 1 }));
+  const analysis = open(notesEngine(decisions(1)), model.ask, { model: () => "a/dear" });
+  const id = await analysis.start(await analysis.plan("Q?", everything));
+  await settled(analysis, id);
+  await go(analysis, id, "resume");
+  const report = await settled(analysis, id);
+  expect(model.requests).toHaveLength(2);
+  expect(report.notes[0]).toMatchObject({ status: "failed" });
+});
+
+test("a report without citations is asked for once more, not from the start each time", async () => {
+  const model = scriptedModel((req) => (req.task === "read" ? billed(req) : { ...reply("No numbers."), cost: 1 }));
+  const analysis = open(notesEngine(decisions(2)), model.ask, { model: () => "a/dear" });
+  const id = await analysis.start(await analysis.plan("Q?", everything));
+  expect(await keepAgreeing(analysis, id)).toBe(1);
+  expect(model.of("write")).toHaveLength(2);
+  expect((await getReport(id))!.markdown).toContain("(Log/001.md:3)");
+});
+
+test("no more than four requests are out at once, whatever they are for", async () => {
+  const model = scriptedModel(billed);
+  await run(open(notesEngine(longNotes(500)), model.ask, { model: () => "a/32k" }));
+  expect(model.of("combine").length).toBeGreaterThan(8);
+  expect(model.seen.most).toBe(4);
+});
+
+test("a run that crosses the limit with its last request is finished, not stopped", async () => {
+  const model = scriptedModel((req) => ({ ...billed(req), ...(req.task === "write" && { cost: 1 }) }));
+  expect(await run(open(notesEngine(decisions(3)), model.ask, { model: () => "a/dear" }))).toMatchObject({ state: "done" });
+  const nothing = scriptedModel(() => ({ ...reply(findings()), cost: 1 }));
+  expect(await run(open(notesEngine(decisions(1)), nothing.ask, { model: () => "a/dear" }))).toMatchObject({ state: "done" });
+});

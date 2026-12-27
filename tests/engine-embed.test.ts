@@ -23,7 +23,7 @@ test("with search by meaning off, nothing leaves the device", async () => {
   await engine.search("automobile");
   await engine.findExact("vehicle");
   await engine.related("Car.md");
-  await engine.estimateEmbedding();
+  await engine.estimateEmbedding("fake/embed");
   await engine.rebuild();
   await engine.settled();
   expect(calls).toEqual([]);
@@ -88,7 +88,7 @@ test("each request goes to OpenRouter, refuses training by default, and carries 
   await engineFor({ "Secret name.md": "# Trip\n\n## Packing\nsocks" }, ON);
   expect(calls[0].url).toBe("https://openrouter.ai/api/v1/embeddings");
   expect(calls[0].headers.Authorization).toBe("Bearer test");
-  expect(calls[0].body).toMatchObject({ model: "fake/embed", provider: { data_collection: "deny" } });
+  expect(calls[0].body).toMatchObject({ model: "fake/embed", provider: { only: ["fake"], data_collection: "deny" } });
   expect(sentTexts(calls)).toEqual(["Trip > Packing\n\n# Trip\n\n## Packing\nsocks"]);
   calls.length = 0;
   await engineFor(NOTES, { excluded: [], embedding: { ...ON.embedding!, allowTraining: true } });
@@ -133,17 +133,69 @@ test("pasted images and other encoded data are never sent", async () => {
 
 test("the estimate counts only what hasn't been sent", async () => {
   const { engine, vault } = await engineFor({ ...NOTES, "Copy.md": NOTES["Car.md"], "Empty.md": "" }, OFF);
-  const all = await engine.estimateEmbedding();
-  expect(all.sections).toBe(4);
+  const all = await engine.estimateEmbedding("fake/embed");
+  expect(all).toMatchObject({ sections: 4, ready: true });
   expect(all.tokens).toBeGreaterThan(30);
   await engine.configure(ON);
   await engine.settled();
-  expect(await engine.estimateEmbedding()).toEqual({ sections: 0, tokens: 0 });
+  expect(await engine.estimateEmbedding("fake/embed")).toEqual({ sections: 0, tokens: 0, ready: true });
   expect(await engine.status()).toMatchObject({ sections: 6, embedded: 6 });
   vault.write("New.md", "something new");
   await engine.configure(OFF);
   await engine.sync();
-  expect((await engine.estimateEmbedding()).sections).toBe(1);
+  expect((await engine.estimateEmbedding("fake/embed")).sections).toBe(1);
+});
+
+test("the estimate is for the model asked about, whichever one was used last", async () => {
+  const { engine } = await engineFor(NOTES, ON);
+  const other = await engine.estimateEmbedding("other/embed");
+  expect(other.sections).toBe(4);
+  expect(other.tokens).toBeGreaterThan(30);
+  await engine.configure(OFF);
+  expect(await engine.estimateEmbedding("other/embed")).toEqual(other);
+  expect((await engine.estimateEmbedding("fake/embed")).sections).toBe(0);
+});
+
+test("the estimate isn't ready until every note has been read once", async () => {
+  const vault = new FakeFolder({ ...many(400), "Private/x.md": "diary" });
+  const ready = async (e: EngineCore) => (await e.estimateEmbedding("fake/embed")).ready;
+  const during: Promise<boolean>[] = [];
+  const db = memoryDb();
+  const engine: EngineCore = new EngineCore({ db, root: vault.handle, onStatus: (s) => s.state === "indexing" && during.push(ready(engine)) });
+  await engine.configure({ ...OFF, excluded: ["Private"] });
+  expect(await ready(engine)).toBe(false);
+  vault.revoked = true;
+  await engine.sync();
+  expect(await ready(engine)).toBe(false);
+  vault.revoked = false;
+  await engine.sync();
+  expect(during.length).toBeGreaterThan(2);
+  expect(await Promise.all(during)).not.toContain(true);
+  expect(await ready(engine)).toBe(true);
+  // checking for changes, or losing the folder later, doesn't make the count wrong
+  vault.revoked = true;
+  await engine.sync();
+  expect(await ready(engine)).toBe(true);
+  vault.revoked = false;
+  // a folder that is no longer left out hasn't been read yet
+  await engine.configure(OFF);
+  expect(await ready(engine)).toBe(false);
+  await engine.sync();
+  expect(await engine.estimateEmbedding("fake/embed")).toMatchObject({ sections: 401, ready: true });
+  // the next visit can't know what changed since until it has looked
+  const later = new EngineCore({ db, root: vault.handle });
+  expect(await ready(later)).toBe(false);
+  await later.sync();
+  expect(await ready(later)).toBe(true);
+});
+
+test("a rebuild empties the count until it has read everything again", async () => {
+  const { engine, seen } = await engineFor(many(400));
+  const during: Promise<{ sections: number; ready: boolean }>[] = [];
+  seen.push = (s) => (s.state === "indexing" && during.push(engine.estimateEmbedding("fake/embed")), 0);
+  await engine.rebuild();
+  for (const { sections, ready } of await Promise.all(during)) expect(ready && sections < 400, String(sections)).toBe(false);
+  expect(await engine.estimateEmbedding("fake/embed")).toMatchObject({ sections: 400, ready: true });
 });
 
 test("a busy or failing service is retried, then left for the next update to continue", async () => {
@@ -184,16 +236,62 @@ test("a short outage is waited out", async () => {
 });
 
 test.each([
-  [401, "User not found.", /rejected your key/],
-  [402, "Insufficient credits", /credit has run out/],
-  [404, "No endpoints found matching your data policy", /promises not to train/],
-  [404, "No endpoints found for fake/embed", /isn't available/],
-])("a %i stops after one request with a clear message, and keyword search still works", async (status, message, expected) => {
+  [401, "User not found.", "key", /rejected your key.*questions can't be answered.*Replace the key/],
+  [402, "Insufficient credits", "credit", /credit has run out.*paid models/],
+  [403, "Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys", "credit", /spending limit/],
+  [403, "Your input was flagged", "provider", /refused the request.*flagged/],
+  [404, "No endpoints found matching your data policy", "provider", /fake doesn't promise not to train/],
+  [404, "No allowed providers are available for the selected model.", "provider", /isn't available from fake/],
+  [404, "No endpoints found for fake/embed", "provider", /isn't available from fake/],
+])("a %i (%s) stops after one request, says what it is about, and search by words still works", async (status, message, problem, expected) => {
   calls = stubEmbeddings(() => error(status, message));
-  const { engine } = await engineFor(many(300), ON);
+  const { engine, seen } = await engineFor(many(300), ON);
   expect(calls).toHaveLength(1);
-  expect(await engine.status()).toMatchObject({ state: "error", notes: 300, embedded: 0, message: expect.stringMatching(expected) });
+  expect(await engine.status()).toMatchObject({ state: "error", problem, notes: 300, embedded: 0, message: expect.stringMatching(expected) });
+  expect((await engine.status()).message).toMatch(/Search by words still works\.$/);
+  expect(seen.at(-1)).toMatchObject({ state: "error", problem });
   expect((await engine.search("car")).length).toBeGreaterThan(0);
+});
+
+test.each([
+  ["the network is down", () => { throw new TypeError("Failed to fetch"); }, "network", /Couldn't reach OpenRouter/],
+  ["OpenRouter is busy", () => error(429, "slow down"), "network", /busy/],
+  ["the company is down", () => error(503, "no provider"), "provider", /isn't available from fake/],
+])("when %s, the status says so and the next update carries on", async (_, answer, problem, expected) => {
+  calls = stubEmbeddings(answer);
+  const { engine } = await engineFor(NOTES, ON);
+  expect(await engine.status()).toMatchObject({ state: "error", problem, message: expect.stringMatching(expected) });
+  calls = stubEmbeddings();
+  await engine.sync();
+  await engine.settled();
+  expect(await engine.status()).toMatchObject({ state: "idle", embedded: 4 });
+  expect((await engine.status()).problem).toBeUndefined();
+});
+
+test("only the companies agreed to may receive anything, for notes and questions alike", async () => {
+  const { engine } = await engineFor(NOTES, { ...ON, embedding: { ...ON.embedding!, providers: ["fake", "spare"] } });
+  await engine.search("automobile");
+  expect(calls.length).toBeGreaterThan(1);
+  for (const { body } of calls) expect(body.provider).toEqual({ only: ["fake", "spare"], data_collection: "deny" });
+  // another company is another agreement
+  calls = stubEmbeddings();
+  await engine.configure({ ...ON, embedding: { ...ON.embedding!, providers: ["spare"] } });
+  await engine.search("physician");
+  expect(calls.map((c) => c.body.provider.only)).toEqual([["spare"]]);
+});
+
+test("with no company agreed to, nothing is sent", async () => {
+  const { engine } = await engineFor(NOTES, { ...ON, embedding: { ...ON.embedding!, providers: [] } });
+  expect(await engine.status()).toMatchObject({ state: "error", problem: "provider", embedded: 0, message: expect.stringMatching(/agree/) });
+  await engine.search("automobile");
+  // also when the notes were prepared earlier, so only the question would go out
+  await engine.configure(ON);
+  await engine.settled();
+  calls = stubEmbeddings();
+  await engine.configure({ ...ON, embedding: { ...ON.embedding!, providers: [] } });
+  await engine.search("automobile");
+  await expect(embedBatch({ ...ON.embedding!, providers: [] }, ["a"])).rejects.toThrow(/agree/);
+  expect(calls).toEqual([]);
 });
 
 test("one text the model refuses doesn't hold up the others", async () => {

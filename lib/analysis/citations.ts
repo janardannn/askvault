@@ -4,7 +4,7 @@ import type { Finding } from "./types";
 
 const NUMBERS = String.raw`(?:\^|#|findings?\s*)?\d+(?:\s*(?:,|;|-|–|and|&)\s*#?\d+)*`;
 // a link hung on a number would point wherever the model likes, so it goes too
-const CITATION = String.raw`(?:\[\s*${NUMBERS}\s*\]|【\s*${NUMBERS}[^】]*】)(?:\([^)\s]*\))?`;
+export const CITATION = String.raw`(?:\[\s*${NUMBERS}\s*\]|【\s*${NUMBERS}[^】]*】)(?:\([^)\s]*\))?`;
 const RUN = new RegExp(String.raw`([ \t]*)${CITATION}(?:[ \t]*${CITATION})*`, "gi");
 const LONGEST_RANGE = 200;
 

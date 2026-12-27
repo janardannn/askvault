@@ -77,13 +77,21 @@ export interface IndexStatus {
   done?: number;
   total?: number;
   message?: string; // written for the user
+  /** What an error is about, so the interface can offer the step that helps. */
+  problem?: "folder" | "key" | "credit" | "provider" | "network" | "other";
   updatedAt: number | null;
 }
 
 export interface EngineConfig {
   excluded: string[]; // folders never indexed or read
   /** null keeps every note on the device: keyword search only. */
-  embedding: { apiKey: string; model: string; allowTraining: boolean } | null;
+  embedding: {
+    apiKey: string;
+    model: string;
+    /** OpenRouter's names for the companies the user agreed to. No other may receive anything. */
+    providers: string[];
+    allowTraining: boolean;
+  } | null;
 }
 
 export interface Engine {
@@ -103,8 +111,11 @@ export interface Engine {
   readNote(path: string, opts?: { heading?: string; page?: number }): Promise<NotePage>;
   related(path: string, limit?: number): Promise<RelatedNote[]>;
   facets(): Promise<Facets>;
-  /** What turning on search by meaning would send. */
-  estimateEmbedding(): Promise<{ sections: number; tokens: number }>;
+  /**
+   * What preparing the vault with this model would still send. `ready` is false
+   * until every note has been read once, because the numbers are too low before.
+   */
+  estimateEmbedding(model: string): Promise<{ sections: number; tokens: number; ready: boolean }>;
   close(): Promise<void>;
 }
 

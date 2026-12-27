@@ -2,14 +2,18 @@
 
 import type { UIMessage } from "ai";
 import {
+  announceChange,
   CHATS_STORE,
   deleteItem,
+  DELETIONS_STORE,
   editedAt,
-  getDeletion,
   nextEdit,
   putItem,
   transact,
+  type Deletion,
 } from "./db";
+import type { Filters } from "./engine/protocol";
+import { checkChat } from "./storage/records";
 
 export interface MetaEvt {
   id: string;
@@ -18,6 +22,7 @@ export interface MetaEvt {
   reason?: string; // for error events — clean human message
   detail?: string; // for error events — raw error (shown on "show details")
   model?: string; // for error events
+  settings?: "key" | "models"; // for error events — where it can be fixed
   afterId: string | null;
 }
 
@@ -52,11 +57,26 @@ export function deriveTitle(messages: UIMessage[]): string {
   return text.length > 60 ? text.slice(0, 60) + "…" : text;
 }
 
+export const lastQuestion = (messages: UIMessage[]) => messages.filter((m) => m.role === "user").at(-1);
+
+/** What the notes were limited to when this question was sent. Kept with the question. */
+export function filtersOf(question: UIMessage | undefined): Filters {
+  return (question?.metadata as { filters?: Filters } | undefined)?.filters ?? {};
+}
+
 export async function listChats(): Promise<StoredChat[]> {
   const all = await transact<StoredChat[]>([CHATS_STORE], "readonly", (tx) =>
     tx.objectStore(CHATS_STORE).getAll(),
   );
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+  return all.map(listable).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Imports weren't always checked, and one chat without a proper title must not break the whole list. */
+function listable(chat: StoredChat): StoredChat {
+  const sound = (m: UIMessage | null) => Array.isArray(m?.parts) && m.parts.every((p) => typeof p?.type === "string");
+  const messages = Array.isArray(chat.messages) ? chat.messages : [];
+  if (typeof chat.title === "string" && messages === chat.messages && messages.every(sound)) return chat;
+  return { ...chat, title: typeof chat.title === "string" ? chat.title : "Untitled chat", messages: messages.filter(sound) };
 }
 
 export async function getChat(id: string): Promise<StoredChat | null> {
@@ -74,44 +94,77 @@ export function deleteChat(id: string): Promise<void> {
   return deleteItem("chat", id);
 }
 
+/**
+ * Changes a chat in one step, so a deletion or an edit that happens meanwhile
+ * is never undone. `next` may return null to leave everything as it is.
+ */
+async function change(
+  id: string,
+  next: (now: StoredChat | undefined, gone: Deletion | undefined) => StoredChat | null,
+): Promise<boolean> {
+  let changed = false;
+  await transact([CHATS_STORE, DELETIONS_STORE], "readwrite", (tx) => {
+    const chats = tx.objectStore(CHATS_STORE);
+    const deletions = tx.objectStore(DELETIONS_STORE);
+    const now: IDBRequest<StoredChat | undefined> = chats.get(id);
+    const gone: IDBRequest<Deletion | undefined> = deletions.get(["chat", id]);
+    // requests finish in order, so both are known by now
+    gone.onsuccess = () => {
+      const chat = next(now.result, gone.result);
+      if (!chat) return;
+      chats.put(chat);
+      if (gone.result && gone.result.at < editedAt(chat)) deletions.delete(["chat", id]);
+      changed = true;
+    };
+  });
+  if (changed) announceChange();
+  return changed;
+}
+
 const time = (value: unknown, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
-/** Import chats from an export file, merging by id. Returns how many imported. */
-export async function importChats(raw: unknown): Promise<number> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const arr: any[] = Array.isArray(raw)
-    ? raw
-    : // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ((raw as any)?.chats ?? []);
-  let n = 0;
-  for (const c of arr) {
-    if (!c || typeof c.id !== "string" || !Array.isArray(c.messages)) continue;
-    const incomingUpdatedAt = time(c.updatedAt, Date.now());
-    let edited = time(c.editedAt, 0);
-    const incomingEdit = Math.max(incomingUpdatedAt, edited);
-    // merge by id, last-write-wins: don't clobber a newer local chat with an older import
-    const existing = await getChat(c.id);
-    if (existing && editedAt(existing) >= incomingEdit) continue;
-    // importing a chat that was deleted since is a request to have it back
-    const gone = await getDeletion("chat", c.id);
-    if (gone && gone.at >= incomingEdit) edited = nextEdit(gone.at);
-    await putChat({
-      id: c.id,
-      title: c.title ?? deriveTitle(c.messages),
-      model: c.model ?? "",
-      vaultLabel: c.vaultLabel ?? "imported",
-      createdAt: time(c.createdAt, incomingUpdatedAt),
-      updatedAt: incomingUpdatedAt,
-      ...(edited ? { editedAt: edited } : {}),
-      messages: c.messages,
-      events: Array.isArray(c.events) ? c.events : [],
-      pinned: !!c.pinned,
-      titleCustom: !!c.titleCustom,
+/** An exported chat as it would be stored, or null when it is damaged. Early exports left some fields out. */
+function fromFile(value: unknown): StoredChat | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<StoredChat>;
+  const updatedAt = time(raw.updatedAt, Date.now());
+  const { editedAt: edited, ...rest } = raw;
+  const chat = checkChat({
+    ...rest,
+    title: raw.title ?? "",
+    model: raw.model ?? "",
+    vaultLabel: raw.vaultLabel ?? "imported",
+    createdAt: time(raw.createdAt, updatedAt),
+    updatedAt,
+    ...(time(edited, 0) ? { editedAt: edited } : {}),
+    events: Array.isArray(raw.events) ? raw.events : [],
+    pinned: !!raw.pinned,
+    titleCustom: !!raw.titleCustom,
+  });
+  return chat && { ...chat, title: chat.title || deriveTitle(chat.messages) };
+}
+
+/** Import chats from an export file, merging by id. The newer of two versions stays. */
+export async function importChats(raw: unknown): Promise<{ added: number; damaged: number }> {
+  const list = Array.isArray(raw) ? raw : (raw as { chats?: unknown } | null)?.chats;
+  if (!Array.isArray(list)) throw new Error("There are no chats in this file.");
+  let added = 0;
+  let damaged = 0;
+  for (const value of list) {
+    const chat = fromFile(value);
+    if (!chat) {
+      damaged++;
+      continue;
+    }
+    const saved = await change(chat.id, (now, gone) => {
+      if (now && editedAt(now) >= editedAt(chat)) return null;
+      // importing a chat that was deleted since is a request to have it back
+      return gone && gone.at >= editedAt(chat) ? { ...chat, editedAt: nextEdit(gone.at) } : chat;
     });
-    n++;
+    if (saved) added++;
   }
-  return n;
+  return { added, damaged };
 }
 
 /**
@@ -124,6 +177,8 @@ export async function saveTurn(params: {
   model: string;
   vaultLabel: string;
   events?: MetaEvt[];
+  /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
+  late?: boolean;
 }): Promise<void> {
   // never persist empty-parts stubs — they fail validateUIMessages on reload
   const messages = params.messages.filter(
@@ -131,36 +186,33 @@ export async function saveTurn(params: {
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
   if (messages.length === 0) return;
-  const existing = await getChat(params.id);
-  const gone = await getDeletion("chat", params.id);
-  const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
-  await putChat({
-    id: params.id,
-    // keep a user-renamed title; otherwise derive from the first message
-    title: existing?.titleCustom ? existing.title : deriveTitle(messages),
-    titleCustom: existing?.titleCustom,
-    model: params.model,
-    vaultLabel: params.vaultLabel,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-    messages,
-    events: params.events ?? existing?.events ?? [],
-    pinned: existing?.pinned,
+  await change(params.id, (existing, gone) => {
+    if (params.late && gone) return null;
+    const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
+    return {
+      id: params.id,
+      // keep a user-renamed title; otherwise derive from the first message
+      title: existing?.titleCustom ? existing.title : deriveTitle(messages),
+      titleCustom: existing?.titleCustom,
+      model: params.model,
+      vaultLabel: params.vaultLabel,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      messages,
+      events: params.events ?? existing?.events ?? [],
+      pinned: existing?.pinned,
+    };
   });
 }
 
 /** Rename a chat (marks the title as user-set so it won't auto-overwrite). */
 export async function renameChat(id: string, title: string): Promise<void> {
-  const c = await getChat(id);
-  if (!c) return;
   const next = title.trim();
   if (!next) return;
-  await putChat({ ...c, title: next, titleCustom: true, editedAt: nextEdit(editedAt(c)) });
+  await change(id, (c) => (c ? { ...c, title: next, titleCustom: true, editedAt: nextEdit(editedAt(c)) } : null));
 }
 
 /** Pin / unpin a chat. */
 export async function setChatPinned(id: string, pinned: boolean): Promise<void> {
-  const c = await getChat(id);
-  if (!c) return;
-  await putChat({ ...c, pinned, editedAt: nextEdit(editedAt(c)) });
+  await change(id, (c) => (c ? { ...c, pinned, editedAt: nextEdit(editedAt(c)) } : null));
 }

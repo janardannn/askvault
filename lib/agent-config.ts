@@ -7,6 +7,9 @@
  * enforced by the toolset, not the prompt, anyway).
  */
 
+import { announceChange } from "./db";
+import { stored, useStored } from "./use-stored";
+
 export interface AgentPreset {
   id: string;
   label: string;
@@ -151,28 +154,22 @@ export interface AgentConfig {
   custom: string; // free-form extra instructions
 }
 
-export const EMPTY_AGENT_CONFIG: AgentConfig = { presets: [], custom: "" };
+const config = stored<AgentConfig>("askvault.agentConfig", (saved) => {
+  const { presets, custom } = (saved ?? {}) as Partial<AgentConfig>;
+  return {
+    presets: Array.isArray(presets) ? presets.filter((x) => typeof x === "string") : [],
+    custom: typeof custom === "string" ? custom : "",
+  };
+});
 
-const KEY = "askvault.agentConfig";
+export const loadAgentConfig = config.get;
+/** Follows changes made here, in another tab and by a sync. */
+export const useAgentConfig = () => useStored(config);
 
-export function loadAgentConfig(): AgentConfig {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return EMPTY_AGENT_CONFIG;
-    const p = JSON.parse(raw);
-    return {
-      presets: Array.isArray(p?.presets)
-        ? p.presets.filter((x: unknown) => typeof x === "string")
-        : [],
-      custom: typeof p?.custom === "string" ? p.custom : "",
-    };
-  } catch {
-    return EMPTY_AGENT_CONFIG;
-  }
-}
-
-export function saveAgentConfig(cfg: AgentConfig): void {
-  localStorage.setItem(KEY, JSON.stringify(cfg));
+/** `announce` tells storage there is something to copy. Off for what came from there. */
+export function saveAgentConfig(cfg: AgentConfig, { announce = true } = {}): void {
+  config.set(cfg);
+  if (announce) announceChange();
 }
 
 /** Build the extra system text from a config, or "" if nothing is customized. */

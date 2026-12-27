@@ -22,7 +22,9 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
       });
-      const sendable = (await modernTools(messages, agent.tools)) as never[];
+      // instructions come from askvault alone, never from a saved or imported chat
+      const said = messages.filter((m) => m.role !== "system");
+      const sendable = (await modernTools(said, agent.tools)) as never[];
       return turn.sendMessages({ ...rest, messages: sendable, abortSignal });
     },
     reconnectToStream: async () => null, // there is no server to reconnect to

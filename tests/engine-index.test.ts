@@ -54,7 +54,7 @@ test("losing access keeps the index exactly as it was", async () => {
   vault.write("a.md", "changed");
   vault.revoked = true;
   const status = await engine.sync();
-  expect(status).toMatchObject({ state: "error", notes: 2, sections: 2 });
+  expect(status).toMatchObject({ state: "error", problem: "folder", notes: 2, sections: 2 });
   expect(status.message).toMatch(/can no longer read/i);
   expect((await engine.search("alpha"))[0].path).toBe("a.md");
   vault.revoked = false;
@@ -112,8 +112,22 @@ test("a missing folder is reported as missing, and nothing is dropped", async ()
     entries: () => ({ [Symbol.asyncIterator]: () => ({ next: async () => { throw Object.assign(new Error("x"), { name: "NotFoundError" }); } }) }),
   };
   const status = await engine.sync();
-  expect(status).toMatchObject({ state: "error", notes: 1 });
+  expect(status).toMatchObject({ state: "error", problem: "folder", notes: 1 });
   expect(status.message).toMatch(/can't be found/);
+});
+
+test("a fault of our own isn't blamed on the folder", async () => {
+  const { engine, vault, db } = await engineFor({ "a.md": "alpha" });
+  vault.write("b.md", "beta");
+  for (const fault of [new TypeError("x is undefined"), new RangeError("Invalid array length"), Object.assign(new Error("database or disk is full"), { name: "SQLite3Error", resultCode: 13 })]) {
+    db.transaction = () => {
+      throw fault;
+    };
+    const status = await engine.sync();
+    expect(status).toMatchObject({ state: "error", problem: "other", notes: 1 });
+    expect(status.message).toContain(fault.message);
+    expect(status.message).not.toMatch(/folder/);
+  }
 });
 
 test("a note that can't be read is reported and its old text stays", async () => {

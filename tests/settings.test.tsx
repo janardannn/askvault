@@ -5,11 +5,12 @@ import type { ShellProps } from "@/app/components/shell/Shell";
 import { listChats, putChat } from "@/lib/chats";
 import { encryptSecret } from "@/lib/crypto";
 import { changePassphrase, saveSecrets, unlockSecrets, updateSecrets, WrongPassphrase } from "@/lib/secrets";
-import { getSettings, saveSettings } from "@/lib/settings";
+import type { EngineConfig } from "@/lib/engine/protocol";
+import { excludedIn, getSettings, saveSettings, type Settings } from "@/lib/settings";
 import { clearKey, loadKeyBlob, removeEverything, saveKeyBlob, saveModel } from "@/lib/store";
-import type { FakeOptions } from "./fake-workspace";
+import type { createFakeWorkspace, FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, closeApp, control, MODELS, openApp, press, resetApp, type } from "./ui-app";
+import { $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 beforeEach(resetApp);
 afterEach(closeApp);
@@ -51,8 +52,15 @@ test("removing the key keeps chats; removing everything clears both", async () =
   expect(await listChats()).toHaveLength(0);
 });
 
-async function show(section: string, opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: () => void } = {}) {
+interface ShowOptions extends FakeOptions {
+  props?: Partial<ShellProps>;
+  prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void;
+  companies?: Parameters<typeof listCompanies>[0];
+}
+
+async function show(section: string, opts: ShowOptions = {}) {
   const bodies = stubOpenRouter(MODELS, () => sse("ok"));
+  if (opts.companies) listCompanies(opts.companies);
   const fake = await openApp(opts);
   await press("Settings");
   await press(section, await until(() => $(".settings-nav")));
@@ -102,49 +110,173 @@ test("a new passphrase is passed on to the database, and a wrong one isn't", asy
   expect(storage.named("passphraseChanged").map((c) => c.args)).toEqual([["second pass"]]);
 });
 
+const SMALL = "openai/text-embedding-3-small";
+const BGE = "baai/bge-m3";
+const COMPANIES: Parameters<typeof listCompanies>[0] = {
+  [SMALL]: [["Azure", "azure"], ["OpenAI", "openai"]],
+  [BGE]: [["Parasail", "parasail"], ["DeepInfra", "deepinfra/fp32"]],
+};
+const agreed = (over: Partial<Settings["meaning"]> = {}) => ({ enabled: true, model: BGE, vaultId: "this-vault", providers: ["deepinfra", "parasail"], ...over });
+const configs = (engine: { named: (n: string) => { args: unknown[] }[] }) => engine.named("configure").map((c) => c.args[0] as EngineConfig);
+
 test("search by meaning stays off until a clear yes, given for this vault only", async () => {
-  const { engine, body, bodies } = await show("Search", { vaultId: "this-vault" });
-  const lastConfig = () => engine.named("configure").at(-1)!.args[0];
+  const { engine, body, bodies } = await show("Search", { vaultId: "this-vault", companies: COMPANIES });
   await press("Search by meaning", body);
   const consent = await until(() => $(".consent-facts"));
-  expect(consent.textContent).toContain("Every note is sent once to OpenAI");
+  await until(() => consent.textContent!.includes("Every note is sent once to Azure or OpenAI"));
   expect(consent.textContent).toMatch(/\d+ notes, about [\d,]+ tokens/);
-  expect(consent.textContent).toMatch(/costs about (\$|under)/);
+  expect(consent.textContent).toMatch(/costs (about \$|under)/);
   expect(getSettings().meaning.enabled).toBe(false);
-  expect(lastConfig()).toMatchObject({ embedding: null });
+  expect(configs(engine).at(-1)).toMatchObject({ embedding: null });
 
   await press(/BGE M3/, body);
-  await press("Yes, send my notes to BAAI");
-  expect(getSettings().meaning).toEqual({ enabled: true, model: "baai/bge-m3", vaultId: "this-vault" });
-  await until(() => (lastConfig() as { embedding: { model: string } | null }).embedding?.model === "baai/bge-m3");
+  await press("Yes, send my notes to DeepInfra or Parasail"); // who gets them, not who made the model
+  expect(getSettings().meaning).toEqual(agreed());
+  await until(() => configs(engine).at(-1)!.embedding?.model === BGE);
+  expect(configs(engine).at(-1)!.embedding!.providers).toEqual(["deepinfra", "parasail"]);
+  await until(() => body.textContent!.includes("DeepInfra or Parasail"));
 
   await press("Search by meaning", body); // one press turns it off
   expect(getSettings().meaning.enabled).toBe(false);
-  await until(() => (lastConfig() as { embedding: unknown }).embedding === null);
+  await until(() => configs(engine).at(-1)!.embedding === null);
   expect(bodies).toHaveLength(0);
 });
 
-test("a yes given for another vault doesn't count here", async () => {
-  const { engine, body } = await show("Search", {
-    vaultId: "this-vault",
-    prepare: () => saveSettings({ meaning: { enabled: true, model: "baai/bge-m3", vaultId: "other-vault" } }),
-  });
-  expect(body.textContent).toContain("needs its own yes");
-  expect(control("Search by meaning", body)!.getAttribute("aria-checked")).toBe("false");
-  expect(engine.named("configure").every((c) => (c.args[0] as { embedding: unknown }).embedding === null)).toBe(true);
+test("nobody can agree to send notes without seeing who gets them", async () => {
+  const { body } = await show("Search");
+  await press("Search by meaning", body);
+  const problem = await until(() => $(".consent .set-result.bad"));
+  expect(problem.textContent).toContain("couldn't be loaded");
+  expect($<HTMLButtonElement>(".consent .primary-sm")!.disabled).toBe(true);
+
+  listCompanies(COMPANIES);
+  await press("Try again", body);
+  await press("Yes, send my notes to Azure or OpenAI", body);
+  expect(getSettings().meaning.providers).toEqual(["azure", "openai"]);
 });
 
+test("each model says what it would still send, not what the last one would", async () => {
+  const { body } = await show("Search", {
+    vaultId: "this-vault", companies: COMPANIES, prepared: [SMALL],
+    prepare: () => saveSettings({ meaning: agreed({ vaultId: "other-vault" }) }),
+  });
+  await press("Search by meaning", body);
+  const facts = await until(() => $(".consent-facts"));
+  await until(() => facts.textContent!.includes("Every note is sent once to DeepInfra or Parasail"));
+  await press(/Text Embedding 3 Small/, body);
+  await until(() => $(".consent-facts")?.textContent?.includes("already prepared"));
+  expect($(".consent-facts")!.textContent).not.toContain("Every note is sent");
+});
+
+test("the price waits until every note has been read once", async () => {
+  let finish = () => {};
+  const { engine, body } = await show("Search", {
+    companies: COMPANIES,
+    prepare: ({ workspace }) => {
+      const { estimateEmbedding } = workspace.engine;
+      let ready = false;
+      workspace.engine.estimateEmbedding = async (m) => ({ ...(await estimateEmbedding(m)), ...(ready ? {} : { sections: 0, tokens: 0, ready: false }) });
+      finish = () => (ready = true);
+    },
+  });
+  await press("Search by meaning", body);
+  await until(() => $(".consent")!.textContent!.includes("Still reading your notes"));
+  expect($(".consent")!.textContent).not.toMatch(/already prepared|\$0\.00/);
+  expect($<HTMLButtonElement>(".consent .primary-sm")!.disabled).toBe(true);
+  finish();
+  await engine.engine.sync();
+  await until(() => control(/^Yes, send my notes/, body));
+});
+
+test("a yes given for another vault, or before the companies were named, doesn't count", async () => {
+  const other = await show("Search", { vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed({ vaultId: "other-vault" }) }) });
+  expect(other.body.textContent).toContain("needs its own yes");
+  expect(control("Search by meaning", other.body)!.getAttribute("aria-checked")).toBe("false");
+  expect(configs(other.engine).every((c) => c.embedding === null)).toBe(true);
+  await closeApp();
+
+  const old = await show("Search", {
+    vaultId: "this-vault",
+    prepare: () => localStorage.setItem("askvault.settings.v1", JSON.stringify({ meaning: { enabled: true, model: SMALL, vaultId: "this-vault" } })),
+  });
+  expect(old.body.textContent).toContain("agree again");
+  expect(configs(old.engine).every((c) => c.embedding === null)).toBe(true);
+});
+
+const box = (name: string) => $$(".check-list label").find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
+
 test("folders are left out by choosing them, and only when saved", async () => {
-  const { engine, body } = await show("Vault");
-  const box = (name: string) => $$(".check-list label").find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
+  const { engine, body } = await show("Vault", { vaultId: "this-vault" });
   box("Health").click();
   await until(() => control("Leave out 1 folder", body));
-  expect(getSettings().excluded).toEqual([]);
+  expect(excludedIn(getSettings(), "this-vault")).toEqual([]);
   await press("Leave out 1 folder", body);
-  expect(getSettings().excluded).toEqual(["Health"]);
-  await until(() => (engine.named("configure").at(-1)!.args[0] as { excluded: string[] }).excluded[0] === "Health");
+  expect(getSettings().excluded).toEqual({ "this-vault": ["Health"] });
+  await until(() => configs(engine).at(-1)!.excluded[0] === "Health");
   // it can be brought back, although the index no longer has it
   await until(() => box("Health").checked && $(".check-list")!.textContent!.includes("left out"));
+});
+
+test("folders left out before each vault had its own list stay out of every vault", async () => {
+  const before = () => localStorage.setItem("askvault.settings.v1", JSON.stringify({ excluded: ["Health"], meaning: agreed({ vaultId: "a" }) }));
+  const a = await show("Vault", { vaultId: "a", companies: COMPANIES, prepare: before });
+  expect(configs(a.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
+  await closeApp();
+
+  const b = await show("Vault", { vaultId: "b" });
+  expect(configs(b.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
+  box("Health").click();
+  await press("Leave out nothing", b.body);
+  await until(() => configs(b.engine).at(-1)!.excluded.length === 0);
+  await closeApp();
+
+  const again = await show("Vault", { vaultId: "a" });
+  expect(configs(again.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
+  box("Health").click(); // search by meaning is on here, so putting it back sends it
+  expect((await until(() => $(".set-block .set-actions"))).textContent).toContain("are sent to DeepInfra or Parasail");
+});
+
+/** What another tab does: it writes, and Chrome tells this one. */
+function otherTab(change: object, { told = true } = {}) {
+  const key = "askvault.settings.v1";
+  localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), ...change }));
+  if (told) window.dispatchEvent(new StorageEvent("storage", { key }));
+}
+
+test("choices made in another tab are followed here, and saving doesn't undo them", async () => {
+  const { engine, body } = await show("Vault", { vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
+  expect(configs(engine).at(-1)!.embedding).not.toBeNull();
+  otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) });
+  await until(() => configs(engine).at(-1)!.embedding === null && configs(engine).at(-1)!.excluded[0] === "Health");
+  await until(() => box("Health").checked);
+  expect(body.textContent).not.toContain("Leave out 1 folder"); // it is what's saved, not a change to save
+
+  otherTab({ excluded: { "this-vault": ["Health", "Work"] } }, { told: false });
+  saveSettings({ allowTraining: true });
+  expect(getSettings()).toMatchObject({ allowTraining: true, excluded: { "this-vault": ["Health", "Work"] }, meaning: { enabled: false } });
+});
+
+test("taking over from another tab starts with what was chosen there", async () => {
+  stubOpenRouter(MODELS, () => sse("ok"));
+  const { engine } = await openApp({ blocked: true, vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
+  await until(() => $("[role=alertdialog]"));
+  otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) }, { told: false });
+  await press("Use askvault here");
+  await until(() => engine.named("takeOver").length);
+  const names = engine.calls.map((c) => c.name);
+  const last = names.lastIndexOf("configure", names.indexOf("takeOver"));
+  expect(engine.calls[last].args[0]).toEqual({ excluded: ["Health"], embedding: null });
+});
+
+test("a file with damaged chats brings in the good ones and says what it left out", async () => {
+  const { body } = await show("Storage");
+  const good = { id: "good1", title: "Berth prices", model: "m", vaultLabel: "V", createdAt: 1, updatedAt: 1, messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hi" }] }] };
+  const file = new File([JSON.stringify({ chats: [{ ...good, id: "x1", title: { a: 1 } }, { ...good, id: "x2", messages: [null] }, good] })], "chats.json");
+  const input = body.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", { value: [file] });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => body.textContent!.includes("Imported 1 chat. 2 were damaged and left out."));
+  expect((await listChats()).map((c) => c.id)).toEqual(["good1"]);
 });
 
 test("a database is only saved after exactly those details have been tested", async () => {

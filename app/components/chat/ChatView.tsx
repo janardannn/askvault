@@ -56,7 +56,8 @@ export interface ChatViewProps {
   reports: Report[];
   notice: React.ReactNode;
   onSaved: () => void;
-  onInfo: (id: string, info: ChatInfo) => void;
+  /** null when the chat closes. */
+  onInfo: (id: string, info: ChatInfo | null) => void;
   onShowSources: () => void;
 }
 
@@ -77,6 +78,7 @@ export function ChatView(props: ChatViewProps) {
 
   const info = useInfo(messages, model, busy, useMemo(() => sourcesOf(selectedParts ?? [], idx), [selectedParts, idx]));
   useEffect(() => onInfo(id, info), [id, info, onInfo]);
+  useEffect(() => () => onInfo(id, null), [id, onInfo]);
 
   const showSources = useCallback(
     (messageId: string) => {
@@ -98,7 +100,8 @@ export function ChatView(props: ChatViewProps) {
   useEffect(() => {
     const el = stream.current;
     if (el && follow.current && messages.length) el.scrollTop = el.scrollHeight;
-  }, [messages, busy, hidden]);
+    // a notice or a filter below it also takes away room
+  }, [messages, events, busy, hidden, filters, vault.status?.state]);
 
   function send(text: string) {
     follow.current = true;

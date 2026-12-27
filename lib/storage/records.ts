@@ -1,6 +1,7 @@
 /** Checks everything that comes back from a folder or database before it is used. */
 
 import { z } from "zod";
+import type { StoredChat } from "../chats";
 import { editedAt } from "../db";
 import type { SyncRecord } from "./sync";
 
@@ -8,71 +9,134 @@ import type { SyncRecord } from "./sync";
 export const safeId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const time = z.number().min(0).max(8.64e15); // the last moment a Date can hold
 
+const text = z.string();
+const number = z.number();
+
+const filters = z.looseObject({
+  folder: text.optional(),
+  tags: z.array(text).optional(),
+  after: text.optional(),
+  before: text.optional(),
+});
+
+// ---- parts of a message -----------------------------------------------------
+
+/** One place a tool found. Only its path is always there. */
+const place = (rest: z.ZodRawShape = {}) => z.looseObject({ path: text, ...rest });
+const other = z.unknown().refine((v) => !Array.isArray(v));
+
+/** What each tool returns, now and in earlier versions, as far as showing it needs. */
+const OUTPUTS: Record<string, z.ZodType> = {
+  search_notes: z.union([
+    z.array(place({ heading: text, startLine: number, endLine: number, text, via: z.array(z.enum(["keyword", "meaning"])).nullish() })),
+    other,
+  ]),
+  search_vault: z.union([z.array(place({ matches: z.array(z.looseObject({ line: number, text })).nullish() })), other]),
+  find_exact: z.looseObject({ matches: number, notes: number, hits: z.array(place({ line: number, text })) }),
+  list_notes: z.union([z.array(z.union([text, place()])), z.looseObject({ total: number, notes: z.array(place()) })]),
+  read_note: place({ page: number.optional(), pages: number.optional() }),
+  related_notes: z.union([z.array(place({ why: text })), other]),
+};
+
+const input = z.looseObject({ path: text.nullish(), tags: z.array(text).nullish() }).nullish();
+const step = (name: string) =>
+  z.looseObject({ toolCallId: text, state: text, input, output: (OUTPUTS[name] ?? z.unknown()).nullish(), errorText: text.nullish() });
+const words = z.looseObject({ text });
+const anything = z.looseObject({});
+
+const TOOL = "tool-";
+const partKinds = new Map<string, z.ZodType>([
+  ["text", words],
+  ["reasoning", words],
+  ...Object.keys(OUTPUTS).map((name): [string, z.ZodType] => [TOOL + name, step(name)]),
+]);
+const kindOf = (type: string) => partKinds.get(type) ?? (type.startsWith(TOOL) ? step("") : anything);
+const part = z.looseObject({ type: text }).refine((p) => kindOf(p.type).safeParse(p).success);
+
+// ---- chats and reports ------------------------------------------------------
+
+const metadata = z.looseObject({
+  createdAt: text.nullish(),
+  model: text.nullish(),
+  usage: z.looseObject({ input: number, output: number, cost: number.nullish() }).nullish(),
+  filters: filters.nullish(),
+});
+
 const chat = z.looseObject({
   id: safeId,
-  title: z.string(),
-  model: z.string(),
-  vaultLabel: z.string(),
+  title: text,
+  model: text,
+  vaultLabel: text,
   createdAt: time,
   updatedAt: time,
   editedAt: time.optional(),
   messages: z.array(
     z.looseObject({
-      id: z.string(),
-      role: z.enum(["user", "assistant", "system"]),
-      parts: z.array(z.looseObject({ type: z.string() })),
+      id: text,
+      // askvault never saves a "system" message, and one from elsewhere would be instructions for the model
+      role: z.enum(["user", "assistant"]),
+      metadata: metadata.nullish(),
+      parts: z.array(part),
     }),
   ),
   events: z
-    .array(z.looseObject({ id: z.string(), kind: z.enum(["model", "compact", "error"]), afterId: z.string().nullable() }))
+    .array(
+      z.looseObject({
+        id: text,
+        kind: z.enum(["model", "compact", "error"]),
+        afterId: text.nullable(),
+        label: text.optional(),
+        reason: text.optional(),
+        detail: text.optional(),
+        model: text.optional(),
+        settings: z.enum(["key", "models"]).optional(),
+      }),
+    )
     .optional(),
   pinned: z.boolean().optional(),
   titleCustom: z.boolean().optional(),
 });
 
-const filters = z.looseObject({
-  folder: z.string().optional(),
-  tags: z.array(z.string()).optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
-});
-
 const report = z.looseObject({
   id: safeId,
-  title: z.string(),
-  question: z.string(),
+  title: text,
+  question: text,
   scope: z.discriminatedUnion("kind", [
     z.looseObject({ kind: z.literal("filters"), filters }),
     z.looseObject({ kind: z.literal("relevant"), filters: filters.optional() }),
-    z.looseObject({ kind: z.literal("notes"), paths: z.array(z.string()) }),
+    z.looseObject({ kind: z.literal("notes"), paths: z.array(text) }),
   ]),
-  model: z.string(),
-  vaultId: z.string(),
-  vaultLabel: z.string(),
+  model: text,
+  vaultId: text,
+  vaultLabel: text,
   state: z.enum(["paused", "over-budget", "done", "failed"]), // never copied while running
   notes: z.array(
     z.looseObject({
-      path: z.string(),
-      hash: z.string(),
+      path: text,
+      hash: text,
       status: z.enum(["waiting", "read", "failed"]),
-      error: z.string().optional(),
-      findings: z.array(z.looseObject({ path: z.string(), claim: z.string(), quote: z.string(), line: z.number() })),
+      error: text.optional(),
+      findings: z.array(z.looseObject({ path: text, claim: text, quote: text, line: number })),
     }),
   ),
-  droppedQuotes: z.number(),
-  markdown: z.string(),
-  estimatedCost: z.number().nullable(),
-  cost: z.number(),
-  error: z.string().optional(),
+  unsure: z.array(text).optional(),
+  droppedQuotes: number,
+  markdown: text,
+  estimatedCost: number.nullable(),
+  cost: number,
+  error: text.optional(),
   createdAt: time,
   updatedAt: time,
 });
 
-const preferences = z.strictObject({ presets: z.array(z.string()), custom: z.string() });
+const preferences = z.strictObject({ presets: z.array(text), custom: text });
 
 export const deletion = z.object({ kind: z.enum(["chat", "report"]), id: safeId, at: time });
 
 export const PREFERENCES_ID = "assistant";
+
+/** The chat, untouched, or null when showing it or asking on from it could fail. */
+export const checkChat = (value: unknown): StoredChat | null => (chat.safeParse(value).success ? (value as StoredChat) : null);
 
 /** The record behind some contents, or null when they aren't what they should be. */
 export function toRecord(kind: "chat" | "report", id: string, data: unknown): SyncRecord | null {

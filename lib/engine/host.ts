@@ -33,7 +33,7 @@ export class EngineHost implements Hosted {
   private core: EngineCore | null = null;
   private config: EngineConfig = { excluded: [], embedding: null };
   private letGo: (() => void) | null = null;
-  private claiming: Promise<unknown> = Promise.resolve();
+  private opening: Promise<void> = Promise.resolve();
   private problem: string | null = null; // why the index couldn't be opened
   private closed = false;
 
@@ -48,18 +48,23 @@ export class EngineHost implements Hosted {
 
   /** Get the lock and open the index. Does nothing if this tab already has it. */
   private claim(how: LockOptions): Promise<void> {
-    const attempt = this.claiming.then(async () => {
-      if (this.core || this.closed) return;
+    return this.inTurn(async () => {
+      if (!this.core && (await this.lock(how))) await this.open();
+    });
+  }
+
+  /** Opens or replaces the index, one at a time. A failure lets go of it and is kept for the status. */
+  private inTurn(work: () => Promise<void>): Promise<void> {
+    return (this.opening = this.opening.then(async () => {
+      if (this.closed) return;
       try {
-        if (await this.lock(how)) await this.open();
+        await work();
         this.problem = null;
       } catch (err) {
         this.problem = `askvault couldn't open its search index in this browser (${(err as Error)?.message || err}). Close other askvault tabs, then reload.`;
         this.giveUp();
       }
-    });
-    this.claiming = attempt;
-    return attempt;
+    }));
   }
 
   private lock(how: LockOptions): Promise<boolean> {
@@ -67,8 +72,9 @@ export class EngineHost implements Hosted {
       let mine: (() => void) | null = null;
       this.opts.locks
         .request(`askvault-engine-${this.opts.vaultId}`, how, (lock) => {
-          resolve(lock !== null);
-          if (!lock) return;
+          const wanted = lock !== null && !this.closed;
+          resolve(wanted);
+          if (!wanted) return;
           return new Promise<void>((done) => (this.letGo = mine = done)); // held until then
         })
         .catch((err: Error) => {
@@ -82,36 +88,44 @@ export class EngineHost implements Hosted {
     });
   }
 
-  private async open(): Promise<void> {
-    const { store, root, onStatus } = this.opts;
-    const make = async () => new EngineCore({ db: await store.open(), root, onStatus: (s) => this.core && onStatus(s) });
-    let core: EngineCore;
+  /** A damaged file is thrown away, and filled again from the folder by the next sync. */
+  private async open(fresh = false): Promise<void> {
     try {
-      core = await make();
+      if (fresh) {
+        this.closeFile();
+        await this.opts.store.erase();
+      }
+      await this.openFile();
     } catch (err) {
-      if (!isDamaged(err)) throw err;
-      await this.replace();
-      core = await make();
+      if (!this.letGo) return; // another tab took it, so the trouble isn't ours
+      if (fresh || !isDamaged(err)) throw err;
+      await this.open(true);
     }
-    if (!this.letGo) {
-      // another tab took it while it was opening
-      core.close();
-      return store.close();
-    }
-    await core.configure(this.config);
-    this.core = core;
   }
 
-  private async replace() {
+  private async openFile(): Promise<void> {
+    const { store, root, onStatus } = this.opts;
+    const db = await store.open();
+    // another tab took it, or this one was closed, while it was opening
+    if (!this.letGo) return store.close();
+    const core: EngineCore = new EngineCore({ db, root, onStatus: (s) => this.core === core && onStatus(s) });
+    this.core = core;
+    await core.configure(this.config);
+  }
+
+  private closeFile() {
+    this.core?.close();
+    this.core = null;
     this.opts.store.close();
-    await this.opts.store.erase();
   }
 
   /** Stop, and let go of the files before the lock. */
   private giveUp() {
-    this.core?.close();
-    this.core = null;
-    this.opts.store.close();
+    try {
+      this.closeFile();
+    } catch {
+      // the next tab waits for the files itself, but could never get past the lock
+    }
     this.letGo?.();
     this.letGo = null;
   }
@@ -124,6 +138,7 @@ export class EngineHost implements Hosted {
   // ---- the engine, as long as this tab has it -------------------------------
 
   private async ask<T>(work: (core: EngineCore) => Promise<T>): Promise<T> {
+    if (!this.core) await this.opening;
     const core = this.core;
     if (!core) throw new EngineError(this.problem ?? BLOCKED);
     try {
@@ -148,10 +163,9 @@ export class EngineHost implements Hosted {
     if (!this.core) await this.claim({ ifAvailable: true });
     const status = await this.update((core) => core.rebuild());
     if (!this.core?.damaged) return status;
-    this.core.close();
-    this.core = null;
-    await this.replace();
-    await this.open();
+    await this.inTurn(async () => {
+      if (this.core?.damaged) await this.open(true);
+    });
     return this.sync();
   }
 
@@ -170,9 +184,11 @@ export class EngineHost implements Hosted {
   }
 
   async status(): Promise<IndexStatus> {
+    if (!this.core) await this.opening;
     if (this.core) return this.core.status();
     const none = { notes: 0, sections: 0, embedded: 0, failed: [], updatedAt: null };
-    return { state: this.problem ? "error" : "blocked", ...none, message: this.problem ?? BLOCKED };
+    if (this.problem) return { state: "error", ...none, message: this.problem, problem: "other" };
+    return { state: "blocked", ...none, message: BLOCKED };
   }
 
   private report() {
@@ -185,5 +201,5 @@ export class EngineHost implements Hosted {
   readNote: Hosted["readNote"] = (...args) => this.ask((core) => core.readNote(...args));
   related: Hosted["related"] = (...args) => this.ask((core) => core.related(...args));
   facets: Hosted["facets"] = () => this.ask((core) => core.facets());
-  estimateEmbedding: Hosted["estimateEmbedding"] = () => this.ask((core) => core.estimateEmbedding());
+  estimateEmbedding: Hosted["estimateEmbedding"] = (...args) => this.ask((core) => core.estimateEmbedding(...args));
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
 import { createWorkspace } from "@/lib/create-workspace";
 import { saveSecrets } from "@/lib/secrets";
-import { loadKeyBlob, loadVaultHandle } from "@/lib/store";
+import { loadKeyBlob, loadVaultHandle, saveModel } from "@/lib/store";
 import { createFakeWorkspace } from "./fake-workspace";
 import { FakeFolder } from "./fake-vault";
 import { sse, stubOpenRouter, until } from "./helpers";
@@ -109,6 +109,17 @@ test("removing the key closes the vault and keeps nothing to unlock", async () =
   await until(() => opened[0].engine.named("close").length === 1);
 });
 
+test("removing everything in another tab closes the vault here", async () => {
+  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+  show();
+  await unlock();
+  await until(() => $(".app .starter"));
+  localStorage.clear(); // what the other tab does
+  window.dispatchEvent(new StorageEvent("storage", { key: "askvault.keyBlob" }));
+  await until(() => $("input[autocomplete=new-password]"));
+  await until(() => opened[0].storage.named("close").length === 1);
+});
+
 test("a vault that can't be opened is explained, and can be chosen again", async () => {
   await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
   vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
@@ -117,4 +128,36 @@ test("a vault that can't be opened is explained, and can be chosen again", async
   expect((await until(() => $(".error"))).textContent).toContain("The search engine stopped working.");
   await press("Choose vault folder");
   await until(() => $(".app .starter"));
+});
+
+test("a model chosen in another tab is used here too", async () => {
+  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+  show();
+  await unlock();
+  await until(() => $(".app .starter"));
+  saveModel("maker/steady"); // what the other tab writes
+  window.dispatchEvent(new StorageEvent("storage", { key: "askvault.model" }));
+  await until(() => $(".topbar .switcher-label")?.textContent === "Steady");
+});
+
+test("if the whole window can't be drawn, the vault stays open for another try", async () => {
+  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+  let broken = true;
+  vi.mocked(createWorkspace).mockImplementation(async ({ vaultId }) => {
+    const fake = createFakeWorkspace({ vaultId });
+    opened.push(fake);
+    const { onStatus } = fake.workspace.engine;
+    fake.workspace.engine.onStatus = (cb) => {
+      if (broken) throw new Error("Something broke");
+      return onStatus(cb);
+    };
+    return fake.workspace;
+  });
+  show();
+  await unlock();
+  await until(() => $(".error-page"));
+  broken = false;
+  await press("Try again");
+  await until(() => $(".app .starter"));
+  expect(opened).toHaveLength(1);
 });

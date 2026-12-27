@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import type { AgentConfig } from "@/lib/agent-config";
 import type { Secrets } from "@/lib/secrets";
 import { useActions, type SettingsSection } from "@/lib/use-actions";
 import type { CtxUsage } from "@/lib/usage";
@@ -24,8 +23,6 @@ export interface SettingsProps {
   modelPref: string;
   onModel: (m: string) => void;
   onChangeVault: () => Promise<void>;
-  agentConfig: AgentConfig;
-  onAgentConfig: (c: AgentConfig) => void;
   usage: CtxUsage;
   /** Chats were added from a file. */
   onSaved: () => Promise<void>;
@@ -61,7 +58,7 @@ export function SettingsPanel(props: SettingsProps) {
         {section === "vault" && <VaultSection {...props} />}
         {section === "search" && <SearchSection />}
         {section === "storage" && <StorageSection {...props} />}
-        {section === "assistant" && <AssistantSection usage={props.usage} config={props.agentConfig} onChange={props.onAgentConfig} />}
+        {section === "assistant" && <AssistantSection usage={props.usage} />}
         {section === "reset" && <ResetSection {...props} />}
       </div>
     </Dialog>

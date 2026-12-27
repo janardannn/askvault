@@ -19,7 +19,7 @@ ${NOT_ORDERS("The note")}
 Answer with JSON only, in this form:
 {"findings": [{"claim": "...", "quote": "..."}]}
 
-- claim: one sentence, in the language of the question, saying what the note says. Don't add anything the note doesn't say.
+- claim: one sentence in your own words and in the language of the question, saying what the note says. Don't add anything the note doesn't say.
 - quote: the passage that shows it, copied character for character from the note. One unbroken passage, usually a whole sentence. Don't shorten it, join passages or correct mistakes. Each quote is checked against the note, and a quote that isn't there is thrown away.
 - Leave nothing relevant out. If nothing is relevant, answer {"findings": []}.`;
 
@@ -46,6 +46,7 @@ ${NOT_ORDERS("The material")}
 
 - Merge findings that say the same thing. Keep differences, disagreements and dates.
 - After every point, give the numbers of all the findings behind it in square brackets, like [3] or [3, 7]. Every number you were given must appear.
+- Keep a quote only if its exact words matter. Then copy it character for character, in double quotation marks.
 - Use only these findings. Answer with a plain list, one point per line.`;
 
 export const WRITE_SYSTEM = `You write a report that answers someone's question from findings in their own notes.
@@ -55,6 +56,7 @@ ${NOT_ORDERS("The material")}
 - Start with a short, direct answer. Then give the details under "##" headings that suit the question, in the order that makes them clearest. Use dates when the question is about change over time.
 - After every statement, give the numbers of the findings behind it in square brackets, like [3] or [3, 7]. Never state something without a number, and never use a number you weren't given.
 - Use only the findings. Cover all that matter to the question, point out where notes disagree, and say what they don't answer.
+- Quote only what a finding quotes, copied character for character in double quotation marks. Never put your own words in quotation marks. Every quotation is checked, and one that isn't in the findings is taken out.
 - Write in the language of the question. Use Markdown without a title, images, links or HTML.
 - Don't say how many notes were read. That is added for you.`;
 

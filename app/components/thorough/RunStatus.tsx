@@ -1,13 +1,14 @@
 "use client";
 
-import { count, money, plural } from "@/app/lib/format";
+import { count, money, plural, roughly } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
 import { Icon } from "../ui/Icon";
 import { readCount } from "./ReportState";
+import { Unsure } from "./Unsure";
 
 /** How a run is going, and what can be done about it. */
-export function Progress({ report, onPause, onResume }: { report: Report; onPause: () => void; onResume?: () => void }) {
+export function Progress({ report, busy, onPause, onResume }: { report: Report; busy: boolean; onPause: () => void; onResume?: () => void }) {
   const { state, cost, estimatedCost } = report;
   const total = report.notes.length;
   const done = readCount(report);
@@ -33,7 +34,7 @@ export function Progress({ report, onPause, onResume }: { report: Report; onPaus
           </button>
         ) : (
           onResume && (
-            <button type="button" className="primary-sm" onClick={onResume}>
+            <button type="button" className="primary-sm" disabled={busy} onClick={onResume}>
               {state === "over-budget" ? "Continue anyway" : state === "failed" ? "Try again" : "Continue"}
             </button>
           )
@@ -43,7 +44,7 @@ export function Progress({ report, onPause, onResume }: { report: Report; onPaus
         <p>
           {estimatedCost === null
             ? "It has used over 25% more tokens than expected, and the price of this model isn’t known."
-            : `The estimate was ${money(estimatedCost)}, and it has cost ${money(cost)} so far, which is over 25% more.`}{" "}
+            : `The estimate was ${money(estimatedCost)}, and it has cost ${cost < 0.01 ? "over 25% more" : `${money(cost)} so far, which is over 25% more`}.`}{" "}
           Everything read up to now is saved. If you continue, it {total > done ? `reads the other ${plural(total - done, "note")} and writes` : "writes"} the report, with a new limit for
           what is left.
         </p>
@@ -68,7 +69,7 @@ export function Progress({ report, onPause, onResume }: { report: Report; onPaus
           <dt>Cost so far</dt>
           <dd>
             {money(cost)}
-            {!!estimatedCost && <small> of about {money(estimatedCost)}</small>}
+            {!!estimatedCost && <small> of {roughly(estimatedCost)}</small>}
           </dd>
         </div>
         {failed > 0 && (
@@ -78,19 +79,21 @@ export function Progress({ report, onPause, onResume }: { report: Report; onPaus
           </div>
         )}
       </dl>
+      <Unsure paths={report.unsure} />
       {state === "running" && <p className="side-note">You can leave this page. Closing the tab pauses the run.</p>}
     </section>
   );
 }
 
 /** What a finished report covers, and what it doesn't. */
-export function Coverage({ report, onRetry }: { report: Report; onRetry?: () => void }) {
+export function Coverage({ report, busy, onRetry }: { report: Report; busy: boolean; onRetry?: () => void }) {
   const failed = report.notes.filter((n) => n.status === "failed");
-  const { droppedQuotes } = report;
+  const { droppedQuotes, unsure } = report;
+  const partial = failed.length > 0 || !!unsure?.length;
   return (
-    <section className={`coverage ${failed.length ? "partial" : ""}`} aria-label="Coverage">
+    <section className={`coverage ${partial ? "partial" : ""}`} aria-label="Coverage">
       <p>
-        <Icon name={failed.length ? "warning" : "check"} size={16} />
+        <Icon name={partial ? "warning" : "check"} size={16} />
         <span>
           <strong>
             Read {count(report.notes.length - failed.length)} of {plural(report.notes.length, "note")}.
@@ -98,7 +101,7 @@ export function Coverage({ report, onRetry }: { report: Report; onRetry?: () => 
           {failed.length > 0 && `${count(failed.length)} couldn’t be read, so this report may be missing something.`}
         </span>
         {failed.length > 0 && onRetry && (
-          <button type="button" className="ghost-sm" onClick={onRetry}>
+          <button type="button" className="ghost-sm" disabled={busy} onClick={onRetry}>
             Read {failed.length === 1 ? "it" : "them"} again
           </button>
         )}
@@ -116,6 +119,7 @@ export function Coverage({ report, onRetry }: { report: Report; onRetry?: () => 
           </ul>
         </details>
       )}
+      <Unsure paths={unsure} />
       {droppedQuotes > 0 && (
         <p className="side-note">
           {plural(droppedQuotes, "quote")} from the model {droppedQuotes === 1 ? "was" : "were"} left out, because {droppedQuotes === 1 ? "it doesn’t" : "they don’t"} appear word for

@@ -1,10 +1,22 @@
 import type { IndexStatus } from "@/lib/engine/protocol";
+import type { SettingsSection } from "@/lib/use-actions";
 import { count, plural } from "./format";
 
 export interface StatusText {
   text: string;
+  /** For the top bar, where a whole sentence doesn't fit. */
+  short?: string;
   tone: "ok" | "busy" | "warn" | "bad";
 }
+
+const SHORT: Record<NonNullable<IndexStatus["problem"]>, string> = {
+  folder: "Can't read the folder",
+  key: "Key rejected",
+  credit: "Out of credit",
+  provider: "Search by meaning stopped",
+  network: "No connection",
+  other: "Not up to date",
+};
 
 export function describeStatus(s: IndexStatus | null): StatusText {
   if (!s) return { text: "Opening your notes", tone: "busy" };
@@ -17,10 +29,17 @@ export function describeStatus(s: IndexStatus | null): StatusText {
     case "blocked":
       return { text: "Open in another tab", tone: "warn" };
     case "error":
-      return { text: s.message ?? "Your notes couldn't be read", tone: "bad" };
+      return { text: s.message ?? "Your notes couldn't be read", short: SHORT[s.problem ?? "other"], tone: "bad" };
     default:
       return s.failed.length
         ? { text: `${plural(s.notes, "note")}, ${count(s.failed.length)} couldn't be read`, tone: "warn" }
         : { text: `${plural(s.notes, "note")}, up to date`, tone: "ok" };
   }
+}
+
+/** Where the thing that's wrong can be put right. */
+export function settingsForStatus(s: IndexStatus | null): SettingsSection {
+  if (s?.state !== "error") return "vault";
+  if (s.problem === "key" || s.problem === "credit") return "key";
+  return s.problem === "provider" ? "search" : "vault";
 }

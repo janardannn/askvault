@@ -58,7 +58,7 @@ export function ModelSwitcher({
       <span className="si-text">
         <span className="si-main">{m.label}</span>
         <span className="si-note">
-          {m.provider}, {fmtTokens(m.context)} context
+          by {m.provider}, {fmtTokens(m.context)} context
         </span>
       </span>
       <span className={`si-cost ${m.free ? "free" : ""}`}>{fmtCost(m.inCost, m.outCost)}</span>
@@ -145,7 +145,8 @@ export function ModelSwitcher({
               ? `Most used on OpenRouter this week. Prices are per million tokens. ${failed ? "Couldn't refresh, list from" : "Updated"} ${ago(fetchedAt)}.`
               : failed
                 ? "Couldn't load the model list. Check your connection."
-                : "Loading models"}
+                : "Loading models"}{" "}
+            The name after “by” is who made a model. OpenRouter picks the company that runs it.
           </div>
         </div>
       )}

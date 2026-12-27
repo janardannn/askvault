@@ -25,6 +25,9 @@
 }
 .msg-body > .md + .steps, .msg-body > .steps + .md { margin-top: 11px; }
 
+.msg-scope { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.msg-scope .icon { color: var(--accent-soft); }
+
 .msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 11px -9px 0; padding-top: 7px; border-top: 1px solid var(--border-subtle); }
 .foot-btn {
   display: inline-flex;

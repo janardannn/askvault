@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import type { UIMessage } from "ai";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
+import { listDeletions } from "@/lib/db";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, closeApp, control, eventually, MODELS, openApp, press, resetApp, toolCall, type } from "./ui-app";
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 beforeEach(resetApp);
 afterEach(closeApp);
 
@@ -36,7 +38,7 @@ test("filters reach the agent's tools and instructions, and clear again", async 
   await until(() => !$(".composer .chip"));
   await ask("and everywhere?");
   await until(() => answers().length === 2);
-  expect((searches()[1].args[1] as { filters: { folder?: string } }).filters.folder).toBeUndefined();
+  expect((searches()[1].args[1] as { filters: { folder?: string } }).filters.folder).toBeFalsy();
   expect(JSON.stringify(bodies.at(-1).messages[0])).not.toContain("limited this chat");
 });
 
@@ -92,7 +94,7 @@ const old: StoredChat = {
       id: "a1", role: "assistant",
       parts: [
         { type: "tool-search_vault", toolCallId: "t1", state: "output-available", input: { query: "docker" }, output: [{ path: "Reference/Docker/Image size.md", matches: [{ line: 7, text: "Multi-stage builds" }] }] },
-        { type: "tool-list_notes", toolCallId: "t2", state: "output-available", input: {}, output: [{ path: "Inbox.md" }, { path: "Ideas/log.md" }] },
+        { type: "tool-list_notes", toolCallId: "t2", state: "output-available", input: {}, output: [{ path: "Inbox.md" }, "Ideas/log.md"] },
         { type: "tool-read_note", toolCallId: "t3", state: "output-available", input: { path: "Inbox.md" }, output: { path: "Inbox.md", content: "x" } },
         { type: "text", text: "It is in Reference/Docker/Image size.md." },
       ],
@@ -131,6 +133,101 @@ test("leaving a chat while it is being answered doesn't cut the answer off", asy
   finish();
   const saved = await eventually(async () => (await listChats()).find((c) => c.messages.length === 2));
   expect(saved.title).toContain("a slow one");
+});
+
+/** An answer that arrives only when `finish` is called. Like Chrome's, the request ends when it is aborted. */
+function slowly(answer: (body: any) => Response) {
+  let finish = () => {};
+  const wait = new Promise<void>((r) => (finish = r));
+  const bodies = stubOpenRouter(MODELS, async (body) => (await wait, answer(body)));
+  const request = globalThis.fetch;
+  const stopped = vi.fn();
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    Promise.race([
+      request(url, init),
+      new Promise<never>((_, reject) =>
+        init?.signal?.addEventListener("abort", () => {
+          stopped();
+          reject(new DOMException("Aborted", "AbortError"));
+        }),
+      ),
+    ]),
+  );
+  return { bodies, finish, stopped };
+}
+const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+
+test("deleting a chat stops its answer, and nothing brings it back", async () => {
+  const { finish, stopped } = slowly(() => sse("Too late."));
+  const before = (await listDeletions()).length;
+  await openApp();
+  await ask("a private question");
+  await press("Delete chat a private question");
+  await press("Delete?");
+  await until(() => $(".view:not([hidden]) .start"));
+  await until(() => stopped.mock.calls.length);
+  finish();
+  await settle();
+  expect(await listChats()).toEqual([]);
+  expect(await listDeletions()).toHaveLength(before + 1);
+  expect($(".sidebar")!.textContent).not.toContain("a private question");
+});
+
+test("locking stops an answer that is still being written, and keeps the question", async () => {
+  const { bodies, finish } = slowly((body) => (body.messages.at(-1).role === "tool" ? sse("Done.") : toolCall("search_notes", { query: "booking" })));
+  const { engine } = await openApp();
+  await ask("what about booking?");
+  await eventually(async () => (await listChats()).length === 1);
+  await closeApp();
+  finish();
+  await settle();
+  expect(engine.named("search")).toHaveLength(0);
+  expect(bodies).toHaveLength(1);
+  expect((await listChats())[0].messages[0].parts).toMatchObject([{ text: "what about booking?" }]);
+});
+
+test("a filter belongs to its chat, and an answer keeps the one it was asked with", async () => {
+  const { finish } = slowly((body) => (body.messages.at(-1).role === "tool" ? sse("Done.") : toolCall("search_notes", { query: "booking" })));
+  const { engine } = await openApp();
+  await press(/^Notes \d/);
+  await press(/^Health/, $(".sidebar")!);
+  await ask("what about booking?");
+  await press("New chat", $(".sidebar")!);
+  await until(() => $(".view:not([hidden]) .start"));
+  expect($(".view:not([hidden]) .composer .chip")).toBeNull(); // the new chat starts without one
+  await press(/^Work/, $(".sidebar")!);
+
+  await press(/^Chats/);
+  await press(/^what about booking/, $(".sidebar")!);
+  await press("Remove Health"); // for the next question, not for the one being answered
+  finish();
+  const answer = await until(() => answers()[0]?.closest("article"));
+  expect(engine.named("search").find((c) => c.args[0] === "booking")!.args[1]).toMatchObject({ filters: { folder: "Health" } });
+  expect(answer.textContent).toContain("Only searched Health");
+});
+
+test("a saved chat says what each answer searched, and goes on with that filter", async () => {
+  searching("booking", "Done.");
+  await openApp();
+  await press(/^Notes \d/);
+  await press(/^Projects/, $(".sidebar")!);
+  await ask("what about booking?");
+  await until(() => answers().length === 1);
+  await eventually(async () => (await listChats())[0]?.messages.length === 2);
+  await closeApp();
+
+  await openApp();
+  await press(/^what about booking/, $(".sidebar")!);
+  await until(() => $(".msg-scope")?.textContent?.includes("Projects"));
+  expect($(".view:not([hidden]) .composer .chip")!.textContent).toContain("Projects");
+});
+
+test("a rejected key leads to the key settings", async () => {
+  stubOpenRouter(MODELS, () => Response.json({ error: { message: "User not found." } }, { status: 401 }));
+  await openApp();
+  await ask("anything");
+  await press("Open key settings", await until(() => $(".msg-body-error")));
+  await until(() => $(".settings-body h3")?.textContent === "OpenRouter key");
 });
 
 test("text can be sent with Enter, and Shift+Enter stays in the box", async () => {

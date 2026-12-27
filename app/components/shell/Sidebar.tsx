@@ -12,7 +12,8 @@ import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Found } from "../chat/ToolSteps";
 import { isAbout, ReportState } from "../thorough/ReportState";
-import { Empty, Loading } from "../ui/controls";
+import { ConfirmButton, Empty, Loading } from "../ui/controls";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { LibraryRow } from "./LibraryRow";
@@ -93,22 +94,51 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
+/** One damaged item is shown as such, and can still be deleted. */
+function RowBoundary({ kind, item, onRemove, children }: { kind: "chat" | "report"; item: unknown; onRemove: () => void; children: React.ReactNode }) {
+  return (
+    <ErrorBoundary
+      watch={item}
+      fallback={() => (
+        <li className="lib-row">
+          <span className="lib-open">
+            <Icon name="warning" size={15} />
+            <span className="lib-text">
+              <span className="lib-title">This {kind} can’t be shown</span>
+            </span>
+          </span>
+          <span className="lib-actions">
+            <ConfirmButton className="icon-btn" label={`Delete ${kind} that can’t be shown`} confirm="Delete?" onConfirm={onRemove}>
+              <Icon name="trash" size={14} />
+            </ConfirmButton>
+          </span>
+        </li>
+      )}
+    >
+      {children}
+    </ErrorBoundary>
+  );
+}
+
 function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: StoredChat }) {
   const { openChat } = useActions();
   const { label } = useVault();
+  const remove = () => void library.removeChat(chat.id);
   return (
-    <LibraryRow
-      kind="chat"
-      icon="chat"
-      title={chat.title}
-      meta={busy.has(chat.id) ? "Answering" : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
-      active={chat.id === activeChat}
-      pinned={chat.pinned}
-      onOpen={() => openChat(chat.id)}
-      onRename={(t) => void library.renameChat(chat.id, t)}
-      onPin={() => void library.pinChat(chat.id, !chat.pinned)}
-      onRemove={() => void library.removeChat(chat.id)}
-    />
+    <RowBoundary kind="chat" item={chat} onRemove={remove}>
+      <LibraryRow
+        kind="chat"
+        icon="chat"
+        title={chat.title}
+        meta={busy.has(chat.id) ? "Answering" : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
+        active={chat.id === activeChat}
+        pinned={chat.pinned}
+        onOpen={() => openChat(chat.id)}
+        onRename={(t) => void library.renameChat(chat.id, t)}
+        onPin={() => void library.pinChat(chat.id, !chat.pinned)}
+        onRemove={remove}
+      />
+    </RowBoundary>
   );
 }
 
@@ -116,22 +146,25 @@ function ReportRow({ report, library, activeReport }: SidebarProps & { report: R
   const { openReport } = useActions();
   const { vaultId } = useWorkspace();
   const { label } = useVault();
+  const remove = () => void library.removeReport(report.id);
   return (
-    <LibraryRow
-      kind="report"
-      icon="report"
-      title={report.title}
-      meta={
-        <>
-          <ReportState report={report} /> {ago(report.createdAt)}
-          {!isAbout(report, vaultId, label) && `, ${report.vaultLabel}`}
-        </>
-      }
-      active={report.id === activeReport}
-      onOpen={() => openReport(report.id)}
-      onRename={(t) => void library.renameReport(report.id, t)}
-      onRemove={() => void library.removeReport(report.id)}
-    />
+    <RowBoundary kind="report" item={report} onRemove={remove}>
+      <LibraryRow
+        kind="report"
+        icon="report"
+        title={report.title}
+        meta={
+          <>
+            <ReportState report={report} /> {ago(report.createdAt)}
+            {!isAbout(report, vaultId, label) && `, ${report.vaultLabel}`}
+          </>
+        }
+        active={report.id === activeReport}
+        onOpen={() => openReport(report.id)}
+        onRename={(t) => void library.renameReport(report.id, t)}
+        onRemove={remove}
+      />
+    </RowBoundary>
   );
 }
 

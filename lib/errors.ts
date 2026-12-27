@@ -17,6 +17,8 @@ export function rawError(err: unknown): string {
   return segs.join("\n\n") || String(err);
 }
 
+type Read = ReturnType<typeof read>;
+
 function read(err: unknown) {
   const e = err as any;
   const status: number | undefined =
@@ -38,8 +40,25 @@ export function isPrivacyRefusal(err: unknown): boolean {
   return /data policy|data_collection|privacy settings/.test(read(err).text);
 }
 
+const isKeyProblem = ({ status, text }: Read) =>
+  status === 401 || /\b401\b|unauthor|invalid api key|no auth|user not found/.test(text);
+const isCreditProblem = ({ status, text }: Read) =>
+  status === 402 || /\b402\b|insufficient|credit|payment|requires more/.test(text);
+const isMissing = ({ status, text }: Read) =>
+  status === 404 || /\b404\b|no endpoints|no allowed providers|not found/.test(text);
+
+/** The settings where an error can be fixed, if there are any. */
+export function settingsFor(err: unknown, model: string): "key" | "models" | undefined {
+  if (model === AUTO_FREE) return undefined;
+  if (isPrivacyRefusal(err)) return "models";
+  const e = read(err);
+  if (isKeyProblem(e) || isCreditProblem(e)) return "key";
+  return isMissing(e) ? "models" : undefined;
+}
+
 export function explainError(err: unknown, model: string): string {
-  const { status, providerMsg, text } = read(err);
+  const e = read(err);
+  const { status, providerMsg, text } = e;
   const name = labelFor(model);
   const isFree = model.endsWith(":free");
 
@@ -47,15 +66,15 @@ export function explainError(err: unknown, model: string): string {
     return "The model list hasn't loaded yet. Check your connection and retry, or choose a model at the top.";
   if (isPrivacyRefusal(err))
     return `${name} has no provider that promises not to train on your data, so your message wasn't answered. Choose another model, or allow training in Settings.`;
-  if (status === 401 || /\b401\b|unauthor|invalid api key|no auth|user not found/.test(text))
+  if (isKeyProblem(e))
     return "OpenRouter rejected your key. It may have been changed or revoked. You can replace it in Settings.";
-  if (status === 402 || /\b402\b|insufficient|credit|payment|requires more/.test(text))
+  if (isCreditProblem(e))
     return `Your OpenRouter credit has run out for ${name}. Add credit at openrouter.ai/credits${isFree ? "" : ", or choose a free model"}.`;
   if (status === 429 || /\b429\b|rate.?limit|too many/.test(text))
     return isFree
       ? "This free model is busy right now. Wait a moment and retry, or choose a low-cost model."
       : "OpenRouter is limiting requests. Wait a moment, then retry.";
-  if (status === 404 || /\b404\b|no endpoints|no allowed providers|not found/.test(text))
+  if (isMissing(e))
     return `${name} isn't available right now. Choose another model.`;
   if (/failed to fetch|load failed|network|connection|timeout|cors/.test(text))
     return "Couldn't reach OpenRouter. Check your connection and retry.";

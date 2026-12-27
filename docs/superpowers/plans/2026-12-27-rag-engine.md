@@ -8,7 +8,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-27-rag-engine-design.md`
 
-**How it runs:** tasks 1 and 2 are done. The rest is built by three agents in parallel, each owning its own files, then combined and tested together. Finished, tested work is pushed to `feat/rag-engine`; `main` is untouched until the user says to merge.
+**How it ran:** all seven tasks are done. Tasks 1 and 2 came first. Three agents then built the rest in parallel, each owning its own files. Two reviewers looked for problems, three agents fixed what they found, and fresh reviewers checked the fixes.
 
 | Agent | Owns |
 |---|---|
@@ -18,9 +18,9 @@
 
 ## Global constraints
 
-- The vault is opened with `mode: "read"` only. `createWritable` may appear only in `lib/storage/folder.ts`.
+- The vault is opened with `mode: "read"` only. Code that writes files may appear only in `lib/storage/`, and `tests/read-only.test.ts` checks this.
 - No askvault server and no API routes.
-- Every OpenRouter request sends `provider.data_collection: "deny"` unless the user has allowed otherwise.
+- Every OpenRouter request sends `provider.data_collection: "deny"` unless the user has allowed otherwise. Embedding requests also send `provider.only`, with the companies the user agreed to.
 - Notes, the index, the OpenRouter key and the database token are never uploaded to the user's database.
 - Existing chats, the saved key and preferences must keep working.
 - Tests and demos use made-up notes only.
@@ -35,7 +35,7 @@
 
 ## Shared interfaces
 
-Fixed before the agents start, in `lib/engine/protocol.ts`, `lib/analysis/types.ts`, `lib/storage/types.ts` and `lib/workspace.ts`. Agents build against these and don't change them.
+Fixed before the agents started, in `lib/engine/protocol.ts`, `lib/analysis/types.ts`, `lib/storage/types.ts` and `lib/workspace.ts`. Agents built against these and didn't change them. File names in the tasks below are the plan; the README lists where things ended up.
 
 ## Tasks
 

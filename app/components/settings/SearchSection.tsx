@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { companyName, useCompanies } from "@/app/lib/companies";
 import { EMBEDDING_MODELS, embeddingCost, embeddingModel } from "@/app/lib/embedding-models";
-import { count, money, plural } from "@/app/lib/format";
-import { meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { anyOf, count, money, plural, roughly } from "@/app/lib/format";
+import { excludedIn, meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -14,12 +15,13 @@ export function SearchSection() {
   const { vaultId } = useWorkspace();
   const { status, label } = useVault();
   const settings = useSettings();
+  const { meaning } = settings;
   const on = meaningIsOn(settings, vaultId);
   const [asking, setAsking] = useState(false);
-  const current = embeddingModel(settings.meaning.model);
+  const companies = anyOf(meaning.providers.map(companyName));
 
   function turnOff() {
-    saveSettings({ meaning: { ...settings.meaning, enabled: false } });
+    saveSettings((now) => ({ meaning: { ...now.meaning, enabled: false } }));
     setAsking(false);
   }
 
@@ -36,18 +38,25 @@ export function SearchSection() {
         <Toggle on={on} label="Search by meaning" onChange={(next) => (next ? setAsking(true) : turnOff())} />
       </Row>
 
-      {settings.meaning.enabled && !on && (
-        <p className="side-note">You agreed to this for another vault. {label} needs its own yes.</p>
+      {meaning.enabled && !on && !asking && (
+        <p className="set-warning">
+          {meaning.vaultId === vaultId
+            ? "askvault now names every company that gets your notes, and sends them to no other. Search by meaning is paused until you agree again."
+            : `You agreed to this for another vault. ${label} needs its own yes.`}
+        </p>
       )}
       {on && !asking && (
         <Row
-          title={current?.label ?? settings.meaning.model}
+          title={embeddingModel(meaning.model)?.label ?? meaning.model}
           hint={
-            status?.state === "embedding"
-              ? `Preparing your notes: ${count(status.done ?? 0)} of ${count(status.total ?? 0)} sections.`
-              : status && status.embedded < status.sections
-                ? `${count(status.embedded)} of ${count(status.sections)} sections are ready. The rest still only match by words.`
-                : `From ${current?.company ?? "the provider you chose"}. All ${count(status?.sections ?? 0)} sections are ready. New and changed notes are sent as you edit them.`
+            <>
+              {status?.state === "embedding"
+                ? `Preparing your notes: ${count(status.done ?? 0)} of ${count(status.total ?? 0)} sections.`
+                : status && status.embedded < status.sections
+                  ? `${count(status.embedded)} of ${count(status.sections)} sections are ready. The rest still only match by words.`
+                  : `All ${count(status?.sections ?? 0)} sections are ready.`}{" "}
+              New and changed notes are sent as you edit them, only to {companies}.
+            </>
           }
         >
           <button type="button" className="ghost-sm" onClick={() => setAsking(true)}>
@@ -61,36 +70,53 @@ export function SearchSection() {
   );
 }
 
-/** Nothing is sent until the person has seen who gets the notes, how many, and the price. */
-function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
-  const { engine, vaultId } = useWorkspace();
-  const { notes, label } = useVault();
-  const { openSettings } = useActions();
-  const settings = useSettings();
-  const [id, setId] = useState(settings.meaning.model);
-  const [size, setSize] = useState<{ sections: number; tokens: number } | null>(null);
-  const [failed, setFailed] = useState(false);
-  const { excluded } = settings;
+type Size = Awaited<ReturnType<ReturnType<typeof useWorkspace>["engine"]["estimateEmbedding"]>>;
 
+/** What each model would still send. Worked out again whenever the notes are read again. */
+function useSizes(excluded: string[]) {
+  const { engine } = useWorkspace();
+  const { notes, status } = useVault();
+  const [sizes, setSizes] = useState<Record<string, Size> | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    engine.estimateEmbedding().then((s) => live && setSize(s), () => live && setFailed(true));
+    Promise.all(EMBEDDING_MODELS.map(async ({ id }) => [id, await engine.estimateEmbedding(id)] as const)).then(
+      (list) => {
+        if (!live) return;
+        setSizes(Object.fromEntries(list));
+        setFailed(false);
+      },
+      () => live && setFailed(true),
+    );
     return () => {
       live = false;
     };
-  }, [engine, notes, excluded]);
+  }, [engine, notes, excluded, status?.state, status?.updatedAt]);
+  return { sizes, failed };
+}
 
-  // the engine counts what the last model still has to prepare; another model starts from nothing
-  const everything = (notes ?? []).reduce((sum, n) => sum + Math.ceil((n.sizeKB * 1024) / 4), 0);
-  const tokensFor = (m: string) => (m === settings.meaning.model ? size!.tokens : Math.max(size!.tokens, everything));
-  const model = embeddingModel(id);
-  const tokens = size && tokensFor(id);
-  const cost = tokens === null ? null : embeddingCost(id, tokens);
-  const company = model?.company ?? "the provider";
-  const same = on && id === settings.meaning.model;
+/** Nothing is sent until the person has seen who gets the notes, how many, and the price. */
+function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
+  const { vaultId } = useWorkspace();
+  const { notes, label, status } = useVault();
+  const { openSettings } = useActions();
+  const settings = useSettings();
+  const { meaning } = settings;
+  const excluded = excludedIn(settings, vaultId);
+  const [id, setId] = useState(meaning.model);
+  const { sizes, failed } = useSizes(excluded);
+  const { companies, failed: unnamed, retry } = useCompanies(id);
+
+  const size = sizes?.[id];
+  const ready = !!size?.ready;
+  const cost = size && embeddingCost(id, size.tokens);
+  const names = companies && anyOf(companies.map((c) => c.name));
+  const agreed = on && id === meaning.model && !!companies?.every((c) => meaning.providers.includes(c.slug));
+  const some = ready && !!status && size.sections < status.sections;
 
   function agree() {
-    saveSettings({ meaning: { enabled: true, model: id, vaultId } });
+    if (!companies) return;
+    saveSettings({ meaning: { enabled: true, model: id, vaultId, providers: companies.map((c) => c.slug) } });
     onDone();
   }
 
@@ -100,52 +126,68 @@ function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
       <fieldset>
         <legend>Model</legend>
         {EMBEDDING_MODELS.map((m) => {
-          const price = size && embeddingCost(m.id, tokensFor(m.id));
+          const s = sizes?.[m.id];
           return (
             <label key={m.id} className={`option ${m.id === id ? "on" : ""}`}>
               <input type="radio" name="embedding-model" checked={m.id === id} onChange={() => setId(m.id)} />
               <span className="lib-text">
                 <strong>
-                  {m.label} <span className="muted">from {m.company}</span>
+                  {m.label} <span className="muted">made by {m.maker}</span>
                 </strong>
                 <span className="muted">{m.note}</span>
               </span>
-              <span className="option-price">{typeof price === "number" ? money(price) : `$${m.price} per million tokens`}</span>
+              <span className="option-price">{s?.ready ? (s.tokens ? money(embeddingCost(m.id, s.tokens)!) : "already prepared") : `$${m.price} per million tokens`}</span>
             </label>
           );
         })}
       </fieldset>
       {failed ? (
         <ResultLine result={{ ok: false, text: "The size of your vault couldn't be worked out, so there is no price to show. Check the index under Vault, then try again." }} />
-      ) : tokens === null ? (
+      ) : !size ? (
         <Loading label="Working out the size and price" />
+      ) : !ready ? (
+        <Loading label="Still reading your notes. The size and price appear once every note has been read." />
+      ) : null}
+      {unnamed ? (
+        <div className="consent-unknown">
+          <ResultLine result={{ ok: false, text: "The list of companies that would get your notes couldn't be loaded, so there is nothing to agree to yet. Check your connection." }} />
+          <button type="button" className="ghost-sm" onClick={retry}>
+            Try again
+          </button>
+        </div>
       ) : (
+        !names && <Loading label="Asking OpenRouter which companies would get your notes" />
+      )}
+      {ready && names && !failed && (
         <ul className="consent-facts">
           <li>
             <strong>
-              {tokens === 0
-                ? `Your notes are already prepared with this model, so nothing is sent to ${company} now.`
-                : `Every note is sent once to ${company}, through OpenRouter: ${plural(notes?.length ?? 0, "note")}, about ${count(tokens)} tokens.`}
+              {size.tokens === 0
+                ? `Your notes are already prepared with this model, so nothing is sent to ${names} now.`
+                : some
+                  ? `${plural(size.sections, "section")} of your notes that this model hasn’t prepared yet, about ${count(size.tokens)} tokens, are sent once to ${names}, through OpenRouter.`
+                  : `Every note is sent once to ${names}, through OpenRouter: ${plural(notes?.length ?? 0, "note")}, about ${count(size.tokens)} tokens.`}
             </strong>{" "}
             After that, only notes you add or change are sent, and each question you ask.
           </li>
-          <li>It costs about {typeof cost === "number" ? money(cost) : "an unknown amount"} on your OpenRouter key.</li>
-          <li>{settings.allowTraining ? "You allow providers that may train on your notes. You can turn that off under Models." : "Only providers that promise not to train on your notes are used."}</li>
+          <li>No other company gets them. If OpenRouter adds one for this model, askvault doesn’t use it until you agree.</li>
+          {size.tokens > 0 && <li>It costs {typeof cost === "number" ? roughly(cost) : "an unknown amount"} on your OpenRouter key.</li>}
+          <li>{settings.allowTraining ? "You allow providers that may train on your notes. You can turn that off under Models." : "A company that may train on your notes is skipped."}</li>
           <li>
             {excluded.length ? `Left out, and never sent: ${excluded.join(", ")}.` : "No folders are left out."}{" "}
             <button type="button" className="text-btn" onClick={() => openSettings("vault")}>
               {excluded.length ? "Leave out more" : "Leave some out"}
             </button>
           </li>
-          {on && !same && <li>Changing the model sends every note again. The old model’s results are no longer used.</li>}
+          {on && id !== meaning.model && <li>The old model’s results are no longer used.</li>}
         </ul>
       )}
       <div className="set-actions">
         <button type="button" className="ghost-sm" onClick={onDone}>
           {on ? "Keep the current one" : "Not now"}
         </button>
-        <button type="button" className="primary-sm" disabled={!size || same} onClick={agree}>
-          {on ? `Send them to ${company} and switch` : `Yes, send my notes to ${company}`}
+        <button type="button" className="primary-sm" disabled={!ready || !names || failed || agreed} onClick={agree}>
+          {!names ? "Yes, send my notes" : on && id !== meaning.model ? `Send them to ${names} and switch` : `Yes, send my notes to ${names}`}
         </button>
       </div>
     </section>

@@ -6,6 +6,7 @@
 import { exportMarkdown } from "../analysis/export";
 import type { Report } from "../analysis/types";
 import type { Deletion } from "../db";
+import { canStillRead } from "../vault-browser";
 import { deletion, toRecord } from "./records";
 import { compare, keyOf, type Mirror, type SyncRecord } from "./sync";
 
@@ -32,7 +33,9 @@ export async function vaultOverlap(
   return why && `${why} askvault never writes there, so choose a different folder.`;
 }
 
-export function folderMirror(root: FileSystemDirectoryHandle): Mirror {
+/** Once `signal` is aborted, no other file is read or written. */
+export function folderMirror(root: FileSystemDirectoryHandle, signal: AbortSignal): Mirror {
+  const pages = new Map<string, string>(); // the readable file of each report, by its id
   // unchanged files aren't read again
   const seen = new Map<string, { modified: number; size: number; record: SyncRecord | null; page?: string }>();
   let deletions = new Map<string, Deletion>();
@@ -44,35 +47,76 @@ export function folderMirror(root: FileSystemDirectoryHandle): Mirror {
     for await (const [name, handle] of entriesOf(folder)) {
       const id = JSON_FILE.exec(name)?.[1];
       if (!id || handle.kind !== "file") continue;
+      signal.throwIfAborted();
       const key = keyOf({ kind, id });
-      const file = await (handle as FileSystemFileHandle).getFile();
-      let known = seen.get(key);
-      if (!known || known.modified !== file.lastModified || known.size !== file.size) {
-        known = { modified: file.lastModified, size: file.size, ...parse(kind, id, await file.text()) };
-        seen.set(key, known);
+      try {
+        const file = await (handle as FileSystemFileHandle).getFile();
+        let known = seen.get(key);
+        if (!known || known.modified !== file.lastModified || known.size !== file.size) {
+          known = { modified: file.lastModified, size: file.size, ...parse(kind, id, await file.text()) };
+          seen.set(key, known);
+        }
+        if (known.page) pages.set(id, known.page);
+        if (known.record) records.set(key, known.record);
+        // anything else with such a name is most likely someone's own file
+        else if (OUR_ID.test(id)) unreadable.push(key);
+      } catch (err) {
+        // a file that is only online, or was just deleted, says nothing about the others
+        if (!(await canStillRead(root))) throw err;
+        unreadable.push(key);
       }
-      if (known.record) records.set(key, known.record);
-      // anything else with such a name is most likely someone's own file
-      else if (OUR_ID.test(id)) unreadable.push(key);
     }
   }
 
   async function save(record: SyncRecord & { kind: Kind }) {
     const folder = await root.getDirectoryHandle(FOLDERS[record.kind], { create: true });
-    const known = seen.get(keyOf(record))?.page;
-    let page: string | undefined;
-    if (record.kind === "report") page = await savePage(folder, record.data as Report);
+    const page = record.kind === "report" && (await savePage(folder, record.data as Report));
     const data = page ? { ...(record.data as Report), markdownFile: page } : record.data;
+    // last, so a report that was only half saved is saved again
     await writeFile(folder, `${record.id}.json`, JSON.stringify(data, null, 2));
-    if (known && known !== page) await removePage(folder, known, record.id);
     seen.delete(keyOf(record));
+  }
+
+  /** Saves a report as a page other apps can show. Resolves with its file name. */
+  async function savePage(folder: FileSystemDirectoryHandle, report: Report): Promise<string | null> {
+    const name = report.markdown ? await freeName(folder, report) : null;
+    // the old page goes first: with other capitals it is the same file on most disks
+    if (pages.get(report.id) !== name) await removePage(folder, report.id);
+    if (!name) return null;
+    await writeFile(folder, name, `${markFor(report.id)}\n${exportMarkdown(report)}`);
+    pages.set(report.id, name);
+    return name;
+  }
+
+  async function freeName(folder: FileSystemDirectoryHandle, { id, title }: Report): Promise<string> {
+    const others = new Set([...pages].flatMap(([other, name]) => (other === id ? [] : onDisk(name))));
+    const find = async (base: string) => {
+      for (let n = 1; ; n++) {
+        const name = n === 1 ? `${base}.md` : `${base} (${n}).md`;
+        if (others.has(onDisk(name))) continue;
+        const existing = await readFile(folder, name);
+        if (existing === null || existing.startsWith(markFor(id))) return name;
+      }
+    };
+    try {
+      return await find(fileNameFor(title));
+    } catch (err) {
+      // Chrome refuses a few names of its own
+      if (!(err instanceof TypeError)) throw err;
+      return find(`Report ${id.slice(0, 8)}`);
+    }
+  }
+
+  async function removePage(folder: FileSystemDirectoryHandle, id: string) {
+    const name = pages.get(id);
+    if (name && (await readFile(folder, name))?.startsWith(markFor(id))) await folder.removeEntry(name);
+    pages.delete(id);
   }
 
   async function remove({ kind, id }: Pick<SyncRecord, "kind" | "id">) {
     const folder = await subfolder(root, FOLDERS[kind as Kind]);
     if (!folder) return;
-    const known = seen.get(keyOf({ kind, id }))?.page;
-    if (known) await removePage(folder, known, id);
+    if (kind === "report") await removePage(folder, id);
     await folder.removeEntry(`${id}.json`).catch(unlessMissing);
     seen.delete(keyOf({ kind, id }));
   }
@@ -81,6 +125,9 @@ export function folderMirror(root: FileSystemDirectoryHandle): Mirror {
     kinds: new Set(["chat", "report"]),
 
     async read() {
+      // a folder that is gone must not look like an empty one
+      await entriesOf(root)[Symbol.asyncIterator]().next();
+      pages.clear();
       const files = new Map<string, SyncRecord>();
       const unreadable: string[] = [];
       await readFiles("chat", files, unreadable);
@@ -102,6 +149,7 @@ export function folderMirror(root: FileSystemDirectoryHandle): Mirror {
     async write(records) {
       const failed: string[] = [];
       const attempt = async (key: string, work: () => Promise<void>) => {
+        signal.throwIfAborted();
         try {
           await work();
         } catch (err) {
@@ -115,6 +163,7 @@ export function folderMirror(root: FileSystemDirectoryHandle): Mirror {
         deletions.set(keyOf(record), { kind: record.kind as Kind, id: record.id, at: record.at });
         changed = true;
       }
+      signal.throwIfAborted();
       // written before the files go, so stopping halfway can't bring anything back
       if (changed) await writeFile(root, DELETIONS, JSON.stringify([...deletions.values()], null, 2));
       for (const record of records)
@@ -154,30 +203,8 @@ async function readDeletions(root: FileSystemDirectoryHandle): Promise<Deletion[
 // marks a page as askvault's own, so a file the user made is never touched
 const markFor = (id: string) => `---\naskvault: ${id}\n---\n`;
 
-async function savePage(folder: FileSystemDirectoryHandle, report: Report): Promise<string | undefined> {
-  if (!report.markdown) return undefined;
-  try {
-    return await savePageAs(folder, report, fileNameFor(report.title));
-  } catch (err) {
-    // Chrome refuses a few names of its own
-    if (!(err instanceof TypeError)) throw err;
-    return savePageAs(folder, report, `Report ${report.id.slice(0, 8)}`);
-  }
-}
-
-async function savePageAs(folder: FileSystemDirectoryHandle, report: Report, title: string): Promise<string> {
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? `${title}.md` : `${title} (${n}).md`;
-    const existing = await readFile(folder, name);
-    if (existing !== null && !existing.startsWith(markFor(report.id))) continue;
-    await writeFile(folder, name, `${markFor(report.id)}\n${exportMarkdown(report)}`);
-    return name;
-  }
-}
-
-async function removePage(folder: FileSystemDirectoryHandle, name: string, id: string) {
-  if ((await readFile(folder, name))?.startsWith(markFor(id))) await folder.removeEntry(name);
-}
+/** Mac and Windows disks take names that differ only by capitals, or by how accents are written, for the same one. */
+const onDisk = (name: string) => name.normalize("NFC").toLowerCase();
 
 /** A title every system accepts as a file name. */
 export function fileNameFor(title: string): string {

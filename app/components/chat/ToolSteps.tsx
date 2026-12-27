@@ -89,7 +89,8 @@ function detailOf(part: any): { key: string; node: React.ReactNode }[] {
     }));
   if (part.type === "tool-list_notes") {
     const notes: any[] = Array.isArray(part.output) ? part.output : (part.output?.notes ?? []);
-    return notes.map((n) => ({ key: n.path, node: <NoteLink note={{ path: n.path }} /> }));
+    // the first version saved plain paths
+    return notes.map((n) => n.path ?? n).map((path) => ({ key: path, node: <NoteLink note={{ path }} /> }));
   }
   return sourcesOf([part], null).flatMap((s: Source) =>
     s.sections.length

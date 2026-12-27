@@ -2,12 +2,12 @@
 
 import { useRef, useState } from "react";
 import { useLayer } from "@/lib/use-layer";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useVault } from "@/lib/use-vault";
 import { Gem } from "../Gem";
 
 /** Only one tab can look after the notes. This one is waiting its turn. */
 export function Blocked({ onLock }: { onLock: () => void }) {
-  const { engine } = useWorkspace();
+  const vault = useVault();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -17,7 +17,7 @@ export function Blocked({ onLock }: { onLock: () => void }) {
     setBusy(true);
     setFailed(false);
     try {
-      const status = await engine.takeOver();
+      const status = await vault.takeOver();
       setFailed(status.state === "blocked");
     } catch {
       setFailed(true);

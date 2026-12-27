@@ -20,7 +20,7 @@ export function filterNotes(db: Db, filters: Filters = {}): Where {
     bind.push(...values);
   };
 
-  const folder = filters.folder?.trim().replace(/^(\.?\/)+|\/+$/g, "");
+  const folder = folderOf(filters);
   if (folder) {
     const real = realFolders(db, folder);
     // "0" is the character after "/", so this range is everything below the folder
@@ -32,19 +32,23 @@ export function filterNotes(db: Db, filters: Filters = {}): Where {
     if (tag)
       add("exists(select 1 from tag t where t.note = n.id and (t.tag = ? or (t.tag >= ? and t.tag < ?)))", tag, tag + "/", tag + "0");
   }
-  const after = day(filters.after);
-  const before = day(filters.before);
+  const after = dayOf(filters, "after");
+  const before = dayOf(filters, "before");
   if (after) add("n.date >= ?", after);
-  if (before) add("n.date <= ?", before.length < 10 ? before + "-99" : before); // "2024-03" means all of March
+  if (before) add("n.date <= ?", before);
   return { sql: parts.map((p) => `(${p})`).join(" and "), bind };
 }
 
-function day(value?: string): string | null {
-  const text = value?.trim();
+/** "./Work//Clients/" is the folder "Work/Clients". "" is the whole vault. */
+export const folderOf = (f: Filters) => (f.folder ?? "").split("/").filter((p) => p && p !== ".").join("/");
+
+/** The limit as a full day that sorts correctly: "2024-03" is all of March. */
+export function dayOf(f: Filters, edge: "after" | "before"): string | null {
+  const text = f[edge]?.trim();
   if (!text) return null;
-  const m = /^(\d{4}(?:-\d\d(?:-\d\d)?)?)(?:T.*)?$/.exec(text);
-  if (!m) throw new EngineError(`"${text}" isn't a date askvault understands. Use YYYY-MM-DD.`);
-  return m[1];
+  const day = /^(\d{4}(?:-\d\d(?:-\d\d)?)?)(?:T.*)?$/.exec(text)?.[1];
+  if (!day) throw new EngineError(`"${text}" isn't a date askvault understands. Use YYYY-MM-DD.`);
+  return day + (edge === "after" ? "-01-01" : "-99-99").slice(day.length - 4);
 }
 
 function realFolders(db: Db, folder: string): string[] {

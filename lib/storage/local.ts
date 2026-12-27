@@ -54,41 +54,38 @@ export async function readLocal(): Promise<{ records: SyncRecord[]; held: string
   return { records: [...found.values()].filter((r) => !held.includes(keyOf(r))), held, unsound };
 }
 
-/** Saves what came from elsewhere, unless it changed here in the meantime. Resolves with how many were saved. */
-export async function applyLocal(records: SyncRecord[]): Promise<number> {
-  let applied = 0;
-  for (const record of records) {
-    if (record.kind === "preferences") {
-      const now = await readPreferences();
-      if (now && compare(record, now) <= 0) continue;
-      saveAgentConfig(record.data as AgentConfig);
-      await savePreferences(record.at);
-      applied++;
-      continue;
-    }
-    const { kind, id, at, data } = record;
-    await transact([STORE_FOR[kind], DELETIONS_STORE], "readwrite", (tx) => {
-      const items = tx.objectStore(STORE_FOR[kind]);
-      const deletions = tx.objectStore(DELETIONS_STORE);
-      const existing = items.get(id);
-      const gone = deletions.get([kind, id]);
-      gone.onsuccess = () => {
-        const item = existing.result as StoredChat | Report | undefined;
-        if (item && "state" in item && item.state === "running") return;
-        if (item && compare(record, { kind, id, at: editedAt(item), data: item }) <= 0) return;
-        if (gone.result && compare(record, { kind, id, at: (gone.result as Deletion).at, data: null }) <= 0) return;
-        if (data === null) {
-          items.delete(id);
-          deletions.put({ kind, id, at } satisfies Deletion);
-        } else {
-          items.put(data);
-          deletions.delete([kind, id]);
-        }
-        applied++;
-      };
-    });
+/** Saves what came from elsewhere, unless it changed here in the meantime. Resolves with whether it was saved. */
+export async function applyLocal(record: SyncRecord): Promise<boolean> {
+  if (record.kind === "preferences") {
+    const now = await readPreferences();
+    if (now && compare(record, now) <= 0) return false;
+    saveAgentConfig(record.data as AgentConfig, { announce: false });
+    await savePreferences(record.at);
+    return true;
   }
-  return applied;
+  const { kind, id, at, data } = record;
+  let saved = false;
+  await transact([STORE_FOR[kind], DELETIONS_STORE], "readwrite", (tx) => {
+    const items = tx.objectStore(STORE_FOR[kind]);
+    const deletions = tx.objectStore(DELETIONS_STORE);
+    const existing = items.get(id);
+    const gone = deletions.get([kind, id]);
+    gone.onsuccess = () => {
+      const item = existing.result as StoredChat | Report | undefined;
+      if (item && "state" in item && item.state === "running") return;
+      if (item && compare(record, { kind, id, at: editedAt(item), data: item }) <= 0) return;
+      if (gone.result && compare(record, { kind, id, at: (gone.result as Deletion).at, data: null }) <= 0) return;
+      if (data === null) {
+        items.delete(id);
+        deletions.put({ kind, id, at } satisfies Deletion);
+      } else {
+        items.put(data);
+        deletions.delete([kind, id]);
+      }
+      saved = true;
+    };
+  });
+  return saved;
 }
 
 // ---- assistant preferences --------------------------------------------------

@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Source } from "@/app/lib/sources";
 import type { NoteTarget } from "@/lib/use-actions";
 import { Empty } from "../ui/controls";
+import { Broken, ErrorBoundary } from "../ui/ErrorBoundary";
 import { IconButton } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { NotePreview, type PreviewStyle } from "./NotePreview";
@@ -43,13 +44,19 @@ export function SidePanel({
         <IconButton icon="close" label="Close side panel" onClick={onClose} />
       </div>
       <div id="side-panel" role="tabpanel" aria-label={tab === "sources" ? "Sources" : "Note"} className="panel-body">
-        {tab === "sources" ? (
-          <SourcesPanel sources={sources} busy={busy} />
-        ) : note ? (
-          <NotePreview key={note.path} target={note} style={style} onStyle={setStyle} />
-        ) : (
-          <Empty title="No note open">Choose a note in the sidebar, or click one in an answer.</Empty>
-        )}
+        <ErrorBoundary
+          key={tab}
+          watch={tab === "sources" ? sources : note}
+          fallback={(error, retry) => <Broken what={tab === "sources" ? "list of sources" : "note"} error={error} onRetry={retry} />}
+        >
+          {tab === "sources" ? (
+            <SourcesPanel sources={sources} busy={busy} />
+          ) : note ? (
+            <NotePreview key={note.path} target={note} style={style} onStyle={setStyle} />
+          ) : (
+            <Empty title="No note open">Choose a note in the sidebar, or click one in an answer.</Empty>
+          )}
+        </ErrorBoundary>
       </div>
     </div>
   );

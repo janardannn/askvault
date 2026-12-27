@@ -1,6 +1,6 @@
 # askvault: a real search and analysis engine, inside the website
 
-Status: go-ahead given on 27/12/2026 to build all stages now, as a website only.
+Status: built on 27/12/2026, as a website only. Not yet measured: search quality with real embeddings, and a real Turso database.
 
 ## Why
 
@@ -86,8 +86,9 @@ The model gets these tools, all read-only:
 
 Search by meaning needs each section turned into a vector by an embedding model, through the user's OpenRouter key.
 
-- **Off until the user agrees.** Today only snippets leave the device; this sends every note once. The screen names the model and provider, and shows the estimated cost and any folders to leave out. At $0.02 per million tokens, 2,000 average notes cost about 3 cents.
+- **Off until the user agrees.** Today only snippets leave the device; this sends every note once. The screen names the model and every company that may receive the notes, as OpenRouter lists them now, and shows the estimated cost and any folders left out. Notes go only to those companies. If OpenRouter adds another, it isn't used until the user agrees again. At $0.02 per million tokens, 2,000 average notes cost about 3 cents.
 - **Without it, keyword search still works**, and is already much better than today.
+- **Left-out folders belong to one vault,** and are never searched, read or sent.
 - **Training is refused by default.** Every request, chat included, tells OpenRouter to use only providers that don't train on user data. If a model the user picked can't meet that, the app says so and lets them decide. "Best free" moves on to the next free model that can, and asks only if none can.
 - **The embedding model never switches by itself**, because changing it means re-embedding the whole vault.
 - The About page and README wording changes to match.
@@ -97,11 +98,11 @@ Search by meaning needs each section turned into a vector by an embedding model,
 Normal chat finds the best few sections. Some questions need everything: "how has my thinking on X changed?" or "list every decision about Y". Thorough mode is a separate button beside the message box.
 
 1. **Choose the notes.** By folder, tag or date, or every note the search finds relevant (by keyword only, if embeddings are off). The user sees the list and can edit it.
-2. **Show the cost.** For example: "214 notes, about 160k tokens, about $0.03. Start?" Nothing runs before that. The run stops and asks if it goes 25% over the estimate.
+2. **Show the cost.** For example: "214 notes, about 160k tokens, about $0.03. Start?" Nothing runs before that. The run stops and asks if it goes 25% over the estimate. Continuing, retrying and running again also show the notes, model and cost first when anything beyond the agreed amount would be spent.
 3. **Read every note.** Each is read against the question, and the findings and exact quotes are saved. Notes too long for the model are read in parts.
-4. **Check the quotes.** The app, not the model, confirms each quote really appears in its note. Quotes that don't are dropped.
+4. **Check the quotes.** The app, not the model, confirms each quote really appears in its note. Quotes that don't are dropped. The finished report is checked the same way, so it can't quote something the user never wrote.
 5. **Write the report**, with a link to the note behind each claim.
-6. **State the coverage.** For example: "Read 211 of 214 notes. 3 failed: ..." with a retry button.
+6. **State the coverage.** For example: "Read 211 of 214 notes. 3 failed: ..." with a retry button. Notes whose answer from the model couldn't be understood are named too.
 
 Progress is saved after each note, so closing the tab pauses a run instead of losing it. Running it again reads only the notes that changed. Reports are kept beside chats and can be exported as Markdown.
 
@@ -136,7 +137,7 @@ The browser keeps a working copy, so the app works with neither of these set up.
 - **Data folder.** A second folder the user picks, with write access. Reports are saved as Markdown and chats as JSON, unencrypted, so other apps can read and sync them. The app refuses the vault itself, any folder inside it, and any folder that contains it.
 - **Own database.** The user enters a Turso (libSQL) address and token. Chats, reports and preferences are encrypted in the browser before upload, with a random key that is itself locked by the passphrase. The database only ever holds unreadable data.
 - **Never uploaded:** notes, the search index, the OpenRouter key and the database token.
-- **Conflicts.** The latest edit of each chat or report wins, and deletions carry over to other devices.
+- **Conflicts.** The latest edit of each chat or report wins, and deletions carry over to other devices. The database can't fake a deletion: each one carries proof made with the user's key.
 
 ### 8. The workspace
 
@@ -195,7 +196,7 @@ The quality test needs an OpenRouter key. The user adds it to their own untracke
 5. Thorough mode and reports.
 6. Data folder and own-database sync.
 
-Everything is built on one branch. Existing chats, saved keys and settings carry over untouched.
+Everything is built on one branch. Existing chats, saved keys and settings carry over untouched. This was checked by using the previous version in Chrome, then opening the new one at the same address.
 
 ## Left to the builder
 

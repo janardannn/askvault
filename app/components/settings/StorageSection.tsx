@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { downloadText } from "@/app/lib/download";
-import { ago, dayString, plural } from "@/app/lib/format";
+import { ago, count, dayString, plural } from "@/app/lib/format";
 import { importChats, listChats } from "@/lib/chats";
 import type { Secrets } from "@/lib/secrets";
 import { pickDataFolder } from "@/lib/storage/pick";
@@ -133,9 +133,10 @@ function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
   }
   async function importFrom(f: File) {
     try {
-      const n = await importChats(JSON.parse(await f.text()));
+      const { added, damaged } = await importChats(JSON.parse(await f.text()));
       await onSaved();
-      setResult({ ok: true, text: n ? `Imported ${plural(n, "chat")}.` : "Nothing to import. You already have these chats." });
+      const text = added ? `Imported ${plural(added, "chat")}.` : damaged ? "Nothing was imported." : "Nothing to import. You already have these chats.";
+      setResult({ ok: added > 0 || !damaged, text: damaged ? `${text} ${count(damaged)} ${damaged === 1 ? "was" : "were"} damaged and left out.` : text });
     } catch {
       setResult({ ok: false, text: "That file couldn't be read. Choose one that askvault exported." });
     }

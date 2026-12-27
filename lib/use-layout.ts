@@ -28,11 +28,9 @@ export function useLayout(): [Layout, (patch: Partial<Layout>) => void] {
   const [layout, setLayout] = useState(DEFAULTS);
   useEffect(() => setLayout(load()), []);
   const change = useCallback((patch: Partial<Layout>) => {
-    setLayout((now) => {
-      const next = { ...now, ...patch };
-      localStorage.setItem(KEY, JSON.stringify(next));
-      return next;
-    });
+    setLayout((now) => ({ ...now, ...patch }));
+    // each tab keeps its own look, but doesn't undo what another one saved
+    localStorage.setItem(KEY, JSON.stringify({ ...load(), ...patch }));
   }, []);
   return [layout, change];
 }

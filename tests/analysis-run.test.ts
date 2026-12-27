@@ -1,59 +1,26 @@
 import "fake-indexeddb/auto";
-import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createAnalysis } from "@/lib/analysis";
-import type { Ask } from "@/lib/analysis/ask";
-import type { Analysis, Report, Scope } from "@/lib/analysis/types";
+import type { Report } from "@/lib/analysis/types";
 import { listDeletions } from "@/lib/db";
 import { getReport } from "@/lib/reports";
 import {
-  careful, chromeLocks, findings, httpError, loadModels, noteIn, notesEngine, pathIn, reply, scriptedModel,
+  careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply, run,
+  scriptedModel, settled, waits, when, type chromeLocks,
 } from "./analysis-fakes";
 
-const everything: Scope = { kind: "filters", filters: {} };
 const never = () => new Promise<never>(() => {});
 let locks: ReturnType<typeof chromeLocks>;
-let waits: number[] = [];
 
 beforeEach(async () => {
-  globalThis.indexedDB = new IDBFactory();
-  await loadModels(
+  locks = await freshStart(
     { id: "a/cheap", prompt: "0.0000001", completion: "0.0000004" },
     { id: "a/free:free" },
     { id: "a/small", context: 8000 },
   );
-  locks = chromeLocks();
-  waits = [];
 });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-type Fake = ReturnType<typeof notesEngine>;
-function open(fake: Fake, ask: Ask, over: { model?: () => string; vaultId?: string; vaultLabel?: string } = {}) {
-  return createAnalysis(
-    {
-      engine: fake.engine, vaultId: over.vaultId ?? "v1", vaultLabel: over.vaultLabel ?? "Garden", getApiKey: () => "key-for-tests",
-      getModel: over.model ?? (() => "a/free:free"), allowTraining: () => false,
-    },
-    { ask, wait: async (ms) => void waits.push(ms) },
-  );
-}
-async function when(analysis: Analysis, id: string, check: (r: Report) => boolean): Promise<Report> {
-  for (let i = 0; i < 2000; i++) {
-    const r = await analysis.get(id);
-    if (r && check(r)) return r;
-    await new Promise((done) => setTimeout(done, 2));
-  }
-  throw new Error(`Timed out. The report is ${JSON.stringify(await analysis.get(id)).slice(0, 600)}`);
-}
-const settled = (analysis: Analysis, id: string) => when(analysis, id, (r) => r.state !== "running");
-async function run(analysis: Analysis, scope: Scope = everything, question = "What was decided?") {
-  return settled(analysis, await analysis.start(await analysis.plan(question, scope)));
-}
-const readCount = (r: Report) => r.notes.filter((n) => n.status === "read").length;
-const decisions = (n: number) =>
-  Object.fromEntries(Array.from({ length: n }, (_, i) => [`Log/${String(i).padStart(3, "0")}.md`, `# Day ${i}\n\nDecision: we picked option ${i} today\n`]));
 
 // ---- reading and reporting --------------------------------------------------
 
@@ -290,7 +257,7 @@ test("after the chosen model is refused, continuing uses the model chosen since"
   const analysis = open(notesEngine(decisions(3)), model.ask, { model: () => current });
   const { id } = await run(analysis);
   current = "a/free:free";
-  await analysis.resume(id);
+  await go(analysis, id, "resume");
   const report = await settled(analysis, id);
   expect(report).toMatchObject({ state: "done", model: "a/free:free", error: undefined });
 });
@@ -302,7 +269,7 @@ test("a chat model picked later doesn't change what a paused run costs", async (
   const id = await analysis.start(await analysis.plan("Q?", everything));
   await analysis.pause(id);
   current = "a/cheap";
-  await analysis.resume(id);
+  await go(analysis, id, "resume");
   await settled(analysis, id);
   expect(new Set(model.requests.map((r) => r.model))).toEqual(new Set(["a/free:free"]));
 });
@@ -319,11 +286,11 @@ test("losing the folder or the engine pauses the run rather than failing the res
   expect(report.error).toMatch(/another tab/);
   expect(report.notes.some((n) => n.status === "failed")).toBe(false);
   fake.state = "idle";
-  await analysis.resume(report.id);
+  await go(analysis, report.id, "resume");
   expect(readCount(await settled(analysis, report.id))).toBe(20);
 });
 
-test("a rerun that loses the folder keeps every finding, so nothing is paid for twice", async () => {
+test("a rerun that loses the folder says so and leaves the report as it was", async () => {
   const fake = notesEngine(decisions(12));
   const model = scriptedModel();
   const analysis = open(fake, model.ask);
@@ -335,14 +302,12 @@ test("a rerun that loses the folder keeps every finding, so nothing is paid for 
     if (++reads > 5) fake.state = "blocked";
     return readNote(...args);
   };
-  await analysis.rerun(first.id);
-  const paused = await settled(analysis, first.id);
-  expect(paused.state).toBe("paused");
-  expect(paused.notes).toEqual(first.notes);
+  await expect(go(analysis, first.id, "rerun")).rejects.toThrow(/another tab/);
+  expect(await getReport(first.id)).toEqual(first);
   fake.state = "idle";
   fake.engine.readNote = readNote;
   fake.write("Log/009.md", "Decision: a late change of plan\n");
-  await analysis.resume(first.id); // picks the rerun up again, rather than calling it done
+  await go(analysis, first.id, "rerun");
   expect((await settled(analysis, first.id)).state).toBe("done");
   expect(model.of("read").map(pathIn)).toEqual(["Log/009.md"]);
 });
@@ -352,8 +317,8 @@ test("a rerun whose notes are all gone keeps the last version", async () => {
   const analysis = open(fake, scriptedModel().ask);
   const first = await run(analysis);
   fake.notes.clear();
-  await analysis.rerun(first.id);
-  expect(await settled(analysis, first.id)).toMatchObject({ state: "failed", markdown: first.markdown, notes: first.notes, error: expect.stringMatching(/No notes match/) });
+  await expect(go(analysis, first.id, "rerun")).rejects.toThrow(/No notes match/);
+  expect(await analysis.get(first.id)).toEqual(first);
 });
 
 test("a note the engine finds somewhere else isn't reported under its old path", async () => {
@@ -378,7 +343,7 @@ test("a closed tab loses only the notes in flight: the rest is not read again", 
   const second = scriptedModel();
   const after = open(fake, second.ask);
   expect((await after.list()).map((r) => r.state)).toEqual(["paused"]);
-  await after.resume(id);
+  await go(after, id, "resume");
   const report = await settled(after, id);
   expect(report.state).toBe("done");
   expect(readCount(report)).toBe(20);
@@ -393,7 +358,7 @@ test("two tabs can't run the same report, and the second doesn't call it paused"
   const other = scriptedModel();
   const two = open(fake, other.ask);
   expect((await two.get(id))?.state).toBe("running");
-  await expect(two.resume(id)).rejects.toThrow(/another tab/);
+  await expect(go(two, id, "resume")).rejects.toThrow(/another tab/);
   await expect(two.remove(id)).rejects.toThrow(/another tab/);
   expect(other.requests).toHaveLength(0);
 });
@@ -406,13 +371,12 @@ test("pausing stops new notes, keeps what was read, and continuing finishes the 
   await when(analysis, id, (r) => readCount(r) >= 6);
   await analysis.pause(id);
   expect((await analysis.get(id))?.state).toBe("paused");
-  await new Promise((r) => setTimeout(r, 30));
+  const paused = await settled(analysis, id);
   const asked = model.requests.length;
   await new Promise((r) => setTimeout(r, 30));
   expect(model.requests.length).toBe(asked);
-  const paused = (await getReport(id))!;
   expect(readCount(paused)).toBe(asked); // requests already paid for were kept
-  await analysis.resume(id);
+  await go(analysis, id, "resume");
   const report = await settled(analysis, id);
   expect(report.state).toBe("done");
   expect(model.of("read")).toHaveLength(30);
@@ -423,7 +387,7 @@ test("continuing straight after a pause works, even while requests are still out
   const analysis = open(notesEngine(decisions(12)), model.ask);
   const id = await analysis.start(await analysis.plan("Q?", everything));
   await analysis.pause(id);
-  await analysis.resume(id);
+  await go(analysis, id, "resume");
   expect((await analysis.get(id))?.state).toBe("running");
   const report = await settled(analysis, id);
   expect(report.state).toBe("done");
@@ -445,7 +409,7 @@ test("it stops itself 25% over the estimate, starts no more notes, and continues
   await new Promise((r) => setTimeout(r, 20));
   expect(model.requests.length).toBe(asked);
 
-  await analysis.resume(id);
+  await go(analysis, id, "resume");
   const next = await settled(analysis, id);
   expect(next.estimatedCost).toBeGreaterThan(stopped.cost);
   expect(readCount(next)).toBeGreaterThan(readCount(stopped));
@@ -456,14 +420,15 @@ test("a pause doesn't reset the limit", async () => {
   const analysis = open(notesEngine(decisions(40)), model.ask, { model: () => "a/cheap" });
   const plan = await analysis.plan("Q?", everything);
   const id = await analysis.start(plan);
-  for (let i = 0; i < 40; i++) {
-    const now = (await analysis.get(id))!;
-    if (now.state === "over-budget" || now.state === "done") break;
+  for (;;) {
     await analysis.pause(id);
-    await analysis.resume(id);
+    const next = await analysis.preview(id, "resume");
+    if (next.needsYes) break;
+    await analysis.proceed(id, next);
+    await new Promise((r) => setTimeout(r, 5));
   }
   const report = await settled(analysis, id);
-  expect(report.state).toBe("over-budget");
+  expect(report.state).not.toBe("done");
   expect(report.cost).toBeLessThanOrEqual(plan.estimatedCost! * 1.25 + 4 * 0.0005);
 });
 
@@ -503,7 +468,7 @@ test("a rerun reads only what changed, and handles added and deleted notes", asy
   fake.write("Log/new.md", "Decision: something brand new came up\n");
   fake.notes.delete("Log/005.md");
   model.requests.length = 0;
-  await analysis.rerun(first.id);
+  await go(analysis, first.id, "rerun");
   const again = await settled(analysis, first.id);
   expect(again.id).toBe(first.id);
   expect(again.state).toBe("done");
@@ -520,7 +485,7 @@ test("a rerun with nothing changed costs nothing and keeps the report", async ()
   const analysis = open(notesEngine(decisions(5)), model.ask);
   const first = await run(analysis);
   model.requests.length = 0;
-  await analysis.rerun(first.id);
+  await go(analysis, first.id, "rerun");
   const again = await settled(analysis, first.id);
   expect(model.requests).toHaveLength(0);
   expect(again).toMatchObject({ state: "done", markdown: first.markdown });
@@ -533,7 +498,7 @@ test("a rerun doesn't bring back notes the user took out of the plan", async () 
   const id = await analysis.start({ ...plan, notes: plan.notes.filter((n) => n.path !== "Log/001.md") });
   await settled(analysis, id);
   fake.write("Log/new.md", "Decision: something brand new came up\n");
-  await analysis.rerun(id);
+  await go(analysis, id, "rerun");
   const paths = (await settled(analysis, id)).notes.map((n) => n.path);
   expect(paths).toContain("Log/new.md");
   expect(paths).not.toContain("Log/001.md");
@@ -550,11 +515,11 @@ test("a rerun that is cut off keeps the last finished report", async () => {
   const first = await run(analysis);
   fake.write("Log/000.md", "Decision: a different choice was made\n");
   broke = true;
-  await analysis.rerun(first.id);
+  await go(analysis, first.id, "rerun");
   const paused = await settled(analysis, first.id);
   expect(paused).toMatchObject({ state: "paused", markdown: first.markdown });
   broke = false;
-  await analysis.resume(first.id);
+  await go(analysis, first.id, "resume");
   expect((await settled(analysis, first.id)).markdown).toContain("Log/000.md:1");
 });
 
@@ -567,7 +532,7 @@ test("retrying reads only the notes that failed", async () => {
   expect(first.markdown).toContain("1 could not be read.");
   fake.broken.clear();
   model.requests.length = 0;
-  await analysis.retryFailed(first.id);
+  await go(analysis, first.id, "retry");
   const again = await settled(analysis, first.id);
   expect(model.of("read").map(pathIn)).toEqual(["Log/004.md"]);
   expect(again.markdown).toContain("Read 6 of 6 notes.");
@@ -577,7 +542,7 @@ test("a report from another vault in this browser can't be continued here", asyn
   const fake = notesEngine(decisions(3));
   const first = await run(open(fake, scriptedModel().ask));
   const elsewhere = open(fake, scriptedModel().ask, { vaultId: "v2", vaultLabel: "Work" });
-  await expect(elsewhere.rerun(first.id)).rejects.toThrow(/Garden/);
+  await expect(go(elsewhere, first.id, "rerun")).rejects.toThrow(/Garden/);
 });
 
 // ---- keeping reports --------------------------------------------------------

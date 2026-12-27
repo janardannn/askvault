@@ -92,7 +92,7 @@ function SetupForm({ error, busy, onSetup }: GateProps) {
   return (
     <form className="form" onSubmit={submit}>
       <p className="lead">
-        There is no askvault server. Your key is encrypted in this browser, and the parts of your notes needed for an answer go straight to the model you choose.
+        There is no askvault server. Your key is encrypted in this browser, and the parts of your notes needed for an answer go through OpenRouter to a company that runs the model you choose.
       </p>
       <label>
         OpenRouter API key

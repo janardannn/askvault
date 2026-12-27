@@ -41,7 +41,7 @@ export function ModelNotice({
             Best free model changed: {labelFor(from)} → {labelFor(notice.to)}
           </strong>
           <span>
-            {REASON[notice.reason]} Your notes will now go to {next?.provider ?? "a new provider"}.
+            {REASON[notice.reason]} {next && `${next.label} is made by ${next.provider}, and OpenRouter picks the company that runs it.`}
           </span>
         </div>
         <div className="notice-actions">

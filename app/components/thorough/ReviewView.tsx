@@ -1,21 +1,21 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { count, folderOf, money, plural, shortDate } from "@/app/lib/format";
+import { useModelOrigin } from "@/app/lib/companies";
+import { count, folderOf, plural, price, shortDate } from "@/app/lib/format";
 import { hasFilters } from "@/app/lib/filters";
 import { estimate } from "@/lib/analysis/plan";
 import type { PlannedNote, RunPlan, Scope } from "@/lib/analysis/types";
-import { findModel, labelFor } from "@/lib/catalog";
 import type { Filters } from "@/lib/engine/protocol";
 import { useActions } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
-import { useCatalog } from "@/lib/use-catalog";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import type { ScopeKind } from "../chat/Composer";
 import { FilterButton, FilterChips } from "../chat/FilterBar";
 import { Empty, Loading, Segmented } from "../ui/controls";
 import { Icon } from "../ui/Icon";
+import { Unsure } from "./Unsure";
 
 type Sort = "date" | "size" | "name";
 const SHOWN = 200;
@@ -68,7 +68,7 @@ export function ReviewView({
   const chosen = useMemo(() => plan?.notes.filter((n) => !removed.has(n.path)) ?? [], [plan, removed]);
   const tokens = chosen.reduce((sum, n) => sum + n.tokens, 0);
   // writing the report costs about the same for any number of notes, so a share of the total won't do
-  const cost = !plan ? null : chosen.length === plan.notes.length ? plan.estimatedCost : estimate(chosen, plan.model).cost;
+  const cost = !plan ? null : chosen.length === plan.notes.length ? plan.estimatedCost : estimate(chosen, plan.model, plan.question).cost;
 
   async function start() {
     if (!plan) return;
@@ -103,6 +103,7 @@ export function ReviewView({
             <FilterButton filters={filters} onChange={setFilters} />
           </div>
           <FilterChips filters={filters} onChange={setFilters} />
+          <Unsure paths={plan?.unsure} />
 
           {error ? (
             <Empty title="This can’t be planned right now">
@@ -127,9 +128,9 @@ export function ReviewView({
           <div className="review-foot">
             <div className="review-sum" role="status">
               <strong>
-                {plural(chosen.length, "note")}, about {count(tokens)} tokens, {cost === null ? "price unknown" : cost === 0 ? "free with this model" : `about ${money(cost)}`}
+                {plural(chosen.length, "note")}, about {count(tokens)} tokens, {price(cost)}
               </strong>
-              <span>{explainCost(plan.model, cost)}</span>
+              <Recipient model={plan.model} cost={cost} />
             </div>
             <button type="button" className="primary" disabled={!chosen.length || starting} onClick={start}>
               {starting ? "Starting" : "Start reading"}
@@ -141,10 +142,15 @@ export function ReviewView({
   );
 }
 
-function explainCost(model: string, cost: number | null): string {
-  const to = `These notes go in full to ${labelFor(model)}${findModel(model) ? ` from ${findModel(model)!.provider}` : ""}.`;
-  if (cost === null) return `${to} Its price isn’t known, so there is no estimate in dollars. The run stops and asks if it uses 25% more tokens than expected.`;
-  return cost === 0 ? to : `${to} The run stops and asks if it goes 25% over.`;
+function Recipient({ model, cost }: { model: string; cost: number | null }) {
+  const origin = useModelOrigin(model);
+  return (
+    <span>
+      These notes go in full to {origin}.
+      {cost === null && " Its price isn’t known, so there is no estimate in dollars. The run stops and asks if it uses 25% more tokens than expected."}
+      {!!cost && " The run stops and asks if it goes 25% over."}
+    </span>
+  );
 }
 
 function PlanList({
@@ -158,7 +164,6 @@ function PlanList({
 }) {
   const { openNote } = useActions();
   const { notes: metas } = useVault();
-  useCatalog(); // model names appear once the list has loaded
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("date");
   const [shown, setShown] = useState(SHOWN);

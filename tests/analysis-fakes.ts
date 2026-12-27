@@ -1,8 +1,14 @@
 /** Stand-ins for thorough-mode tests: an engine over made-up notes, a scripted model and Chrome's locks. */
-import { vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { expect, vi } from "vitest";
+import { createAnalysis } from "@/lib/analysis";
 import type { Ask, AskReply, AskRequest } from "@/lib/analysis/ask";
+import { isLocked } from "@/lib/analysis/lock";
+import { priceOf, tokensOf } from "@/lib/analysis/plan";
+import type { Analysis, NextStep, Report, Scope } from "@/lib/analysis/types";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import type { Engine, Filters, IndexStatus, NoteMeta } from "@/lib/engine/protocol";
+import { getReport } from "@/lib/reports";
 import { freeModel, stubOpenRouter } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -21,6 +27,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     notes,
     write,
     reads: [] as string[],
+    syncs: 0, // each may send changed notes out, when search by meaning is on
     searches: [] as { query: string; mode?: string; limit?: number }[],
     broken: new Set<string>(),
     state: "idle" as IndexStatus["state"],
@@ -50,7 +57,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
 
   fake.engine = {
     configure: async () => {},
-    sync: async () => status(),
+    sync: async () => (fake.syncs++, status()),
     rebuild: async () => status(),
     status: async () => status(),
     onStatus: () => () => {},
@@ -92,7 +99,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     },
     related: async () => [],
     facets: async () => ({ folders: [], tags: [] }),
-    estimateEmbedding: async () => ({ sections: 0, tokens: 0 }),
+    estimateEmbedding: async () => ({ sections: 0, tokens: 0, ready: true }),
     close: async () => {},
   };
   return fake;
@@ -137,8 +144,17 @@ export function scriptedModel(answer: (req: AskRequest, nth: number) => AskReply
 export const httpError = (status: number, message: string, headers: Record<string, string> = {}) =>
   Object.assign(new Error(message), { statusCode: status, responseBody: JSON.stringify({ error: { message, code: status } }), responseHeaders: headers });
 
+/** Bills a reply at the price on the list, for the text that was really sent. */
+export const atListPrice = (req: AskRequest, answer: AskReply): AskReply => {
+  const input = tokensOf(req.system + req.prompt);
+  const output = Math.min(req.maxTokens, tokensOf(answer.text));
+  return { ...answer, input, output, cost: priceOf(req.model, input, output) };
+};
+
+type MadeUpModel = { id: string; prompt?: string; completion?: string; context?: number };
+
 /** Loads the real catalogue code with made-up models. */
-export async function loadModels(...models: { id: string; prompt?: string; completion?: string; context?: number }[]) {
+export async function loadModels(...models: MadeUpModel[]) {
   resetCatalogForTests();
   const bodies = stubOpenRouter(
     models.map((m) => freeModel(m.id, m.id, { context_length: m.context ?? 128_000, pricing: { prompt: m.prompt ?? "0", completion: m.completion ?? "0" } })),
@@ -177,3 +193,64 @@ export function chromeLocks() {
   vi.stubGlobal("navigator", { locks: manager, onLine: true });
   return { held, closeTab: () => [...held.values()].forEach((release) => release()) };
 }
+
+// ---- running a whole analysis -----------------------------------------------
+
+export const everything: Scope = { kind: "filters", filters: {} };
+export const decisions = (n: number) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`Log/${String(i).padStart(3, "0")}.md`, `# Day ${i}\n\nDecision: we picked option ${i} today\n`]));
+
+/** How long each wait was, instead of waiting. */
+export const waits: number[] = [];
+
+/** An empty browser with these models on the list. */
+export async function freshStart(...models: MadeUpModel[]) {
+  globalThis.indexedDB = new IDBFactory();
+  waits.length = 0;
+  await loadModels(...models);
+  return chromeLocks();
+}
+
+export function open(
+  fake: ReturnType<typeof notesEngine>,
+  ask: Ask,
+  over: { model?: () => string; vaultId?: string; vaultLabel?: string } = {},
+) {
+  return createAnalysis(
+    {
+      engine: fake.engine, vaultId: over.vaultId ?? "v1", vaultLabel: over.vaultLabel ?? "Garden", getApiKey: () => "key-for-tests",
+      getModel: over.model ?? (() => "a/free:free"), allowTraining: () => false,
+    },
+    { ask, wait: async (ms) => void waits.push(ms) },
+  );
+}
+
+export async function when(analysis: Analysis, id: string, check: (r: Report) => boolean): Promise<Report> {
+  for (let i = 0; i < 2000; i++) {
+    const r = await analysis.get(id);
+    if (r && check(r)) return r;
+    await new Promise((done) => setTimeout(done, 2));
+  }
+  throw new Error(`Timed out. The report is ${JSON.stringify(await analysis.get(id)).slice(0, 600)}`);
+}
+
+/** A run lets go of its report once everything is saved. Before that, a late save could land in the next test's database. */
+export async function settled(analysis: Analysis, id: string): Promise<Report> {
+  await vi.waitFor(
+    async () => {
+      expect((await analysis.get(id))?.state).not.toBe("running");
+      expect(await isLocked(id)).toBe(false);
+    },
+    { timeout: 8000, interval: 2 },
+  );
+  return (await getReport(id))!;
+}
+
+export async function run(analysis: Analysis, scope: Scope = everything, question = "What was decided?") {
+  return settled(analysis, await analysis.start(await analysis.plan(question, scope)));
+}
+
+/** Says yes to whatever a step takes. */
+export const go = async (analysis: Analysis, id: string, step: NextStep) => analysis.proceed(id, await analysis.preview(id, step));
+
+export const readCount = (r: Report) => r.notes.filter((n) => n.status === "read").length;

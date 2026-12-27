@@ -2,14 +2,29 @@
 import { DatabaseSync } from "node:sqlite";
 import { IDBFactory } from "fake-indexeddb";
 import { vi } from "vitest";
-import type { StoredChat } from "@/lib/chats";
-import type { Report } from "@/lib/analysis/types";
+
+export * from "./storage-samples";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** One browser. Call it to make this the browser the code runs in. */
 export function device() {
   const idb = new IDBFactory();
+  // tabs of one browser hear each other, but never themselves
+  const tabs = new Set<any>();
+  class Channel {
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    constructor() {
+      tabs.add(this);
+    }
+    postMessage(data: unknown) {
+      if (!tabs.has(this)) throw Object.assign(new Error("Channel is closed"), { name: "InvalidStateError" });
+      for (const tab of tabs) if (tab !== this) setTimeout(() => tabs.has(tab) && tab.onmessage?.({ data }));
+    }
+    close() {
+      tabs.delete(this);
+    }
+  }
   const saved = new Map<string, string>();
   const storage = {
     getItem: (k: string) => saved.get(k) ?? null,
@@ -19,22 +34,31 @@ export function device() {
   return () => {
     globalThis.indexedDB = idb;
     vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("BroadcastChannel", Channel);
   };
 }
 
-let ids = 0;
-export const uuid = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
+/** Folder handles can be saved in Chrome, but the fake ones can't be copied. */
+export function savableHandles() {
+  const real = structuredClone;
+  const isHandle = (v: any) => v?.kind === "directory" && "__folder" in v;
+  vi.stubGlobal("structuredClone", (v: any) => (isHandle(v) ? v : real(v)));
+}
 
-export const chat = (over: Partial<StoredChat> = {}): StoredChat => ({
-  id: uuid(), title: "Kitchen plans", model: "a/b", vaultLabel: "Garden", createdAt: 100, updatedAt: 100,
-  messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "Where is the kettle?" }] }] as any, ...over,
-});
-export const report = (over: Partial<Report> = {}): Report => ({
-  id: uuid(), title: "Pricing over time", question: "How did pricing change?", scope: { kind: "filters", filters: { folder: "Work" } },
-  model: "a/b", vaultId: "v", vaultLabel: "Garden", state: "done",
-  notes: [{ path: "Work/pricing.md", hash: "h", status: "read", findings: [{ path: "Work/pricing.md", claim: "It went up", quote: "we raised it to twelve", line: 4 }] }],
-  droppedQuotes: 0, markdown: "It went up (Work/pricing.md:4).", estimatedCost: 0, cost: 0, createdAt: 100, updatedAt: 100, ...over,
-});
+/** The same folder on a Mac or Windows disk, where capitals and accents don't make another name. */
+export function macDisk(folder: any): any {
+  const same = (name: string) => name.normalize("NFC").toLowerCase();
+  const real = async (name: string) => {
+    for await (const there of folder.keys()) if (same(there) === same(name)) return there;
+    return name;
+  };
+  return {
+    ...folder,
+    getFileHandle: async (name: string, opts: any) => folder.getFileHandle(await real(name), opts),
+    getDirectoryHandle: async (name: string, opts: any) => macDisk(await folder.getDirectoryHandle(await real(name), opts)),
+    removeEntry: async (name: string) => folder.removeEntry(await real(name)),
+  };
+}
 
 type Value = { type: string; value?: any };
 export interface Row { kind: string; id: string; at: number; deleted: number; mark: string | null; data: string | null }

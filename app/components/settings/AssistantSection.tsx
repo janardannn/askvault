@@ -2,6 +2,9 @@
 
 import {
   BEHAVIOR_PRESETS,
+  loadAgentConfig,
+  saveAgentConfig,
+  useAgentConfig,
   UTILITY_PRESETS,
   type AgentConfig,
   type AgentPreset,
@@ -9,23 +12,18 @@ import {
 import { fmtTokens, type CtxUsage } from "@/lib/usage";
 import { fillTone } from "../ContextRing";
 
+/** Builds on what is saved now, which a sync or another tab may just have changed. */
+function change(next: (now: AgentConfig) => Partial<AgentConfig>) {
+  const now = loadAgentConfig();
+  saveAgentConfig({ ...now, ...next(now) });
+}
+
+const toggle = (id: string) =>
+  change(({ presets }) => ({ presets: presets.includes(id) ? presets.filter((p) => p !== id) : [...presets, id] }));
+
 /** How full the current chat is, and how the assistant should behave. */
-export function AssistantSection({
-  usage,
-  config,
-  onChange,
-}: {
-  usage: CtxUsage;
-  config: AgentConfig;
-  onChange: (c: AgentConfig) => void;
-}) {
-  const toggle = (id: string) =>
-    onChange({
-      ...config,
-      presets: config.presets.includes(id)
-        ? config.presets.filter((p) => p !== id)
-        : [...config.presets, id],
-    });
+export function AssistantSection({ usage }: { usage: CtxUsage }) {
+  const config = useAgentConfig();
 
   const { pct, used, budget, window: win } = usage;
 
@@ -84,7 +82,7 @@ export function AssistantSection({
           className="field"
           aria-label="Extra instructions"
           value={config.custom}
-          onChange={(e) => onChange({ ...config, custom: e.target.value })}
+          onChange={(e) => change(() => ({ custom: e.target.value }))}
           placeholder="For example: answer in the same voice as my notes, and group results by month."
           spellCheck={false}
           rows={4}

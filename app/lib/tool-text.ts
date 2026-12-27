@@ -16,9 +16,11 @@ export const isTool = (part: any) => typeof part?.type === "string" && part.type
 export const isRunning = (part: any) => part.state === "input-streaming" || part.state === "input-available";
 
 function limits(input: any): string {
+  // while an answer streams in, a model can send tags as text
+  const tags = [input?.tags].flat().filter(Boolean).map(String);
   const out = [
     input?.folder && `in ${input.folder}`,
-    input?.tags?.length && `tagged ${input.tags.map((t: string) => `#${t.replace(/^#/, "")}`).join(" ")}`,
+    tags.length > 0 && `tagged ${tags.map((t) => `#${t.replace(/^#/, "")}`).join(" ")}`,
     input?.after && `from ${shortDate(input.after)}`,
     input?.before && `up to ${shortDate(input.before)}`,
   ].filter(Boolean);

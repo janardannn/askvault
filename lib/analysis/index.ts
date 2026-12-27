@@ -1,25 +1,24 @@
 /** Thorough mode: keeps track of the runs, and of which tab each one belongs to. */
 
-import { AUTO_FREE, ensureCatalog, findModel, getCatalogState, resolveModel } from "../catalog";
-import { HANDLES_STORE, nextEdit, readState, transact, writeState } from "../db";
+import { ensureCatalog, resolveModel } from "../catalog";
+import { HANDLES_STORE, readState, transact, writeState } from "../db";
 import type { Engine } from "../engine/protocol";
 import { deleteReport, getReport, listReports, updateReport } from "../reports";
 import { openRouterAsk, type Ask } from "./ask";
 import { exportMarkdown } from "./export";
 import { isLocked, lockReport } from "./lock";
-import { findNotes, listAll, planRun } from "./plan";
-import { hashOf, readWhole } from "./read";
-import { progressKey, Run, type Progress } from "./run";
-import type { Analysis, NoteResult, Report, RunPlan } from "./types";
+import { allowedBy, checkAgreed, lookAhead, type Start } from "./next";
+import { estimate, planRun } from "./plan";
+import { freshProgress, progressKey, Run, unread, type Allowance, type Progress } from "./run";
+import type { Analysis, NextRun, Report, RunPlan } from "./types";
 
 const ELSEWHERE = "This report is being worked on in another tab.";
+const GONE = "This report no longer exists.";
 const TITLE_LENGTH = 60;
-
-type Prepare = (run: Run) => Promise<void>;
 
 interface Live {
   run: Run;
-  next: Prepare | null; // what to do once requests from before a pause are in
+  again: boolean; // go on once requests from before a pause are in
   done: Promise<void>;
 }
 
@@ -39,7 +38,7 @@ export function createAnalysis(
 ): Analysis {
   const { engine } = deps;
   const live = new Map<string, Live>();
-  const opening = new Set<string>();
+  const proceeding = new Set<string>(); // taken out again when the user pauses or deletes the report
   const listeners = new Set<(report: Report) => void>();
   // what each plan listed, to tell which notes the user took out before starting
   const listed = new Map<string, string[]>();
@@ -49,54 +48,27 @@ export function createAnalysis(
 
   // ---- running ----
 
-  function launch(report: Report, progress: Progress, release: () => void, prepare: Prepare): Run {
+  function launch({ report, progress, known }: Start, allowed: Allowance | null, release: () => void): Run {
     const run = new Run(report, progress, { engine, ask, wait, onChange: emit });
-    const entry: Live = { run, next: prepare, done: Promise.resolve() };
+    run.known = known;
+    if (allowed) run.allow(allowed);
+    const entry: Live = { run, again: false, done: Promise.resolve() };
     live.set(report.id, entry);
     entry.done = (async () => {
       try {
-        while (entry.next) {
-          const work = entry.next;
-          entry.next = null;
+        do {
+          entry.again = false;
           run.restart();
-          const stop = await run.work(work);
-          if (stop && stop.state !== "removed" && !entry.next)
+          const stop = await run.work();
+          if (stop && stop.state !== "removed" && !entry.again)
             await run.save({ state: stop.state, error: stop.error }).catch(() => {});
-        }
+        } while (entry.again);
       } finally {
         live.delete(report.id);
         release();
       }
     })();
     return run;
-  }
-
-  async function carryOn(id: string, wanted: (report: Report) => boolean, prepare: Prepare): Promise<void> {
-    const current = live.get(id);
-    if (current) {
-      const { report, stop } = current.run;
-      const busy = report.state === "running" && !stop;
-      if (busy || current.next || !wanted(report)) return;
-      current.next = prepare;
-      return void (await current.run.save({ state: "running", error: undefined }));
-    }
-    if (opening.has(id)) return;
-    opening.add(id);
-    try {
-      const seen = await get(id);
-      if (!seen) throw new Error("This report no longer exists.");
-      if (!wanted(seen)) return;
-      await checkVault(seen);
-      // a paused report that is still locked is only waiting for its last answers
-      const release = await lockReport(id, { wait: seen.state !== "running" });
-      if (!release) throw new Error(ELSEWHERE);
-      const report = await getReport(id);
-      if (!report || !wanted(report)) return release();
-      const progress = await readState<Progress>(progressKey(id));
-      launch({ ...report, vaultId: deps.vaultId }, progress ?? freshProgress(report.state !== "done"), release, prepare);
-    } finally {
-      opening.delete(id);
-    }
   }
 
   /** Reports made on another device carry another id for the same vault, so there the name has to do. */
@@ -110,82 +82,23 @@ export function createAnalysis(
       throw new Error(`This report is about the vault "${report.vaultLabel}". Open that vault to continue.`);
   }
 
-  // ---- what each kind of start changes ----
+  const isGoing = ({ run, again }: Live) => again || (run.report.state === "running" && !run.stop);
 
-  const waitingIn = (run: Run) =>
-    run.report.notes
-      .filter((n) => n.status === "waiting")
-      .map((n) => ({ tokens: run.known.get(n.path)?.tokens ?? 0 }));
+  const loadProgress = async (id: string): Promise<Progress> => ({ ...freshProgress(), ...(await readState<Progress>(progressKey(id))) });
 
-  async function lookUpNotes(run: Run) {
-    run.known = new Map((await listAll(engine)).map((n) => [n.path, n]));
-  }
-
-  /** Keeps to the model the user agreed to, unless it can't be used. */
-  async function settleModel(run: Run): Promise<boolean> {
-    await ensureCatalog();
-    const { model } = run.report;
-    const gone = getCatalogState().models.length > 0 && !findModel(model);
-    if (!run.progress.modelRefused && !gone) return false;
-    const chosen = resolveModel(deps.getModel());
+  /** Goes on with a run whose last requests from before the pause are still out. False when it has just ended. */
+  async function goOn(current: Live, agreed: NextRun): Promise<boolean> {
+    const { run } = current;
+    checkAgreed((await lookAhead(deps, run.report, run.progress, "resume", agreed.model)).next, agreed);
+    if (live.get(run.report.id) !== current) return false;
+    if (isGoing(current)) return true;
+    run.report = { ...run.report, model: agreed.model };
     run.progress = { ...run.progress, modelRefused: false };
-    if (chosen === model || chosen === AUTO_FREE) return false;
-    run.report = { ...run.report, model: chosen };
+    const allowed = allowedBy(agreed);
+    if (allowed) run.allow(allowed);
+    current.again = true;
+    await run.save({ state: "running", error: undefined });
     return true;
-  }
-
-  const continuing: Prepare = async (run) => {
-    if (run.progress.recheck) return rereading(run);
-    await lookUpNotes(run);
-    const changed = await settleModel(run);
-    if (changed || !run.progress.limit) run.setLimit(waitingIn(run));
-    await run.save();
-  };
-
-  const retrying: Prepare = async (run) => {
-    await lookUpNotes(run);
-    await settleModel(run);
-    run.report = { ...run.report, notes: run.report.notes.map((n) => (n.status === "failed" ? unread(n.path) : n)) };
-    run.setLimit(waitingIn(run));
-    await run.save();
-  };
-
-  const rereading: Prepare = async (run) => {
-    run.progress = { ...run.progress, recheck: true };
-    await run.save();
-    await engine.sync().catch(() => {});
-    await lookUpNotes(run);
-    await settleModel(run);
-    const { question, scope, notes: before } = run.report;
-    const { leftOut } = run.progress;
-    const { notes: found, unlisted } = await findNotes(engine, question, scope);
-    // a note picked by name that is gone has been deleted; one the index couldn't read hasn't
-    const wanted = [...found, ...(scope.kind === "notes" ? [] : unlisted)].filter((n) => !leftOut.includes(n.path));
-    if (wanted.length === 0) throw new Error("No notes match this report any more. The last version is kept.");
-    const old = new Map(before.map((n) => [n.path, n]));
-    const notes: NoteResult[] = [];
-    for (const { path } of wanted) {
-      const last = old.get(path);
-      const same = last?.status === "read" && (await stillSays(run, path, last.hash));
-      if (run.stop) return;
-      notes.push(same ? last : unread(path));
-    }
-    const changed = notes.length !== before.length || notes.some((n) => n.status === "waiting");
-    run.progress = { ...run.progress, stale: run.progress.stale || changed, recheck: false };
-    run.report = { ...run.report, notes };
-    run.setLimit(waitingIn(run));
-    await run.save();
-  };
-
-  /** A note that can't be read counts as changed, so that reading it reports why. */
-  async function stillSays(run: Run, path: string, hash: string): Promise<boolean> {
-    try {
-      return (await hashOf(await readWhole(engine, path))) === hash;
-    } catch (err) {
-      // without the folder nothing is known to have changed, so keep everything
-      if (await run.vaultLost(err)) throw err;
-      return false;
-    }
   }
 
   // ---- reports ----
@@ -228,6 +141,7 @@ export function createAnalysis(
         vaultLabel: deps.vaultLabel,
         state: "running",
         notes: paths.map(unread),
+        unsure: plan.unsure,
         droppedQuotes: 0,
         markdown: "",
         estimatedCost: plan.estimatedCost,
@@ -238,30 +152,79 @@ export function createAnalysis(
       const release = await lockReport(report.id);
       if (!release) throw new Error(ELSEWHERE);
       const leftOut = (listed.get(planKey(plan)) ?? []).filter((p) => !paths.includes(p));
-      const run = launch(report, { ...freshProgress(true), leftOut }, release, async (run) => {
-        run.known = new Map(plan.notes.map((n) => [n.path, n]));
-        run.setLimit(plan.notes, plan.estimatedCost);
-        await run.save();
-      });
+      const known = new Map(plan.notes.map((n) => [n.path, n]));
+      // taking notes out of the plan lowers the limit too, whatever the plan still says
+      const work = estimate(plan.notes, plan.model, plan.question);
+      const prices = [work.cost, plan.estimatedCost].filter((c) => c !== null);
+      const cost = prices.length ? Math.min(...prices) : null;
+      const run = launch({ report, progress: { ...freshProgress(), leftOut }, known }, { cost, tokens: work.tokens }, release);
       await run.saving;
       return report.id;
     },
 
     async pause(id) {
+      proceeding.delete(id);
       const mine = live.get(id);
       if (!mine) {
         const report = await get(id);
         if (report?.state === "running") throw new Error(ELSEWHERE);
         return;
       }
-      mine.next = null;
+      mine.again = false;
       mine.run.halt({ state: "paused" });
       await mine.run.save({ state: mine.run.stop!.state === "over-budget" ? "over-budget" : "paused" });
     },
 
-    resume: (id) => carryOn(id, (r) => r.state !== "done", continuing),
-    retryFailed: (id) => carryOn(id, (r) => r.notes.some((n) => n.status === "failed"), retrying),
-    rerun: (id) => carryOn(id, () => true, rereading),
+    async preview(id, step) {
+      const report = await get(id);
+      if (!report) throw new Error(GONE);
+      await checkVault(report);
+      const mine = live.get(id);
+      if (!mine && report.state === "running") throw new Error(ELSEWHERE);
+      return (await lookAhead(deps, report, mine?.run.progress ?? (await loadProgress(id)), step)).next;
+    },
+
+    async proceed(id, agreed) {
+      if (proceeding.has(id)) return;
+      proceeding.add(id);
+      try {
+        const mine = live.get(id);
+        if (mine && isGoing(mine)) return;
+        const ended = mine && ["done", "failed"].includes(mine.run.report.state);
+        if (mine && agreed.step === "resume" && !ended) {
+          if (await goOn(mine, agreed)) return;
+        } else await mine?.done;
+
+        const seen = await get(id);
+        if (!seen) throw new Error(GONE);
+        await checkVault(seen);
+        // a paused report that is still locked is only waiting for its last answers
+        const release = await lockReport(id, { wait: seen.state !== "running" });
+        if (!release) throw new Error(ELSEWHERE);
+        try {
+          const report = await getReport(id);
+          if (!report) throw new Error(GONE);
+          const outlook = await lookAhead(deps, report, await loadProgress(id), agreed.step, agreed.model);
+          checkAgreed(outlook.next, agreed);
+          // it may have been paused or deleted while this was worked out
+          if (outlook.idle || !proceeding.has(id)) return release();
+          launch(
+            {
+              known: outlook.known,
+              report: { ...outlook.report, model: outlook.next.model, vaultId: deps.vaultId },
+              progress: { ...outlook.progress, modelRefused: false },
+            },
+            allowedBy(agreed),
+            release,
+          );
+        } catch (err) {
+          release();
+          throw err;
+        }
+      } finally {
+        proceeding.delete(id);
+      }
+    },
 
     async list() {
       const reports = await Promise.all((await listReports()).map(settle));
@@ -279,9 +242,10 @@ export function createAnalysis(
     },
 
     async remove(id) {
+      proceeding.delete(id);
       const mine = live.get(id);
       if (mine) {
-        mine.next = null;
+        mine.again = false;
         mine.run.drop();
         await mine.done;
       }
@@ -305,14 +269,3 @@ function titleFor(question: string): string {
   const letters = [...question.replace(/\s+/g, " ")];
   return letters.length > TITLE_LENGTH ? `${letters.slice(0, TITLE_LENGTH).join("")}…` : letters.join("");
 }
-
-const unread = (path: string): NoteResult => ({ path, hash: "", status: "waiting", findings: [] });
-
-const freshProgress = (stale: boolean): Progress => ({
-  limit: null,
-  tokens: 0,
-  leftOut: [],
-  stale,
-  modelRefused: false,
-  recheck: false,
-});

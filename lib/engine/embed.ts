@@ -34,9 +34,12 @@ const aborted = (signal?: AbortSignal) =>
 /** One vector per text, in the same order. Retries when the service is busy or briefly down. */
 export async function embedBatch(cfg: EmbedConfig, texts: string[], opts: EmbedOptions = {}): Promise<number[][]> {
   const { tries = TRIES, wait = pause, timeout = TIMEOUT } = opts;
+  // sent as it is, an empty list could be read as "any company"
+  if (!cfg.providers.length)
+    throw new EngineError(`Nothing was sent, because you haven't agreed to a company for search by meaning. Choose one in Settings. ${WORKS}`, "provider");
   for (let attempt = 1; ; attempt++) {
     opts.signal?.throwIfAborted();
-    let problem: string;
+    let failure: EngineError;
     try {
       const res = await fetch(URL, {
         method: "POST",
@@ -45,7 +48,7 @@ export async function embedBatch(cfg: EmbedConfig, texts: string[], opts: EmbedO
           model: cfg.model,
           input: texts,
           encoding_format: "float",
-          provider: { data_collection: cfg.allowTraining ? "allow" : "deny" },
+          provider: { only: cfg.providers, data_collection: cfg.allowTraining ? "allow" : "deny" },
         }),
         signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(opts.signal ? [opts.signal] : [])]),
       });
@@ -54,15 +57,14 @@ export async function embedBatch(cfg: EmbedConfig, texts: string[], opts: EmbedO
       if (res.ok && vectors) return vectors;
       const status = res.ok ? Number(body?.error?.code) || 502 : res.status;
       const message = String(body?.error?.message ?? "");
-      if (status < 500 && status !== 429 && status !== 408) throw refusal(cfg.model, status, message);
-      problem = status === 429 ? "OpenRouter is busy" : "The embedding service is having problems";
+      if (status < 500 && status !== 429 && status !== 408) throw refusal(cfg, status, message);
+      failure = status < 500 ? paused("OpenRouter is busy", "network") : paused(unavailable(cfg), "provider");
     } catch (err) {
       opts.signal?.throwIfAborted();
       if (err instanceof EngineError) throw err;
-      problem = "Couldn't reach OpenRouter";
+      failure = paused("Couldn't reach OpenRouter", "network");
     }
-    if (attempt >= tries)
-      throw new EngineError(`${problem}, so search by meaning is paused. It carries on at the next update. Keyword search still works.`);
+    if (attempt >= tries) throw failure;
     opts.signal?.throwIfAborted();
     await Promise.race([wait(1000 * 2 ** (attempt - 1)), aborted(opts.signal)]);
   }
@@ -78,18 +80,41 @@ function readVectors(body: unknown, expected: number): number[][] | null {
   return out.length === expected && !out.includes(undefined as never) ? out : null;
 }
 
-function refusal(model: string, status: number, message: string): EngineError {
-  const works = "Keyword search still works.";
+const WORKS = "Search by words still works.";
+const unavailable = ({ model, providers }: EmbedConfig) => `${model} isn't available from ${providers.join(" or ")} right now`;
+
+const paused = (why: string, problem: "network" | "provider") =>
+  new EngineError(`${why}, so search by meaning is paused. It carries on at the next update. ${WORKS}`, problem);
+
+function refusal(cfg: EmbedConfig, status: number, message: string): EngineError {
+  const { model } = cfg;
   if (/data policy|data_collection|privacy/i.test(message))
     return new EngineError(
-      `${model} has no provider that promises not to train on your notes, so they weren't sent. Choose another embedding model, or allow training in Settings. ${works}`,
+      `For ${model}, ${cfg.providers.join(" or ")} doesn't promise not to train on your notes, so they weren't sent. Choose another model for search by meaning, or allow training in Settings. ${WORKS}`,
+      "provider",
     );
-  if (status === 401) return new EngineError(`OpenRouter rejected your key, so search by meaning stopped. Replace the key in Settings. ${works}`);
+  if (status === 401)
+    return new EngineError(
+      `OpenRouter rejected your key, so search by meaning stopped and questions can't be answered. Replace the key in Settings. ${WORKS}`,
+      "key",
+    );
   if (status === 402)
-    return new EngineError(`Your OpenRouter credit has run out, so search by meaning stopped. Add credit at openrouter.ai/credits. ${works}`);
-  if (status === 404) return new EngineError(`${model} isn't available for search by meaning. Choose another embedding model in Settings. ${works}`);
-  const detail = `${model} refused the request, so search by meaning stopped${message ? `: ${message}` : ""}. Choose another embedding model in Settings. ${works}`;
-  return status === 403 ? new EngineError(detail) : new RefusedInput(detail);
+    return new EngineError(
+      `Your OpenRouter credit has run out, so search by meaning stopped. Answers from paid models need credit too. Add some at openrouter.ai/credits. ${WORKS}`,
+      "credit",
+    );
+  if (status === 403 && /limit/i.test(message))
+    return new EngineError(
+      `Your OpenRouter key has reached its spending limit, so search by meaning stopped. Answers from paid models need it too. Raise the limit at openrouter.ai/settings/keys. ${WORKS}`,
+      "credit",
+    );
+  if (status === 404)
+    return new EngineError(
+      `${unavailable(cfg)}, so search by meaning stopped. Your notes weren't sent to any other company. Choose another model in Settings. ${WORKS}`,
+      "provider",
+    );
+  const detail = `${model} refused the request, so search by meaning stopped${message ? `: ${message}` : ""}. Choose another model for search by meaning in Settings. ${WORKS}`;
+  return new (status === 403 ? EngineError : RefusedInput)(detail, "provider");
 }
 
 /**

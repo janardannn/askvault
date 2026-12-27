@@ -44,7 +44,7 @@ export function AboutContent() {
           <li>
             <strong>Bring your own key.</strong> Your OpenRouter key is encrypted in
             the browser with a passphrase and stored locally; it only leaves to call
-            the model directly.
+            OpenRouter directly.
           </li>
           <li>
             <strong>Your vault, read-only.</strong> You pick a folder with the
@@ -57,10 +57,11 @@ export function AboutContent() {
           </li>
           <li>
             <strong>You decide what is sent.</strong> To answer, the parts of your
-            notes the model needs go straight to the model you chose. A thorough
-            analysis sends the notes you picked in full, after showing you the list
-            and the price. Search by meaning is off until you agree to send every
-            note once to a company you choose. None of it comes to me.
+            notes the model needs go through OpenRouter, which picks the company that
+            runs the model you chose. A thorough analysis sends the notes you picked
+            in full, after showing you the list and the price. Search by meaning is
+            off until you agree to send every note once to the companies it names,
+            and no others get them. None of it comes to me.
           </li>
           <li>
             <strong>Your chats are yours.</strong> Chats and reports stay in this

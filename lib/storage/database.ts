@@ -78,8 +78,11 @@ export async function join(cfg: DatabaseConfig, passphrase: string, ownKey?: str
 /** Only replaces the lock on this very key. */
 export async function relock(cfg: DatabaseConfig, key: string, locked: EncryptedBlob, signal?: AbortSignal): Promise<void> {
   const mark = await (await openBox(key)).mark(KEY_NAME);
-  await query(cfg, [{ sql: RELOCK, args: [JSON.stringify(locked), Date.now(), mark] }], signal);
+  const [done] = await execute(cfg, [{ sql: RELOCK, args: [JSON.stringify(locked), Date.now(), mark] }], signal);
+  if ("error" in done) throw failure(done.error);
 }
+
+const failure = (error: string) => new DatabaseError(isMissingTable(error) ? GONE : whyFailed(error));
 
 export async function erase(cfg: DatabaseConfig): Promise<void> {
   await query(cfg, [{ sql: `DROP TABLE IF EXISTS ${TABLE}` }]);
@@ -94,9 +97,11 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
   // an edit always changes the time, so each version is marked once
   const marks = new Map<string, string>();
 
+  /** Only the user's own devices can make one, for a deletion as well as for contents. */
   async function markOf(record: SyncRecord): Promise<string> {
-    const name = about(record);
-    const mark = marks.get(name) ?? (await (await (box ??= openBox(key))).mark(`${name}\n${canonical(record.data)}`));
+    const gone = record.data === null;
+    const name = gone ? `${about(record)}\ndeleted` : about(record);
+    const mark = marks.get(name) ?? (await (await (box ??= openBox(key))).mark(gone ? name : `${name}\n${canonical(record.data)}`));
     marks.set(name, mark);
     return mark;
   }
@@ -139,7 +144,7 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
 
     async read(local) {
       const [keys, list] = await execute(cfg, [{ sql: KEY }, { sql: LIST }], signal);
-      for (const o of [keys, list]) if ("error" in o) throw new DatabaseError(isMissingTable(o.error) ? GONE : whyFailed(o.error));
+      for (const o of [keys, list]) if ("error" in o) throw failure(o.error);
       const [found] = (keys as { rows: unknown[][] }).rows;
       if (!found) throw new DatabaseError(GONE);
       if (found[0] !== (await (await (box ??= openBox(key))).mark(KEY_NAME)))
@@ -148,13 +153,16 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
       const mine = new Map(local.map((r) => [keyOf(r), r]));
       const records: SyncRecord[] = [];
       const wanted: Row[] = [];
+      const forged: string[] = [];
       for (const cells of (list as { rows: unknown[][] }).rows) {
         const [kind, id, at, deleted, mark, size] = cells as [SyncRecord["kind"], string, number, number, string | null, number | null];
         const row = { kind, id, at, size: size ?? 0 };
         const own = mine.get(keyOf(row));
         if (deleted) {
           const gone = { kind, id, at, data: null };
-          if (kind !== "preferences" && isSound(gone)) records.push(gone);
+          const outdated = own !== undefined && own.at > at; // so it can't do anything, and is replaced
+          if (outdated || (isSound(gone) && (await markOf(gone)) === mark)) records.push(gone);
+          else forged.push(keyOf(row));
         } else if (own && (own.at > at || (own.at === at && own.data !== null && (await markOf(own)) === mark)))
           // already here, or older than what is here: either way its contents don't matter
           records.push({ kind, id, at, data: own.at > at ? "older" : own.data });
@@ -162,7 +170,7 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
         else wanted.push(row);
       }
       const loaded = await load(wanted);
-      return { records: [...records, ...loaded.records], unreadable: loaded.unreadable };
+      return { records: [...records, ...loaded.records], unreadable: loaded.unreadable, forged };
     },
 
     async write(records) {
@@ -170,8 +178,8 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
       const statements: { key: string; statement: Statement }[] = [];
       for (const r of records) {
         const { kind, id, at, data } = r;
-        const contents = data === null ? [1, null, null] : [0, await markOf(r), await (await (box ??= openBox(key))).seal(data, about(r))];
-        statements.push({ key: keyOf(r), statement: { sql: SAVE, args: [kind, id, at, ...(contents as [number, string | null, string | null])] } });
+        const sealed = data === null ? null : await (await (box ??= openBox(key))).seal(data, about(r));
+        statements.push({ key: keyOf(r), statement: { sql: SAVE, args: [kind, id, at, data === null ? 1 : 0, await markOf(r), sealed] } });
       }
       for (const batch of batches(statements, (s) => String(s.statement.args![5] ?? "").length)) {
         const done = await send(batch.map((s) => s.statement));

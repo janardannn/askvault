@@ -7,18 +7,34 @@ export interface RawFinding {
 
 const MAX_CLAIM = 600;
 
-/** Null when there is no usable answer. An empty list means nothing was relevant. */
+/** Some models think out loud first, and one that is cut off may never get to the answer. */
+export const withoutThinking = (text: string) => text.replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, "").trim();
+
+/**
+ * Null when there is no usable answer. An empty list means nothing was relevant,
+ * so it has to be the answer itself: a "[ ]" in a quote is only a checkbox.
+ */
 export function parseFindings(text: string): RawFinding[] | null {
-  const answer = text.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "");
-  let from = 0;
-  for (;;) {
-    const start = answer.slice(from).search(/[[{]/);
-    if (start < 0) return null;
-    from += start;
+  const said = withoutThinking(text);
+  const answer = /^```\w*\s*([\s\S]*?)\s*```$/.exec(said)?.[1] ?? said;
+  let nothing = false;
+  let broken = false;
+  for (let from = 0; ; from++) {
+    const next = answer.slice(from).search(/[[{]/);
+    if (next < 0) return nothing && !broken ? [] : null;
+    from += next;
     const end = closingAt(answer, from);
-    const found = end < 0 ? null : toFindings(parseLoosely(answer.slice(from, end + 1)));
-    if (found) return found;
-    from += 1;
+    const value = end < 0 ? null : parseLoosely(answer.slice(from, end + 1));
+    if (value === null) {
+      // findings may be lost in there, so no empty list can speak for the answer any more
+      broken ||= /^(?:\{\s*"|\[\s*[{"])/.test(answer.slice(from));
+      continue;
+    }
+    const found = toFindings(value);
+    if (!found) continue;
+    if (found.length) return found;
+    nothing ||= !Array.isArray(value) || end - from === answer.length - 1;
+    from = end;
   }
 }
 

@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadText, safeName } from "@/app/lib/download";
 import { fileName, folderOf, money, plural, shortDate } from "@/app/lib/format";
-import type { Report } from "@/lib/analysis/types";
+import type { NextRun, NextStep, Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
 import { useActions } from "@/lib/use-actions";
 import type { Library } from "@/lib/use-library";
@@ -11,16 +11,19 @@ import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Markdown } from "../chat/Markdown";
 import { LocateContext } from "../chat/NoteLinks";
+import { ResultLine, type Result } from "../settings/parts";
 import { ConfirmButton, CopyButton, Empty } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
+import { Agree } from "./Agree";
 import { isAbout } from "./ReportState";
 import { Coverage, Progress } from "./RunStatus";
 
 type Tab = "report" | "findings" | "notes";
 
 export function ReportView({ report, library }: { report: Report; library: Library }) {
-  const { workspace, act, problem } = useReportActions();
+  const workspace = useWorkspace();
+  const { busy, asking, result, act, take, agree, decline } = useNextStep(report.id);
   const { newAnalysis } = useActions();
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
@@ -65,7 +68,7 @@ export function ReportView({ report, library }: { report: Report; library: Libra
             )}
             {report.question !== report.title && <p className="report-question">{report.question}</p>}
             <p className="report-facts">
-              {shortDate(report.createdAt)}, {labelFor(report.model)}, {report.cost ? `cost ${money(report.cost)}` : "no cost so far"}
+              {shortDate(report.createdAt)}, {labelFor(report.model)}, {report.cost ? `cost ${money(report.cost)}` : report.state === "done" ? "free" : "no cost so far"}
             </p>
             <div className="report-actions">
               {report.markdown && (
@@ -80,10 +83,10 @@ export function ReportView({ report, library }: { report: Report; library: Libra
               )}
               {report.markdown && <CopyButton text={workspace.analysis.exportMarkdown(report)} label="Copy text" />}
               {report.state === "done" && here && (
-                <ConfirmButton confirm="Yes, run again" onConfirm={() => act(workspace.analysis.rerun(report.id))}>
+                <button type="button" className="ghost-sm" disabled={busy} onClick={() => take("rerun")}>
                   <Icon name="retry" size={14} />
                   Run again
-                </ConfirmButton>
+                </button>
               )}
               <button type="button" className="ghost-sm" onClick={() => setNaming(report.title)}>
                 <Icon name="pencil" size={14} />
@@ -100,22 +103,20 @@ export function ReportView({ report, library }: { report: Report; library: Libra
                 Delete
               </ConfirmButton>
             </div>
-            {report.state === "done" && here && <p className="side-note">Running it again only reads notes that have changed since.</p>}
+            {report.state === "done" && here && <p className="side-note">Running it again only reads notes that have changed since. You see what it costs first.</p>}
             {!here && <p className="side-note">This report is about another vault, {report.vaultLabel}. Open that vault to follow its links or run it again.</p>}
           </header>
 
-          {problem && (
-            <p className="set-result bad" role="alert">
-              {problem}
-            </p>
-          )}
+          <ResultLine result={result} />
+          {asking && <Agree next={asking} model={report.model} onYes={agree} onNo={decline} />}
           {report.state === "done" ? (
-            <Coverage report={report} onRetry={here ? () => act(workspace.analysis.retryFailed(report.id)) : undefined} />
+            <Coverage report={report} busy={busy} onRetry={here ? () => take("retry") : undefined} />
           ) : (
             <Progress
               report={report}
-              onPause={() => act(workspace.analysis.pause(report.id))}
-              onResume={here ? () => act(workspace.analysis.resume(report.id)) : undefined}
+              busy={busy}
+              onPause={() => act(() => workspace.analysis.pause(report.id))}
+              onResume={here ? () => take("resume") : undefined}
             />
           )}
 
@@ -151,14 +152,51 @@ export function ReportView({ report, library }: { report: Report; library: Libra
   );
 }
 
-function useReportActions() {
-  const workspace = useWorkspace();
-  const [problem, setProblem] = useState<string | null>(null);
-  const act = (work: Promise<unknown>) => {
-    setProblem(null);
-    work.catch((err) => setProblem(err instanceof Error ? err.message : "That didn’t work. Try again."));
+/** Continue, try again and run again. Anything that wasn't agreed to yet is shown first. */
+function useNextStep(id: string) {
+  const { analysis, engine } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<NextRun | null>(null);
+  const [result, setResult] = useState<Result>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  // back to the button that asked, once it can be pressed again
+  useEffect(() => {
+    if (!asking) opener.current?.focus();
+  }, [asking]);
+
+  async function act(work: () => Promise<unknown>) {
+    setResult(null);
+    try {
+      await work();
+    } catch (err) {
+      setResult({ ok: false, text: err instanceof Error ? err.message : "That didn’t work. Try again." });
+    }
+  }
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    await act(work);
+    setBusy(false);
+  }
+  const take = (step: NextStep) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setAsking(null);
+    return run(async () => {
+      // notes edited a moment ago count too; without the folder, the preview says what is wrong
+      if (step === "rerun") await engine.sync().catch(() => {});
+      const next = await analysis.preview(id, step);
+      if (next.needsYes) return setAsking(next);
+      await analysis.proceed(id, next);
+      if (step === "rerun" && !next.notes && !next.tokens) setResult({ ok: true, text: "None of its notes have changed, so there was nothing to read again." });
+    });
   };
-  return { workspace, act, problem };
+  // whatever comes of it, this offer is used up: the next one is worked out afresh
+  const agree = () => {
+    const agreed = asking!;
+    setAsking(null);
+    return run(() => analysis.proceed(id, agreed));
+  };
+  const decline = () => setAsking(null);
+  return { busy: busy || !!asking, asking, result, act, take, agree, decline };
 }
 
 const SHOWN = 150;

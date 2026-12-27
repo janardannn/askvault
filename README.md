@@ -1,55 +1,82 @@
 # askvault
 
-A tiny app that lets you find notes in your Obsidian vault by chatting in plain
-language — powered by an [OpenRouter](https://openrouter.ai) model of your choice.
+Ask your Obsidian vault questions in plain language, and see exactly which notes
+the answer came from. askvault is a website for Chrome. It uses your own
+[OpenRouter](https://openrouter.ai) key and a model of your choice.
 
-**It runs entirely in your browser. There is no server.** Your notes are read
-locally by the browser and sent only to the model you pick (OpenRouter), using
-your own key. Nothing — not your notes, not your key — ever passes through any
-server of ours, because there isn't one. The deployed app is just static files.
+**There is no server.** The site is a set of static files. Your vault is read,
+indexed and searched inside your browser.
 
-## Guarantees
+## What it does
 
-- **Read-only.** The browser requests `read` permission on your vault folder and
-  the code only ever reads (`getFile`, never `createWritable`). There is no
-  write/append/rename/delete path anywhere, and the model is given exactly three
-  tools: `search_vault`, `list_notes`, `read_note`.
-- **Scoped to one folder.** You pick your vault with the browser's folder picker;
-  the app can only ever see inside that folder.
-- **BYOK, encrypted locally.** You bring your own OpenRouter key. It's encrypted
-  with a passphrase (Web Crypto: PBKDF2 → AES-GCM) and stored in `localStorage`.
-  The passphrase is never stored; entering it is how you unlock. The key only
-  ever leaves your browser to call OpenRouter directly.
-- **Notes reach exactly one third party:** the model you chose. Never us.
+- **Ask.** Finds the right sections of your notes, answers, and opens each source
+  at the lines it used. Limit a question to folders, tags or dates.
+- **Thorough.** Reads every note you choose instead of the best few, then writes a
+  report. You see the list of notes and the price before anything is sent. Quotes
+  are checked against the notes, and the report says what couldn't be read.
+- **Search by words**, always on and always local. **Search by meaning**, off until
+  you agree to it, also finds notes that say the same thing in other words.
+- **Models stay current.** The list comes live from OpenRouter. "Best free" follows
+  the most used free model that is working, and tells you when it changes.
+- **Copies you own.** Chats and reports live in your browser. You can also save them
+  to a folder, or to your own Turso database.
 
-## Requirements
+## What leaves your browser
 
-A Chromium-based browser (**Chrome, Edge, Brave, or Arc**) — the
-[File System Access API](https://developer.mozilla.org/docs/Web/API/File_System_API)
-is not available in Safari or Firefox.
+| What | Goes to | When |
+|---|---|---|
+| Your question, the chat so far, and the parts of notes the answer needs | The chosen model, through OpenRouter | When you ask |
+| Every note you selected, in full | The chosen model, through OpenRouter | When you start a thorough analysis |
+| Every note once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
+| Chats, reports and assistant preferences, encrypted first | Your own Turso database | Only if you connect one |
+| Your OpenRouter key | OpenRouter | With each of the requests to it |
 
-## Run it
+Nothing is sent to the people who made askvault. By default, requests that carry
+your notes only go to providers that promise not to train on them.
+
+## What it can't do
+
+- **Change your notes.** Chrome is asked for read access only, and no code can write
+  to the vault. If you choose a folder for copies, askvault writes only there, and it
+  refuses the vault, any folder inside it, and any folder that contains it.
+- **See anything outside the folder you pick,** or inside folders you leave out.
+- **Recover your passphrase.** It encrypts your key and database token in this
+  browser, and is never stored.
+
+Two things are not encrypted: the search index in Chrome's storage, which holds the
+text of your notes, and copies saved to a folder. Anyone who can use your computer
+account can read them, as they can your vault.
+
+## Use it
+
+You need Chrome on a computer. Safari and Firefox don't let websites read a folder.
+
+1. Enter your OpenRouter key and choose a passphrase.
+2. Choose your vault folder and allow read access.
+3. Ask something. Next time, only the passphrase is needed.
+
+One tab at a time holds a vault's index. A second tab offers to take over.
+
+## Work on it
 
 ```bash
 npm install
-npm run dev
+npm run dev        # http://localhost:3000
+npm test           # unit and interface tests
+npm run typecheck
+npm run build      # a static site
+npm run eval       # search quality on a made-up vault
 ```
 
-Open http://localhost:3000, then:
+`npm run eval` compares the old search, search by words, and both kinds together.
+The last one needs `OPENROUTER_API_KEY` in `.env.local`, which git ignores.
 
-1. Enter your OpenRouter key + a passphrase, and pick a model
-   (default: `google/gemini-2.0-flash-exp:free` — any tool-capable model works).
-2. Choose your Obsidian vault folder and grant read access.
-3. Ask away. Next time, just enter your passphrase and re-confirm folder access.
-
-## How it works
-
-- `app/page.tsx` — unlock / setup / vault-pick flow.
-- `app/components/Chat.tsx` — chat UI; runs the agent in-browser via the AI SDK's
-  `DirectChatTransport` (no API endpoint).
-- `lib/agent.ts` — `ToolLoopAgent` + OpenRouter, with the read-only tools.
-- `lib/vault-browser.ts` — reads notes from the picked folder handle (read-only).
-- `lib/crypto.ts` — encrypts/decrypts your key with your passphrase.
-- `lib/store.ts` — localStorage (encrypted key) + IndexedDB (folder handle).
-
-There are intentionally no API routes. `npm run build` produces a fully static app.
+| Where | What |
+|---|---|
+| `app/` | The interface: chat, thorough mode, settings, side panels |
+| `lib/engine/` | The search engine, in a web worker: reading, indexing, searching |
+| `lib/analysis/` | Thorough mode: planning, reading, checking quotes, writing the report |
+| `lib/storage/` | Copies in a folder or database. The only code that writes files |
+| `lib/agent.ts` | What the model is told, and the five tools it can use |
+| `lib/catalog.ts` | The live model list and the best free pick |
+| `docs/superpowers/` | The design and the build plan |

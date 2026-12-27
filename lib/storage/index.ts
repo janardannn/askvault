@@ -3,11 +3,12 @@
 import { encryptSecret, type EncryptedBlob } from "../crypto";
 import { onLocalChange, readState, writeState } from "../db";
 import { unlockSecrets, updateSecrets, type Secrets } from "../secrets";
-import { databaseMirror, erase, inspect, join, relock } from "./database";
-import { folderMirror, vaultOverlap } from "./folder";
+import { erase, inspect, join, relock } from "./database";
+import { vaultOverlap } from "./folder";
 import { applyLocal, readLocal } from "./local";
-import { keyOf, syncRecords, type Mirror, type SyncRecord } from "./sync";
-import { DatabaseError, databaseName, type DatabaseConfig } from "./turso";
+import { databasePlace, explainDatabase, folderPlace, leftOut, Refused, type FolderPlace, type Place } from "./places";
+import { keyOf, syncRecords, type SyncRecord } from "./sync";
+import type { DatabaseConfig } from "./turso";
 import type { PlaceStatus, Storage, StorageStatus } from "./types";
 
 const FOLDER = "data-folder";
@@ -15,23 +16,7 @@ const FOLDER = "data-folder";
 const RELOCK = "relock";
 const LAST_SYNC = { folder: "last-sync-folder", database: "last-sync-database" };
 const PAUSE = 1500; // gathers changes that come close together
-
-interface Place {
-  kind: keyof typeof LAST_SYNC;
-  status: PlaceStatus;
-  mirror: Mirror;
-  /** Throws when the place can't be used right now. */
-  prepare(): Promise<void>;
-  explain(err: unknown): Pick<PlaceStatus, "state" | "message">;
-}
-interface FolderPlace extends Place {
-  handle: FileSystemDirectoryHandle;
-}
-interface DatabasePlace extends Place {
-  cfg: DatabaseConfig;
-  key: string;
-  stop(): void;
-}
+const TABS = "askvault-storage"; // tells other tabs which of the two places changed
 
 export function createStorage({
   vault,
@@ -43,7 +28,7 @@ export function createStorage({
   const listeners = new Set<(s: StorageStatus) => void>();
   const incoming = new Set<() => void>();
   let folder: FolderPlace | null = null;
-  let database = databaseIn(getSecrets());
+  let database = databasePlace(getSecrets(), deliverLock);
   let running: Promise<void> | null = null;
   let again = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,68 +37,96 @@ export function createStorage({
   const status = (): StorageStatus => ({ folder: folder?.status ?? null, database: database?.status ?? null });
   const changed = () => listeners.forEach((l) => l(status()));
   function show(place: Place, next: Partial<PlaceStatus>) {
+    if (place.signal.aborted) return;
     place.status = { ...place.status, ...next };
     changed();
   }
 
-  const loaded = (async () => {
-    const [handle, folderSync, databaseSync] = await Promise.all([
-      readState<FileSystemDirectoryHandle>(FOLDER),
-      readState<number>(LAST_SYNC.folder),
-      readState<number>(LAST_SYNC.database),
-    ]);
-    if (closed) return;
-    if (handle) folder = folderPlace(vault, handle, folderSync ?? null);
-    if (database) show(database, { lastSync: databaseSync ?? null });
+  /** The folder that was chosen last, in this tab or another. */
+  async function openFolder() {
+    const [handle, lastSync] = await Promise.all([readState<FileSystemDirectoryHandle>(FOLDER), readState<number>(LAST_SYNC.folder)]);
+    if (!closed) useFolder(handle ? folderPlace(vault, handle, lastSync ?? null) : null);
+  }
+  function useFolder(next: FolderPlace | null) {
+    folder?.stop();
+    folder = next;
     changed();
+  }
+  function useDatabase(next: Place | null) {
+    database?.stop();
+    database = next;
+    changed();
+  }
+
+  const loaded = (async () => {
+    await openFolder();
+    const lastSync = await readState<number>(LAST_SYNC.database);
+    if (database) show(database, { lastSync: lastSync ?? null });
   })().catch(() => {}); // without the browser's own storage there is nothing to copy
+
+  const tabs = new BroadcastChannel(TABS);
+  const tell = (kind: Place["kind"]) => !closed && tabs.postMessage(kind);
+  tabs.onmessage = ({ data }: MessageEvent<Place["kind"]>) => {
+    if (data === "folder") void openFolder().catch(() => {});
+    // a new address or token can only be read with the passphrase, so it is used from the next visit
+    else useDatabase(null);
+  };
 
   // ---- syncing --------------------------------------------------------------
 
   /** Resolves with how many records it brought in. */
   async function sync(place: Place): Promise<number> {
-    const inUse = () => !closed && (place === folder || place === database);
+    const { signal, mirror } = place;
     let applied = 0;
     try {
       await place.prepare();
-      if (!inUse()) return applied;
       show(place, { state: "syncing" });
-      const { records, held, unsound } = await readLocal();
-      const local = records.filter((r) => place.mirror.kinds.has(r.kind));
-      const theirs = await place.mirror.read(local);
-      const leave = new Set([...held, ...theirs.unreadable]);
+      const { records, held, unsound } = await ownStorage(readLocal());
+      const local = records.filter((r) => mirror.kinds.has(r.kind));
+      const { records: theirs, unreadable, forged = [] } = await mirror.read(local);
+      const leave = new Set([...held, ...unreadable, ...forged]);
       const movable = (r: SyncRecord) => !leave.has(keyOf(r));
-      const { toLocal, toMirror } = syncRecords(local.filter(movable), theirs.records.filter(movable));
-      if (!inUse()) return applied;
-      applied = await applyLocal(toLocal);
-      if (applied) incoming.forEach((cb) => cb());
-      if (!inUse()) return applied;
-      const failed = await place.mirror.write(toMirror);
+      const { toLocal, toMirror } = syncRecords(local.filter(movable), theirs.filter(movable));
+      try {
+        for (const record of toLocal) {
+          signal.throwIfAborted();
+          if (await ownStorage(applyLocal(record))) applied++;
+        }
+      } finally {
+        if (applied) incoming.forEach((cb) => cb());
+      }
+      signal.throwIfAborted();
+      const failed = await mirror.write(toMirror);
+      signal.throwIfAborted();
       const lastSync = Date.now();
-      if (inUse()) await writeState(LAST_SYNC[place.kind], lastSync);
-      show(place, { state: "ready", lastSync, message: leftOut(theirs.unreadable.length, failed.length + unsound) });
+      await writeState(LAST_SYNC[place.kind], lastSync).catch(() => {}); // only shown, so no reason to fail
+      const message = leftOut({ unread: unreadable.length, unsaved: failed.length + unsound, forged: forged.length });
+      show(place, { state: "ready", lastSync, message });
     } catch (err) {
-      show(place, place.explain(err));
+      show(place, err instanceof Refused ? { state: "error", message: err.message } : place.explain(err));
     }
     return applied;
   }
 
   async function syncAll() {
     await loaded;
-    do {
-      again = false;
-      clearTimeout(timer);
-      timer = undefined;
-      // the database goes first, so what it brings in reaches the folder too
-      if (database) await sync(database);
-      if (folder && (await sync(folder)) && database) again = true;
-    } while (again && !closed);
+    try {
+      do {
+        again = false;
+        clearTimeout(timer);
+        timer = undefined;
+        // the database goes first, so what it brings in reaches the folder too
+        if (database) await sync(database);
+        if (folder && (await sync(folder)) && database) again = true;
+      } while (again && !closed);
+    } finally {
+      running = null; // at once, or a request made now would join a sync that is already over
+    }
   }
 
   function syncNow(): Promise<void> {
     if (closed) return Promise.resolve();
-    running ??= syncAll().finally(() => (running = null));
-    return running;
+    return (running ??= syncAll());
   }
 
   /** For when a running sync may already be past what changed. */
@@ -129,6 +142,28 @@ export function createStorage({
     again = true;
     timer ??= setTimeout(() => void syncNow(), PAUSE);
   });
+
+  // ---- the lock on the database's key ---------------------------------------
+
+  let locking: Promise<unknown> = Promise.resolve();
+  /** One at a time, so an older lock can never land on top of a newer one. */
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = locking.then(work);
+    locking = done.catch(() => {});
+    return done;
+  }
+
+  function deliverLock(cfg: DatabaseConfig, key: string, signal?: AbortSignal): Promise<void> {
+    const waiting = () => ownStorage(readState<EncryptedBlob>(RELOCK));
+    return inTurn(async () => {
+      for (let locked = await waiting(); locked; ) {
+        await relock(cfg, key, locked, signal);
+        const now = await waiting();
+        if (now?.ciphertext === locked.ciphertext) return ownStorage(writeState(RELOCK, undefined));
+        locked = now; // the passphrase changed again meanwhile
+      }
+    });
+  }
 
   return {
     status,
@@ -148,11 +183,12 @@ export function createStorage({
       const overlap = await vaultOverlap(vault, handle);
       if (overlap) throw new Error(overlap);
       await loaded;
-      folder = folderPlace(vault, handle, null);
+      useFolder(folderPlace(vault, handle, null));
       await writeState(LAST_SYNC.folder, undefined);
       await writeState(FOLDER, undefined);
       // a folder that can't be remembered still works until askvault is closed
       await writeState(FOLDER, handle).catch(() => {});
+      tell("folder");
       await syncAgain();
     },
 
@@ -169,9 +205,9 @@ export function createStorage({
 
     async disconnectFolder() {
       await loaded;
-      folder = null;
+      useFolder(null);
       await writeState(FOLDER, undefined);
-      changed();
+      tell("folder");
     },
 
     // ---- database -----------------------------------------------------------
@@ -194,14 +230,15 @@ export function createStorage({
     async connectDatabase(input, passphrase) {
       const cfg = tidy(input);
       const { syncKey } = await unlockSecrets(passphrase);
-      const key = await join(cfg, passphrase, syncKey);
-      const secrets = await updateSecrets(passphrase, { database: cfg, syncKey: key });
+      const secrets = await inTurn(async () => {
+        const key = await join(cfg, passphrase, syncKey);
+        await writeState(RELOCK, undefined);
+        return updateSecrets(passphrase, { database: cfg, syncKey: key });
+      });
       await loaded;
-      await writeState(RELOCK, undefined);
       await writeState(LAST_SYNC.database, undefined);
-      database?.stop();
-      database = databasePlace(cfg, key);
-      changed();
+      tell("database");
+      useDatabase(databasePlace(secrets, deliverLock));
       void syncAgain();
       return secrets;
     },
@@ -211,27 +248,26 @@ export function createStorage({
       if (deleteRemote && cfg) await erase(cfg);
       // the key is kept while a copy is left, so this browser can always read it again
       const secrets = await updateSecrets(passphrase, { database: undefined, syncKey: deleteRemote ? undefined : syncKey });
-      database?.stop();
-      database = null;
-      changed();
+      useDatabase(null);
+      tell("database");
       await writeState(RELOCK, undefined);
       return secrets;
     },
 
     async passphraseChanged(passphrase) {
-      if (!database) return;
-      const { cfg, key } = database;
-      await running; // it may still be sending the lock before this one
-      const locked = await encryptSecret(key, passphrase);
-      await writeState(RELOCK, locked);
-      await relock(cfg, key, locked);
-      await writeState(RELOCK, undefined);
+      // another tab may have connected the database since this one was opened
+      const { database: cfg, syncKey } = await unlockSecrets(passphrase);
+      if (!cfg || !syncKey) return;
+      await writeState(RELOCK, await encryptSecret(syncKey, passphrase));
+      await deliverLock(cfg, syncKey);
     },
 
     close() {
       closed = true;
       clearTimeout(timer);
+      folder?.stop();
       database?.stop();
+      tabs.close();
       offLocalChange();
       page?.removeEventListener("visibilitychange", onShown);
       listeners.clear();
@@ -240,74 +276,11 @@ export function createStorage({
   };
 }
 
-// ---- the two places ---------------------------------------------------------
-
-const SAFE = "Your chats and reports are safe in this browser.";
-
-function folderPlace(vault: FileSystemDirectoryHandle, handle: FileSystemDirectoryHandle, lastSync: number | null): FolderPlace {
-  return {
-    kind: "folder",
-    handle,
-    status: { name: handle.name, state: "ready", lastSync },
-    mirror: folderMirror(handle),
-    async prepare() {
-      // checked every time, because the vault can change after the folder was chosen
-      const overlap = await vaultOverlap(vault, handle);
-      if (overlap) throw new Refused(overlap);
-      if ((await handle.queryPermission?.({ mode: "readwrite" })) !== "granted")
-        throw Object.assign(new Error(), { name: "NotAllowedError" });
-    },
-    explain(err) {
-      if (err instanceof Refused) return { state: "error", message: err.message };
-      switch ((err as Error)?.name) {
-        case "NotAllowedError":
-          return { state: "needs-permission", message: "Chrome needs your permission to save to this folder again." };
-        case "NotFoundError":
-          return { state: "error", message: `This folder can't be found. It may have been moved, renamed or deleted, or its drive isn't connected. ${SAFE}` };
-        case "QuotaExceededError":
-          return { state: "error", message: `There isn't enough space left to save to this folder. ${SAFE}` };
-        default:
-          return { state: "error", message: `Something went wrong while saving to this folder. ${SAFE}` };
-      }
-    },
-  };
-}
-
-class Refused extends Error {}
-
-const databaseIn = ({ database, syncKey }: Secrets) => (database && syncKey ? databasePlace(database, syncKey) : null);
-
-function databasePlace(cfg: DatabaseConfig, key: string): DatabasePlace {
-  const stopper = new AbortController();
-  return {
-    kind: "database",
-    cfg,
-    key,
-    stop: () => stopper.abort(),
-    status: { name: databaseName(cfg.url), state: "ready", lastSync: null },
-    mirror: databaseMirror(cfg, key, stopper.signal),
-    async prepare() {
-      const locked = await readState<EncryptedBlob>(RELOCK);
-      if (!locked) return;
-      await relock(cfg, key, locked, stopper.signal);
-      await writeState(RELOCK, undefined);
-    },
-    explain: explainDatabase,
-  };
-}
-
-function explainDatabase(err: unknown): { state: "error"; message: string } {
-  const message = err instanceof DatabaseError ? err.message : "The database gave an answer askvault doesn't understand. Try again in a minute.";
-  return { state: "error", message };
+/** The browser's own storage has trouble of its own, and it must not be blamed on a folder or database. */
+function ownStorage<T>(work: Promise<T>): Promise<T> {
+  return work.catch((err: Error) => {
+    throw new Refused(`askvault couldn't use what is saved in this browser (${err?.message || err?.name}). Nothing more was copied. Check that your disk isn't full, then reload.`);
+  });
 }
 
 const tidy = ({ url, token }: DatabaseConfig): DatabaseConfig => ({ url: url.trim(), token: token.trim() });
-
-function leftOut(unread: number, unsaved: number): string | undefined {
-  const items = (n: number) => (n === 1 ? "1 item" : `${n} items`);
-  const parts = [
-    unread && `${items(unread)} there couldn't be read, so nothing was changed about ${unread === 1 ? "it" : "them"}.`,
-    unsaved && `${items(unsaved)} couldn't be saved there.`,
-  ].filter(Boolean);
-  return parts.length ? parts.join(" ") : undefined;
-}

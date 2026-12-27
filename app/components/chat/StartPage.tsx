@@ -11,6 +11,7 @@ import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Gem } from "../Gem";
 import { ReportState } from "../thorough/ReportState";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Icon } from "../ui/Icon";
 import { Empty, Loading } from "../ui/controls";
 
@@ -108,13 +109,15 @@ export function StartPage({
             <h3>Pick up where you left off</h3>
             <ul className="plain-list">
               {reports.slice(0, 2).map((r) => (
-                <li key={r.id}>
-                  <button type="button" className="list-row" onClick={() => openReport(r.id)}>
-                    <Icon name="report" />
-                    <span className="list-main">{r.title}</span>
-                    <ReportState report={r} />
-                  </button>
-                </li>
+                <ErrorBoundary key={r.id} watch={r} fallback={() => null}>
+                  <li>
+                    <button type="button" className="list-row" onClick={() => openReport(r.id)}>
+                      <Icon name="report" />
+                      <span className="list-main">{r.title}</span>
+                      <ReportState report={r} />
+                    </button>
+                  </li>
+                </ErrorBoundary>
               ))}
               {chats.slice(0, RECENT - Math.min(2, reports.length)).map((c) => (
                 <li key={c.id}>
@@ -157,7 +160,7 @@ function MeaningOffer() {
       <div>
         <strong>Find notes that mean the same thing in other words</strong>
         <p>
-          Search by meaning is off. Turning it on sends {plural(notes?.length ?? 0, "note")} once to a company you choose. You’ll see the price first.
+          Search by meaning is off. Turning it on sends {plural(notes?.length ?? 0, "note")} once to be prepared. You’ll see which companies get them, and the price, before you decide.
         </p>
       </div>
       <div className="offer-actions">

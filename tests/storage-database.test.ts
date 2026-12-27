@@ -92,7 +92,7 @@ test("a deleted chat's contents don't stay in the database", async () => {
   await join(storage);
   await deleteChat(c.id);
   await storage.syncNow();
-  expect(db.rows().find((r) => r.id === c.id)).toMatchObject({ deleted: 1, data: null, mark: null });
+  expect(db.rows().find((r) => r.id === c.id)).toMatchObject({ deleted: 1, data: null, mark: expect.any(String) });
 });
 
 test("nothing readable is ever uploaded: no text, titles, paths, keys or tokens", async () => {
@@ -247,6 +247,74 @@ test("a row that can't be unlocked is left alone, and the rest still syncs", asy
   await join(second);
   expect((await listChats()).map((c) => c.id)).toEqual([b.id]);
   expect(second.status().database).toMatchObject({ state: "ready", message: expect.stringMatching(/1 .*couldn't be read/) });
+});
+
+test("a deletion made without the key is ignored and mentioned, for chats, reports and preferences", async () => {
+  const storage = await on(device());
+  const [c, r] = [chat(), report()];
+  await putChat(c);
+  await putReport(r);
+  saveAgentConfig({ presets: ["terse"], custom: "" });
+  await join(storage);
+  // someone with the token, but not the passphrase, clears the database
+  db.sql("UPDATE askvault_items SET deleted = 1, at = at + 1, data = NULL WHERE kind <> 'key'");
+  const incoming = vi.fn();
+  storage.onIncoming(incoming);
+  await storage.syncNow();
+  expect(await getChat(c.id)).toEqual(c);
+  expect(await getReport(r.id)).toEqual(r);
+  expect(loadAgentConfig().presets).toEqual(["terse"]);
+  expect(incoming).not.toHaveBeenCalled();
+  expect(storage.status().database).toMatchObject({ state: "ready", message: expect.stringMatching(/^3 deletions there weren't made by your devices, so they were ignored\.$/) });
+  // an edit made here since is newer, so it goes back up
+  await putChat({ ...c, title: "Still here", updatedAt: Date.now() });
+  await storage.syncNow();
+  expect(db.rows().find((x) => x.id === c.id)).toMatchObject({ deleted: 0, data: expect.any(String) });
+  expect(storage.status().database!.message).toMatch(/^2 deletions/);
+});
+
+test("the mark of a deletion can't be reused for another item or another time", async () => {
+  const storage = await on(device());
+  const [a, b] = [chat(), chat()];
+  await putChat(a);
+  await putChat(b);
+  await join(storage);
+  await deleteChat(a.id);
+  await storage.syncNow();
+  const [{ mark, at }] = db.rows().filter((x) => x.id === a.id);
+  db.sql("UPDATE askvault_items SET deleted = 1, data = NULL, mark = ?, at = ? WHERE id = ?", mark, at, b.id);
+  await storage.syncNow();
+  expect(await getChat(b.id)).toEqual(b);
+  // the chat comes back later, and the old deletion is played again with a newer time
+  await putChat({ ...a, updatedAt: at + 5 });
+  await storage.syncNow();
+  db.sql("UPDATE askvault_items SET deleted = 1, data = NULL, mark = ?, at = ? WHERE id = ?", mark, at + 9, a.id);
+  await storage.syncNow();
+  expect((await listChats()).map((c) => c.id).sort()).toEqual([a.id, b.id].sort());
+  // played as it was, it is simply out of date, and is put right
+  db.sql("UPDATE askvault_items SET deleted = 1, data = NULL, mark = ?, at = ? WHERE id = ?", mark, at, a.id);
+  await storage.syncNow();
+  expect(await getChat(a.id)).not.toBeNull();
+  expect(db.rows().find((x) => x.id === a.id)).toMatchObject({ deleted: 0, at: at + 5 });
+});
+
+test("a deletion from another of the user's devices still counts", async () => {
+  const [one, two] = [device(), device()];
+  const c = chat();
+  await on(one);
+  await putChat(c);
+  await join(open[0]);
+  await join(await on(two));
+  await deleteChat(c.id);
+  await open[1].syncNow();
+  const back = await on(one);
+  await back.syncNow();
+  expect(await getChat(c.id)).toBeNull();
+  expect(back.status().database).toMatchObject({ state: "ready", message: undefined });
+  // and a browser that never had it says nothing about it
+  const third = await on(device());
+  await join(third);
+  expect(third.status().database).toMatchObject({ state: "ready", message: undefined });
 });
 
 test("testing a connection says what it found and changes nothing", async () => {

@@ -5,6 +5,7 @@ import type { AskReply, AskRequest } from "./ask";
 import { parseFindings, type RawFinding } from "./findings";
 import { partSize, tokensOf } from "./plan";
 import { READ_AGAIN, READ_SYSTEM, readPrompt } from "./prompts";
+import { checkQuotations, namesOf } from "./quotations";
 import { quoteChecker } from "./quotes";
 import type { Finding } from "./types";
 
@@ -22,43 +23,87 @@ export async function readWhole(engine: Engine, path: string): Promise<string> {
   }
 }
 
+/**
+ * Tells a problem with one note from a problem with the folder or the engine,
+ * where every note would fail. Null when only this note is affected.
+ */
+export async function vaultProblem(engine: Engine, err: unknown): Promise<string | null> {
+  const since = Date.now();
+  const status = await engine.sync().catch(() => null);
+  // an error can also be about search by meaning, while the folder is fine
+  const unchecked = status?.state === "error" && (status.updatedAt ?? 0) < since;
+  if (status && status.state !== "blocked" && !unchecked) return null;
+  return status?.message ?? reasonFor(err);
+}
+
+export function reasonFor(err: unknown): string {
+  const { name, message } = (err ?? {}) as Error;
+  if (name === "QuotaExceededError") return "This browser is out of storage space.";
+  return message || "Something went wrong. Try again.";
+}
+
 export async function hashOf(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** How far a note is read, for picking it up again without paying for the same part twice. */
+export interface Partly {
+  hash: string; // of the note
+  size: number; // of the parts, in tokens
+  parts: number; // read so far
+  findings: Finding[];
+  dropped: number;
+  again: boolean; // the next part was asked for once, without a usable answer
+}
+
 export async function findIn(o: {
   text: string;
+  hash: string;
   path: string;
   date: string;
   question: string;
   model: string;
+  before?: Partly;
+  keep: (partly: Partly) => Promise<void>;
   call: Call;
-}): Promise<{ findings: Finding[]; dropped: number }> {
-  const parts = splitText(o.text, partSize(o.model)).filter((p) => p.trim());
+}): Promise<Partly> {
+  const size = partSize(o.model);
+  const parts = splitText(o.text, size).filter((p) => p.trim());
   const note = quoteChecker(o.text);
-  const findings: Finding[] = [];
-  let dropped = 0;
+  const sources = { find: note.find, names: namesOf(o.path), question: o.question };
+  const goesOn = o.before?.hash === o.hash && o.before.size === size;
+  let now: Partly = goesOn ? o.before! : { hash: o.hash, size, parts: 0, findings: [], dropped: 0, again: false };
   for (const [i, text] of parts.entries()) {
+    if (i < now.parts) continue;
     const prompt = readPrompt({ ...o, text, part: i + 1, parts: parts.length });
-    for (const { claim, quote } of await answer(prompt, o.call)) {
+    const raw = await answer(prompt, o.call, now.again, () => o.keep((now = { ...now, again: true })));
+    const findings = [...now.findings];
+    let { dropped } = now;
+    for (const { claim: said, quote } of raw) {
+      const { text: claim, unmatched } = checkQuotations(said, sources);
+      dropped += unmatched;
       const found = note.verify(quote);
       if (found) {
         const known = findings.some((f) => f.quote === found.quote && f.claim === claim);
         if (!known) findings.push({ path: o.path, claim, ...found });
       } else if (!note.find(quote)) dropped++; // not there at all, rather than too short to count
     }
+    now = { ...now, parts: i + 1, findings, dropped, again: false };
+    if (now.parts < parts.length) await o.keep(now);
   }
-  return { findings, dropped };
+  return now;
 }
 
-async function answer(prompt: string, call: Call): Promise<RawFinding[]> {
+async function answer(prompt: string, call: Call, again: boolean, onUnusable: () => Promise<void>): Promise<RawFinding[]> {
   let cutOff = false;
-  for (const again of ["", READ_AGAIN]) {
-    const reply = await call({ task: "read", system: READ_SYSTEM, prompt: prompt + again });
+  for (const more of again ? [READ_AGAIN] : ["", READ_AGAIN]) {
+    const reply = await call({ task: "read", system: READ_SYSTEM, prompt: prompt + more });
     const found = parseFindings(reply.text);
-    if (found) return found;
+    // an answer that was cut off can't say that nothing was relevant
+    if (found && (found.length || !reply.truncated)) return found;
     cutOff = reply.truncated;
+    if (!more) await onUnusable();
   }
   throw new Error(cutOff ? "The model's answer was cut off." : "The model's answer couldn't be understood.");
 }

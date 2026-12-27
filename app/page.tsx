@@ -20,8 +20,10 @@ import {
 } from "@/lib/store";
 import { closeWorkspace } from "@/lib/use-workspace";
 import type { Workspace } from "@/lib/workspace";
+import { ErrorPage } from "./components/ErrorPage";
 import { Gate, type GatePhase } from "./components/gate/Gate";
 import { Shell } from "./components/shell/Shell";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 
 interface Opened {
   workspace: Workspace;
@@ -51,6 +53,12 @@ export default function Page() {
     setPhase(loadKeyBlob() ? "locked" : "setup");
   }, []);
   useEffect(() => startCatalog(), []);
+  // the choice of model is shared by every tab
+  useEffect(() => {
+    const follow = () => setPref(loadModel());
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, []);
 
   /** Lets go of the vault, so another tab or another folder can take over. */
   const close = useCallback(async () => {
@@ -60,6 +68,18 @@ export default function Page() {
     if (was) await closeWorkspace(was.workspace);
   }, []);
   useEffect(() => () => void close(), [close]);
+
+  // when the key or everything is removed in another tab, this one mustn't keep going, or write chats back
+  useEffect(() => {
+    const follow = () => {
+      if (!openedRef.current || loadKeyBlob()) return;
+      setSecrets(null);
+      setPhase("setup");
+      void close();
+    };
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, [close]);
 
   const changePref = useCallback((model: string) => {
     saveModel(model);
@@ -179,23 +199,24 @@ export default function Page() {
 
   if (opened && secrets)
     return (
-      <Shell
-        key={opened.workspace.vaultId}
-        workspace={opened.workspace}
-        vaultLabel={opened.handle.name}
-        secrets={secrets}
-        onSecrets={(next) => {
-          opened.secrets.current = next;
-          setSecrets(next);
-        }}
-        pref={pref}
-        onPref={changePref}
-        onLock={() => void lock()}
-        onAllow={() => ensureReadPermission(opened.handle, { prompt: true })}
-        onChangeVault={changeVault}
-        onRemoveKey={() => void removeKey()}
-        onRemoveAll={removeAll}
-      />
+      <ErrorBoundary key={opened.workspace.vaultId} fallback={(error, retry) => <ErrorPage error={error} onRetry={retry} />}>
+        <Shell
+          workspace={opened.workspace}
+          vaultLabel={opened.handle.name}
+          secrets={secrets}
+          onSecrets={(next) => {
+            opened.secrets.current = next;
+            setSecrets(next);
+          }}
+          pref={pref}
+          onPref={changePref}
+          onLock={() => void lock()}
+          onAllow={() => ensureReadPermission(opened.handle, { prompt: true })}
+          onChangeVault={changeVault}
+          onRemoveKey={() => void removeKey()}
+          onRemoveAll={removeAll}
+        />
+      </ErrorBoundary>
     );
   return (
     <Gate

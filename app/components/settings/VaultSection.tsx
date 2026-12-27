@@ -1,16 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { embeddingModel } from "@/app/lib/embedding-models";
-import { ago, count, plural } from "@/app/lib/format";
+import { companyName } from "@/app/lib/companies";
+import { ago, anyOf, count, plural } from "@/app/lib/format";
 import { describeStatus } from "@/app/lib/status-text";
-import { meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { excludedIn, meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { failure, ResultLine, Row, type Result } from "./parts";
 
 export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<void> }) {
-  const { engine } = useWorkspace();
+  const { engine, vaultId } = useWorkspace();
+  const excluded = excludedIn(useSettings(), vaultId);
   const { label, status, sync } = useVault();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
@@ -63,7 +64,8 @@ export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<v
           </ul>
         </details>
       )}
-      <LeaveOut />
+      {/* starts again from what is saved, also when another tab saved it */}
+      <LeaveOut key={excluded.join("\n")} saved={excluded} />
       <Row title="Read everything again" hint="Rebuilds the index from your notes. Useful if search results look wrong. Your notes, chats and reports aren’t touched.">
         <button type="button" className="ghost-sm" onClick={rebuild} disabled={working}>
           {busy ? "Rebuilding" : "Rebuild index"}
@@ -75,19 +77,19 @@ export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<v
 }
 
 /** Folders that are never read, chosen from the ones that are really there. */
-function LeaveOut() {
+function LeaveOut({ saved }: { saved: string[] }) {
   const { vaultId } = useWorkspace();
   const { facets } = useVault();
   const settings = useSettings();
-  const [picked, setPicked] = useState(settings.excluded);
+  const [picked, setPicked] = useState(saved);
   const [query, setQuery] = useState("");
 
   // folders already left out aren't in the index, so add them back to the list
   const folders = useMemo(() => {
     const known = new Map<string, number | null>(facets.folders.map((f) => [f.path, f.notes]));
-    for (const path of settings.excluded) if (!known.has(path)) known.set(path, null);
+    for (const path of saved) if (!known.has(path)) known.set(path, null);
     return [...known].map(([path, notes]) => ({ path, notes })).sort((a, b) => a.path.localeCompare(b.path));
-  }, [facets, settings.excluded]);
+  }, [facets, saved]);
   const q = query.trim().toLowerCase();
   const shown = folders.filter((f) => f.path.toLowerCase().includes(q));
 
@@ -96,9 +98,8 @@ function LeaveOut() {
     // a folder covers everything in it, so its subfolders needn't be listed too
     setPicked((now) => (now.includes(path) ? now.filter((p) => p !== path) : [...now.filter((p) => !p.startsWith(`${path}/`)), path]));
 
-  const changed = JSON.stringify([...picked].sort()) !== JSON.stringify([...settings.excluded].sort());
-  const added = settings.excluded.some((p) => !picked.includes(p));
-  const model = embeddingModel(settings.meaning.model);
+  const changed = JSON.stringify([...picked].sort()) !== JSON.stringify([...saved].sort());
+  const added = saved.some((p) => !picked.includes(p));
 
   return (
     <section className="set-block" aria-labelledby="leave-out">
@@ -129,11 +130,11 @@ function LeaveOut() {
       )}
       {changed && (
         <div className="set-actions">
-          {added && meaningIsOn(settings, vaultId) && <span className="muted">Notes you add back are sent to {model?.company ?? "your embedding provider"} for search by meaning.</span>}
-          <button type="button" className="ghost-sm" onClick={() => setPicked(settings.excluded)}>
+          {added && meaningIsOn(settings, vaultId) && <span className="muted">Notes you add back are sent to {anyOf(settings.meaning.providers.map(companyName))} for search by meaning.</span>}
+          <button type="button" className="ghost-sm" onClick={() => setPicked(saved)}>
             Undo
           </button>
-          <button type="button" className="primary-sm" onClick={() => saveSettings({ excluded: picked })}>
+          <button type="button" className="primary-sm" onClick={() => saveSettings((now) => ({ excluded: { ...now.excluded, [vaultId]: picked } }))}>
             {picked.length ? `Leave out ${plural(picked.length, "folder")}` : "Leave out nothing"}
           </button>
         </div>

@@ -4,10 +4,21 @@ export const count = (n: number) => n.toLocaleString("en-US");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 
+/** "A", "A or B", "A, B or C". */
+export const anyOf = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+
 export function money(n: number): string {
   if (n > 0 && n < 0.01) return "under $0.01";
   return `$${n.toFixed(2)}`;
 }
+
+/** An estimate: "about $0.42", "under $0.01". */
+export const roughly = (n: number) => (n > 0 && n < 0.01 ? money(n) : `about ${money(n)}`);
+
+/** What a run is expected to cost. null when the model's price isn't known. */
+export const price = (cost: number | null) =>
+  cost === null ? "price unknown" : cost === 0 ? "free with this model" : roughly(cost);
 
 /** "just now", "5 min ago", "3 h ago", then the date. */
 export function ago(ts: number): string {

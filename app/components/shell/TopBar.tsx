@@ -2,7 +2,7 @@
 
 import type { ChatInfo } from "../chat/ChatView";
 import { count, money } from "@/app/lib/format";
-import { describeStatus } from "@/app/lib/status-text";
+import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { ContextRing } from "../ContextRing";
@@ -40,7 +40,7 @@ export function TopBar({
           <Gem size={22} />
           <span>askvault</span>
         </button>
-        <VaultStatus onClick={() => openSettings("vault")} />
+        <VaultStatus />
       </div>
       <div className="topbar-group topbar-end">
         <button type="button" className="menu-btn" onClick={onMenu} aria-label="Search and commands" title="Search and commands">
@@ -59,15 +59,16 @@ export function TopBar({
   );
 }
 
-function VaultStatus({ onClick }: { onClick: () => void }) {
+function VaultStatus() {
   const { label, status } = useVault();
-  const { text, tone } = describeStatus(status);
+  const { openSettings } = useActions();
+  const { text, short, tone } = describeStatus(status);
   return (
-    <button type="button" className="vault-status" onClick={onClick} title={`${label}: ${text}. askvault can only read it.`}>
+    <button type="button" className="vault-status" onClick={() => openSettings(settingsForStatus(status))} title={`${label}: ${text.replace(/\.$/, "")}. askvault can only read it.`}>
       <span className="vault-name">{label}</span>
       <span className={`vault-text tone-${tone}`}>
         <span className="dot" aria-hidden />
-        <span>{text}</span>
+        <span>{short ?? text}</span>
       </span>
     </button>
   );

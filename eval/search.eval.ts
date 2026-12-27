@@ -13,6 +13,8 @@ import vault from "./vault";
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 const apiKey = process.env.OPENROUTER_API_KEY;
 const model = process.env.EMBED_MODEL || "openai/text-embedding-3-small";
+// OpenRouter's names for the companies that may receive the made-up notes
+const providers = (process.env.EMBED_PROVIDERS || model.split("/")[0]).split(",");
 
 type Method = (q: Question) => string[] | Promise<string[]>;
 const sqlite3 = await sqlite3InitModule();
@@ -47,7 +49,7 @@ test("quality of search", async () => {
     ["old, word by word", (q) => oldSearchWithRetries(vault, q.ask)],
     ["keyword only", await engineWith(null)],
   ];
-  if (apiKey) methods.push(["combined", await engineWith({ apiKey, model, allowTraining: false })]);
+  if (apiKey) methods.push(["combined", await engineWith({ apiKey, model, providers, allowTraining: false })]);
 
   const kinds = [...new Set(questions.map((q) => q.kind))];
   const table: string[][] = [["", "questions", ...methods.map(([name]) => name)]];

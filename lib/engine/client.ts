@@ -33,6 +33,7 @@ export function connect(port: EnginePort): Engine {
   const listeners = new Set<(s: IndexStatus) => void>();
   let lastId = 0;
   let ended: string | null = null;
+  let last: IndexStatus = { state: "idle", notes: 0, sections: 0, embedded: 0, failed: [], updatedAt: null };
 
   const end = (why: string) => {
     ended = why;
@@ -40,15 +41,20 @@ export function connect(port: EnginePort): Engine {
     waiting.clear();
   };
   port.onmessage = ({ data }) => {
-    if ("status" in data) return listeners.forEach((cb) => cb(data.status));
+    if ("status" in data) {
+      last = data.status;
+      return listeners.forEach((cb) => cb(last));
+    }
     const w = waiting.get(data.id);
     waiting.delete(data.id);
     if (data.error !== undefined) w?.reject(new EngineError(data.error));
     else w?.resolve(data.value as never);
   };
   port.onerror = (e) => {
-    end(`The search engine stopped working${e.message ? ` (${e.message})` : ""}. Reload the page to start it again.`);
+    const message = `The search engine stopped working${e.message ? ` (${e.message})` : ""}. Reload the page to start it again.`;
+    end(message);
     port.terminate();
+    listeners.forEach((cb) => cb({ ...last, state: "error", message, problem: "other" }));
   };
 
   const send = (method: Method, args: unknown[]) =>

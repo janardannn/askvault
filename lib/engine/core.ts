@@ -5,7 +5,7 @@
 
 import { isLeftOut, isMarkdown, openNote } from "../vault-browser";
 import { embedBatch, embedMissing } from "./embed";
-import { EngineError, explainFolderError, LOST_ACCESS, readableError } from "./errors";
+import { EngineError, LOST_ACCESS, readingTrouble, trouble, type Trouble } from "./errors";
 import { removeNotes, syncIndex } from "./indexer";
 import { readHeading } from "./parse";
 import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
@@ -32,12 +32,13 @@ export class EngineCore {
   private embedding: { stop: AbortController; done: Promise<void> } | null = null;
   private table: VectorTable | null = null;
   private queries = new Map<string, number[]>();
-  private counts: { notes: number; sections: number; embedded: number } | null = null;
+  private counts: Pick<IndexStatus, "notes" | "sections" | "embedded" | "updatedAt"> | null = null;
   private progress: { done: number; total: number } | null = null;
   private failed: string[] = [];
-  private folderProblem: string | null = null;
-  private embedProblem: string | null = null;
-  private synced = false;
+  private indexTrouble: Trouble | null = null;
+  private embedTrouble: Trouble | null = null;
+  /** The folders that were left out when every note was last read, or null before that. */
+  private readWithout: string | null = null;
   /** The database file is broken; only a new one will help. */
   damaged = false;
   private closed = false;
@@ -51,25 +52,39 @@ export class EngineCore {
   async configure(next: EngineConfig): Promise<void> {
     const before = this.config.embedding;
     this.config = structuredClone(next);
-    // out of the index at once, not at the next sync
-    const leftOut = rows<[number, string]>(this.db, "select id, path from note").filter(([, p]) => isLeftOut(p, next.excluded));
-    if (leftOut.length) {
-      this.db.transaction(() => removeNotes(this.db, leftOut.map(([id]) => id)));
-      this.indexChanged();
-    }
-    if (JSON.stringify(before) !== JSON.stringify(next.embedding)) {
-      await this.stopEmbedding();
-      this.embedProblem = null;
-      const model = this.config.embedding?.model;
-      if (model && this.table?.model !== model) {
-        const previous = this.table?.model ?? lastModel(this.db);
-        if (previous) keepModels(this.db, [model, previous]);
-        this.table = null;
+    try {
+      // out of the index at once, not at the next sync
+      const leftOut = rows<[number, string]>(this.db, "select id, path from note").filter(([, p]) => isLeftOut(p, next.excluded));
+      if (leftOut.length) {
+        this.db.transaction(() => removeNotes(this.db, leftOut.map(([id]) => id)));
+        this.indexChanged();
       }
-      this.counts = null;
-      if (this.synced) this.startEmbedding();
+      if (JSON.stringify(before) !== JSON.stringify(next.embedding)) await this.embeddingChanged();
+    } catch (err) {
+      this.mustBeOpen();
+      this.indexFailed(err);
+      throw err;
+    } finally {
+      this.report();
     }
-    this.report();
+  }
+
+  private async embeddingChanged() {
+    await this.stopEmbedding();
+    this.embedTrouble = null;
+    const model = this.config.embedding?.model;
+    if (model && this.table?.model !== model) {
+      const previous = this.table?.model ?? lastModel(this.db);
+      if (previous) keepModels(this.db, [model, previous]);
+      this.table = null;
+    }
+    this.counts = null;
+    if (this.readWithout !== null) this.startEmbedding();
+  }
+
+  private indexFailed(err: unknown) {
+    this.damaged = isDamaged(err);
+    this.indexTrouble = readingTrouble(err);
   }
 
   // ---- keeping the index current --------------------------------------------
@@ -98,6 +113,7 @@ export class EngineCore {
       this.progress = { done: 0, total: 0 };
       this.report();
     }
+    const without = JSON.stringify(this.config.excluded);
     try {
       this.failed = await syncIndex({
         db: this.db,
@@ -106,22 +122,21 @@ export class EngineCore {
         rebuild,
         check: () => this.mustBeOpen(),
         onProgress: (done, total) => {
+          if (rebuild) this.readWithout = null;
           this.progress = { done, total };
           this.indexChanged();
           this.report();
         },
       });
-      this.folderProblem = null;
-      this.synced = true;
+      this.indexTrouble = null;
+      this.readWithout = without;
       this.indexChanged();
       const model = this.config.embedding?.model;
       if (model && dropUnused(this.db, model)) this.table = null;
       this.startEmbedding();
     } catch (err) {
       this.mustBeOpen();
-      this.damaged = isDamaged(err);
-      const fault = err instanceof EngineError || (err as Error)?.name === "SQLite3Error";
-      this.folderProblem = fault ? readableError(err) : explainFolderError(err);
+      this.indexFailed(err);
     } finally {
       this.progress = null;
     }
@@ -135,11 +150,11 @@ export class EngineCore {
     const cfg = this.config.embedding;
     if (!cfg || this.embedding) return;
     if (!estimateMissing(this.db, cfg.model).sections) {
-      this.embedProblem = null;
+      this.embedTrouble = null;
       return;
     }
     const stop = new AbortController();
-    this.embedProblem = null;
+    this.embedTrouble = null;
     const done = embedMissing(this.db, cfg, {
       signal: stop.signal,
       wait: this.opts.wait,
@@ -150,7 +165,7 @@ export class EngineCore {
       },
     })
       .catch((err) => {
-        if (!stop.signal.aborted) this.embedProblem = readableError(err);
+        if (!stop.signal.aborted) this.embedTrouble = trouble(err);
       })
       .finally(() => {
         this.embedding = null;
@@ -221,8 +236,8 @@ export class EngineCore {
       this.vectors()?.size ? this.vectors()!.similarNotes(note, n) : similarByWords(this.db, note, n),
     );
   }
-  async estimateEmbedding(): Promise<{ sections: number; tokens: number }> {
-    return estimateMissing(this.db, this.config.embedding?.model ?? lastModel(this.db));
+  async estimateEmbedding(model: string): Promise<{ sections: number; tokens: number; ready: boolean }> {
+    return { ...estimateMissing(this.db, model), ready: this.readWithout === JSON.stringify(this.config.excluded) };
   }
 
   async readNote(path: string, opts: { heading?: string; page?: number } = {}): Promise<NotePage> {
@@ -234,7 +249,7 @@ export class EngineCore {
       text = await file.text();
     } catch (err) {
       const name = (err as Error)?.name;
-      if (name === "NotAllowedError") throw new EngineError(LOST_ACCESS);
+      if (name === "NotAllowedError") throw new EngineError(LOST_ACCESS, "folder");
       if (name === "NotFoundError" || name === "TypeMismatchError")
         throw new EngineError(`There is no note at "${real}". It may have been moved or deleted.`);
       throw new EngineError(`Couldn't read "${real}" (${(err as Error)?.message}).`);
@@ -278,20 +293,26 @@ export class EngineCore {
 
   private current() {
     const model = this.config.embedding?.model;
-    return (this.counts ??= {
-      notes: count(this.db, "select count(*) from note"),
-      sections: count(this.db, "select count(*) from section"),
-      embedded: model ? countEmbedded(this.db, model) : 0,
-    });
+    try {
+      return (this.counts ??= {
+        notes: count(this.db, "select count(*) from note"),
+        sections: count(this.db, "select count(*) from section"),
+        embedded: model ? countEmbedded(this.db, model) : 0,
+        updatedAt: getMeta<number>(this.db, "updated"),
+      });
+    } catch (err) {
+      // a status is how the user hears about a broken index, so it can't fail with it
+      this.indexFailed(err);
+      return { notes: 0, sections: 0, embedded: 0, updatedAt: null };
+    }
   }
 
   private statusNow(): IndexStatus {
-    const { embedded, sections } = this.current();
-    const base = { ...this.current(), failed: this.failed, updatedAt: getMeta<number>(this.db, "updated") };
+    const base = { ...this.current(), failed: this.failed };
     if (this.progress) return { state: "indexing", ...base, ...this.progress };
-    const problem = this.folderProblem ?? (this.embedding ? null : this.embedProblem);
-    if (problem) return { state: "error", ...base, message: problem };
-    if (this.embedding) return { state: "embedding", ...base, done: embedded, total: sections };
+    const problem = this.indexTrouble ?? (this.embedding ? null : this.embedTrouble);
+    if (problem) return { state: "error", ...base, ...problem };
+    if (this.embedding) return { state: "embedding", ...base, done: base.embedded, total: base.sections };
     return { state: "idle", ...base };
   }
 

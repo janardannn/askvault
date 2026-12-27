@@ -1,15 +1,16 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { embeddingCost, EMBEDDING_MODELS } from "@/app/lib/embedding-models";
 import { chatCost } from "@/app/lib/cost";
-import { plural, money } from "@/app/lib/format";
+import { fetchCompanies } from "@/app/lib/companies";
+import { anyOf, plural, money } from "@/app/lib/format";
 import { buildNoteIndex, findMentions } from "@/app/lib/note-index";
 import { sourcesOf } from "@/app/lib/sources";
 import { askStarters, thoroughStarters } from "@/app/lib/starters";
 import { describeStatus } from "@/app/lib/status-text";
+import { toolText } from "@/app/lib/tool-text";
 import { DEFAULT_SETTINGS, engineConfig } from "@/lib/settings";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
 
 const found = (text: string, paths: string[]) => findMentions(text, buildNoteIndex("V", paths)).map((m) => m.path);
 
@@ -115,17 +116,43 @@ test("starter questions use the person's own folders, tags and notes", () => {
   expect(askStarters({ folders: [], tags: [] }, [])).toEqual([]);
 });
 
-test("search by meaning counts as on only for the vault it was agreed for", () => {
-  const meaning = { enabled: true, model: "baai/bge-m3", vaultId: "one" };
-  const settings = { ...DEFAULT_SETTINGS, excluded: ["Private"], meaning };
-  expect(engineConfig(settings, "k", "one")).toEqual({ excluded: ["Private"], embedding: { apiKey: "k", model: "baai/bge-m3", allowTraining: false } });
-  expect(engineConfig(settings, "k", "two").embedding).toBeNull();
+test("search by meaning counts as on only for the vault and companies it was agreed for", () => {
+  const meaning = { enabled: true, model: "baai/bge-m3", vaultId: "one", providers: ["deepinfra"] };
+  const settings = { ...DEFAULT_SETTINGS, excluded: { one: ["Private"] }, meaning };
+  expect(engineConfig(settings, "k", "one")).toEqual({
+    excluded: ["Private"], embedding: { apiKey: "k", model: "baai/bge-m3", providers: ["deepinfra"], allowTraining: false },
+  });
+  expect(engineConfig(settings, "k", "two")).toEqual({ excluded: [], embedding: null });
   expect(engineConfig({ ...settings, meaning: { ...meaning, enabled: false } }, "k", "one").embedding).toBeNull();
+  expect(engineConfig({ ...settings, meaning: { ...meaning, providers: [] } }, "k", "one").embedding).toBeNull();
+});
+
+test("the companies that receive notes are read from the list, one name each", async () => {
+  const answer = (endpoints: unknown) => vi.stubGlobal("fetch", async () => Response.json({ data: { endpoints } }));
+  answer([
+    { provider_name: "Google", tag: "google-vertex/us-central1" }, { provider_name: "Google", tag: "google-vertex/europe" },
+    { provider_name: "Google AI Studio", tag: "google-ai-studio" }, { provider_name: "Nameless" },
+  ]);
+  expect(await fetchCompanies("google/gemini-embedding-001")).toEqual([{ slug: "google-vertex", name: "Google" }, { slug: "google-ai-studio", name: "Google AI Studio" }]);
+  answer([]);
+  await expect(fetchCompanies("a/b")).rejects.toThrow();
+  vi.unstubAllGlobals();
+});
+
+test("a list of names reads as a sentence", () => {
+  expect([anyOf(["A"]), anyOf(["A", "B"]), anyOf(["A", "B", "C"])]).toEqual(["A", "A or B", "A, B or C"]);
 });
 
 test("the price of search by meaning is worked out per model", () => {
   const small = EMBEDDING_MODELS.find((m) => m.id === "openai/text-embedding-3-small")!;
-  expect(small.company).toBe("OpenAI");
   expect(embeddingCost(small.id, 1_500_000)).toBeCloseTo(0.03);
   expect(embeddingCost("someone/unknown", 1000)).toBeNull();
+});
+
+test("a tool call is described even while its input is half written or malformed", () => {
+  const doing = (tags: unknown) => toolText({ type: "tool-list_notes", state: "input-streaming", input: { tags } }).doing;
+  expect(doing(["#work", "home"])).toBe("Listing notes tagged #work #home");
+  expect(doing("work")).toBe("Listing notes tagged #work");
+  expect(doing([null, "work"])).toBe("Listing notes tagged #work");
+  expect(doing(undefined)).toBe("Listing notes");
 });

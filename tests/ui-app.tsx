@@ -5,7 +5,6 @@ import { vi } from "vitest";
 import { Shell, type ShellProps } from "@/app/components/shell/Shell";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { deleteChat, listChats } from "@/lib/chats";
-import { resetSettingsForTests } from "@/lib/settings";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { freeModel, stubBrowser, until } from "./helpers";
 
@@ -17,7 +16,6 @@ export async function resetApp() {
   Element.prototype.setPointerCapture = () => {};
   localStorage.clear();
   resetCatalogForTests();
-  resetSettingsForTests();
   for (const c of await listChats()) await deleteChat(c.id);
   vi.spyOn(console, "error").mockImplementation(() => {});
 }
@@ -31,6 +29,17 @@ export const MODELS = [
   freeModel("nvidia/super:free", "NVIDIA: Super (free)"),
   freeModel("maker/steady", "Maker: Steady", { pricing: { prompt: "0.0000004", completion: "0.0000012" } }),
 ];
+
+/** Says who runs a model, the way OpenRouter's public list does. Models not named here have no list. */
+export function listCompanies(byModel: Record<string, [name: string, tag: string][]>) {
+  const rest = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string | Request, init?: RequestInit) => {
+    const model = /models\/(.+)\/endpoints$/.exec(typeof url === "string" ? url : url.url)?.[1];
+    const list = model ? byModel[model] : undefined;
+    if (!list) return rest(url, init);
+    return Response.json({ data: { endpoints: list.map(([provider_name, tag]) => ({ provider_name, tag, uptime_last_1d: 100, uptime_last_30m: 100 })) } });
+  });
+}
 
 export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void } = {}) {
   await refreshCatalog(true);

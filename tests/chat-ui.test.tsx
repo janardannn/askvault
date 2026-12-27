@@ -44,7 +44,7 @@ test("a model that may train on notes is skipped and the switch is announced", a
   await ask("anything");
   const notice = await until(() => $(".notice"));
   expect(notice.textContent).toContain("Super → Gem");
-  expect(notice.textContent).toContain("Your notes will now go to Google");
+  expect(notice.textContent).toContain("Gem is made by Google, and OpenRouter picks the company that runs it");
   await press("OK"); // dismissing the notice must not bring the old model back
   await press("Retry");
   await until(() => $(".md"));

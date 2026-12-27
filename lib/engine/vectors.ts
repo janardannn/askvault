@@ -53,7 +53,7 @@ export function saveVectors(db: Db, model: string, vectors: [string, Int8Array][
   });
 }
 
-/** The model that was used last, for an estimate while search by meaning is off. */
+/** The model that was used last, whose vectors are worth keeping when another is chosen. */
 export function lastModel(db: Db): string {
   return rows<[string]>(db, "select model from vector order by rowid desc limit 1")[0]?.[0] ?? "";
 }

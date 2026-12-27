@@ -114,6 +114,6 @@
   .dock { padding-bottom: 10px; }
 }
 @media (max-width: 480px) {
-  .brand-sm span:last-child { display: none; }
+  .brand-sm span:last-child, .ctx-num { display: none; }
   .topbar-group { gap: 2px; }
 }

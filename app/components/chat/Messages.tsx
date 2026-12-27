@@ -2,11 +2,12 @@
 
 import { memo, useMemo, useState } from "react";
 import type { UIMessage } from "ai";
+import { filterChips } from "@/app/lib/filters";
 import { clock, fullTime, money, plural } from "@/app/lib/format";
 import { sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
 import { labelFor } from "@/lib/catalog";
-import type { MetaEvt } from "@/lib/chats";
+import { filtersOf, lastQuestion, type MetaEvt } from "@/lib/chats";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
 import { useActions } from "@/lib/use-actions";
@@ -30,6 +31,8 @@ export interface MessagesProps {
 const metaOf = (m: UIMessage) => (m.metadata ?? {}) as Partial<MessageMeta>;
 const textOf = (m: UIMessage) =>
   m.parts.map((p) => (p.type === "text" ? p.text : "")).filter(Boolean).join("\n\n").trim();
+/** "Projects, #harbour", or nothing when every note was searched. */
+const scopeOf = (question?: UIMessage) => filterChips(filtersOf(question)).map((c) => c.label).join(", ");
 const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool);
 
 /** The conversation, with markers and errors where they happened. */
@@ -46,13 +49,14 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
           <Marker key={e.id} event={e} />
         ),
       );
-  const question = messages.filter((m) => m.role === "user").at(-1);
+  const question = lastQuestion(messages);
+  const askedBy = (i: number) => lastQuestion(messages.slice(0, i));
   const waiting = busy && !(last?.role === "assistant" && hasContent(last));
 
   return (
     <>
       {after(null)}
-      {messages.map((m) => (
+      {messages.map((m, i) => (
         <div key={m.id} className="turn">
           {m.role === "user" ? (
             <Question message={m} />
@@ -62,7 +66,8 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
               live={busy && m === last}
               selected={m.id === selected}
               onSources={onSources}
-              question={!busy && m === last && question ? textOf(question) : null}
+              scope={scopeOf(askedBy(i))}
+              question={!busy && m === last && question ? question : null}
             />
           ) : null}
           {after(m.id)}
@@ -72,6 +77,7 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
         <div className="row row-assistant">
           <Avatar />
           <div className="msg-body">
+            <Scope text={scopeOf(question)} live />
             <span className="thinking" role="status" aria-label="Thinking">
               <span /> <span /> <span />
             </span>
@@ -87,6 +93,17 @@ function Avatar() {
     <div className="avatar">
       <Gem size={18} />
     </div>
+  );
+}
+
+/** Which notes an answer could look at, so a missing one doesn't look like a missing note. */
+function Scope({ text, live }: { text: string; live?: boolean }) {
+  if (!text) return null;
+  return (
+    <p className="msg-scope">
+      <Icon name="filter" size={13} />
+      {live ? "Only searching" : "Only searched"} {text}
+    </p>
   );
 }
 
@@ -138,13 +155,15 @@ const Answer = memo(function Answer({
   message,
   live,
   selected,
+  scope,
   question,
   onSources,
 }: {
   message: UIMessage;
   live: boolean;
   selected: boolean;
-  question: string | null; // set on the last answer only
+  scope: string;
+  question: UIMessage | null; // set on the last answer only
   onSources: (id: string) => void;
 }) {
   const idx = useNoteIndex();
@@ -165,6 +184,7 @@ const Answer = memo(function Answer({
     <div className="row row-assistant">
       <Avatar />
       <article className={`msg-body ${selected ? "selected" : ""}`} aria-label="Answer">
+        <Scope text={scope} live={live} />
         <LocateContext.Provider value={locate}>
           {blocks.map((b, i) =>
             b.kind === "text" ? (
@@ -188,7 +208,7 @@ const Answer = memo(function Answer({
                 type="button"
                 className="foot-btn"
                 title="Read every relevant note about this, and write a report"
-                onClick={() => draft(question, { mode: "thorough" })}
+                onClick={() => draft(textOf(question), { mode: "thorough", filters: filtersOf(question) })}
               >
                 Go through all notes
               </button>
@@ -216,6 +236,7 @@ function ModelName({ id }: { id: string }) {
 }
 
 function ErrorRow({ event, onRetry }: { event: MetaEvt; onRetry?: () => void }) {
+  const { openSettings } = useActions();
   const [open, setOpen] = useState(false);
   return (
     <div className="row row-assistant">
@@ -226,8 +247,13 @@ function ErrorRow({ event, onRetry }: { event: MetaEvt; onRetry?: () => void }) 
           {event.reason}
         </p>
         <div className="error-actions">
+          {event.settings && (
+            <button type="button" className="primary-sm" onClick={() => openSettings(event.settings!)}>
+              {event.settings === "key" ? "Open key settings" : "Open model settings"}
+            </button>
+          )}
           {onRetry && (
-            <button type="button" className="primary-sm" onClick={onRetry}>
+            <button type="button" className={event.settings ? "ghost-sm" : "primary-sm"} onClick={onRetry}>
               Retry
             </button>
           )}

@@ -3,62 +3,10 @@ import { connect, type EnginePort } from "@/lib/engine/client";
 import { EngineHost, type Store } from "@/lib/engine/host";
 import type { IndexStatus } from "@/lib/engine/protocol";
 import { serve } from "@/lib/engine/serve";
-import { memoryDb, OFF, ON, stubEmbeddings } from "./engine-fakes";
+import { fakeLocks, OFF, ON, sharedFile, stubEmbeddings } from "./engine-fakes";
 import { FakeFolder } from "./fake-vault";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
-/** The parts of Chrome's lock manager the engine uses. */
-function fakeLocks() {
-  const held = new Map<string, { steal: (e: Error) => void }>();
-  const waiting = new Map<string, (() => void)[]>();
-  const request = async (name: string, opts: LockOptions, cb: (lock: unknown) => unknown): Promise<unknown> => {
-    if (held.has(name) && opts.steal) {
-      held.get(name)!.steal(Object.assign(new Error("Lock stolen"), { name: "AbortError" }));
-      held.delete(name);
-    } else if (held.has(name)) {
-      if (opts.ifAvailable) return cb(null);
-      await new Promise<void>((resolve, reject) => {
-        waiting.set(name, [...(waiting.get(name) ?? []), resolve]);
-        opts.signal?.addEventListener("abort", () => reject(opts.signal!.reason));
-      });
-    }
-    let steal!: (e: Error) => void;
-    const stolen = new Promise<never>((_, reject) => (steal = reject));
-    const mine = { steal };
-    held.set(name, mine);
-    try {
-      return await Promise.race([Promise.resolve(cb({ name })), stolen]);
-    } finally {
-      if (held.get(name) === mine) held.delete(name);
-      waiting.get(name)?.shift()?.();
-    }
-  };
-  return { request, held } as unknown as LockManager & { held: Map<string, unknown> };
-}
-
-/** One index file that, like the real one, only one tab may have open. */
-function sharedFile() {
-  const file = { db: memoryDb(), openBy: null as object | null, erased: 0 };
-  const store = (): Store => {
-    const me = {};
-    return {
-      async open() {
-        if (file.openBy && file.openBy !== me) throw new Error("the file is still open in another tab");
-        file.openBy = me;
-        return file.db;
-      },
-      close() {
-        if (file.openBy === me) file.openBy = null;
-      },
-      async erase() {
-        file.erased++;
-        file.db = memoryDb();
-      },
-    };
-  };
-  return { file, store };
-}
 
 function world(files: Record<string, string> = { "a.md": "alpha" }) {
   const locks = fakeLocks();
@@ -221,6 +169,139 @@ test("other trouble opening the index is reported, and never erases it", async (
   expect(file.erased).toBe(0);
 });
 
+const malformed = () => Object.assign(new Error("malformed"), { name: "SQLite3Error", resultCode: 267 });
+
+test("a rebuild that can't replace the broken file says so, isn't blamed on another tab, and can be tried again", async () => {
+  const { file, store } = sharedFile();
+  const { vault, locks } = world();
+  let stuck = true;
+  const mine = store();
+  const erase = async () => {
+    if (stuck) throw new Error("disk is busy");
+    await mine.erase();
+  };
+  const host = new EngineHost({ root: vault.handle, vaultId: "v", locks, store: { ...mine, erase }, onStatus() {}, grace: 5 });
+  await host.start();
+  file.db.transaction = () => {
+    throw malformed();
+  };
+  expect(await host.sync()).toMatchObject({ state: "error", problem: "other" });
+  expect(await host.rebuild()).toMatchObject({ state: "error", problem: "other", message: expect.stringMatching(/malformed|disk is busy/) });
+  expect((await host.sync()).state).toBe("error");
+  stuck = false;
+  expect(await host.rebuild()).toMatchObject({ state: "idle", notes: 1 });
+  expect(file.erased).toBe(1);
+});
+
+test("a question asked while the index is being replaced waits for it", async () => {
+  const { file, store } = sharedFile();
+  const { vault, locks } = world();
+  const mine = store();
+  let finish = () => {};
+  const erase = async () => {
+    await new Promise<void>((r) => (finish = r));
+    await mine.erase();
+  };
+  const host = new EngineHost({ root: vault.handle, vaultId: "v", locks, store: { ...mine, erase }, onStatus() {}, grace: 5 });
+  await host.start();
+  file.db.transaction = () => {
+    throw malformed();
+  };
+  const rebuilt = host.rebuild();
+  await vi.waitFor(() => expect(file.openBy).toBeNull());
+  const answers = Promise.all([host.listNotes(), host.status()]);
+  await new Promise((r) => setTimeout(r, 5));
+  finish();
+  expect((await answers)[1].state).not.toBe("blocked");
+  expect(await rebuilt).toMatchObject({ state: "idle", notes: 1 });
+});
+
+test("a folder left out while the index is still opening is left out", async () => {
+  const { file, store } = sharedFile();
+  const { locks } = world();
+  const vault = new FakeFolder({ "a.md": "alpha", "Private/b.md": "alpha" });
+  let opened = () => {};
+  const slow: Store = { ...store(), open: () => new Promise((r) => (opened = () => r(file.db))) };
+  const host = new EngineHost({ root: vault.handle, vaultId: "v", locks, store: slow, onStatus() {}, grace: 5 });
+  const started = host.start();
+  await vi.waitFor(() => expect(locks.held.size).toBe(1));
+  const configured = host.configure({ ...OFF, excluded: ["Private"] });
+  opened();
+  await Promise.all([started, configured]);
+  expect(await host.sync()).toMatchObject({ state: "idle", notes: 1 });
+});
+
+test("closing while waiting for the index doesn't leave it locked", async () => {
+  const { locks, tab } = world();
+  const one = await tab();
+  const waiting = new EngineHost({ root: new FakeFolder().handle, vaultId: "v1", locks, store: sharedFile().store(), onStatus() {}, grace: 500 });
+  const starting = waiting.start();
+  await new Promise((r) => setTimeout(r, 5));
+  waiting.close();
+  one.host.close();
+  await starting;
+  await vi.waitFor(() => expect(locks.held.size).toBe(0));
+});
+
+test("a file that won't close still frees the index for other tabs", async () => {
+  const { locks, vault, tab } = world();
+  const close = () => {
+    throw new Error("it has opened files");
+  };
+  const one = new EngineHost({ root: vault.handle, vaultId: "v1", locks, store: { ...sharedFile().store(), close }, onStatus() {}, grace: 5 });
+  await one.start();
+  one.close();
+  await vi.waitFor(() => expect(locks.held.size).toBe(0));
+  expect((await (await tab()).host.sync()).state).toBe("idle");
+});
+
+test("settings the index can't take in show up in the status", async () => {
+  const { tab, file } = world({ "a.md": "alpha", "Private/b.md": "beta" });
+  const { host, seen } = await tab();
+  await host.sync();
+  file.db.transaction = () => {
+    throw malformed();
+  };
+  await expect(host.configure({ ...OFF, excluded: ["Private"] })).rejects.toThrow(/malformed/);
+  expect(seen.at(-1)).toMatchObject({ state: "error", problem: "other", message: expect.stringMatching(/Rebuild it in Settings/) });
+  expect(await host.rebuild()).toMatchObject({ state: "idle", notes: 1 });
+});
+
+test("an index too broken to count is still reported, and replaced by a rebuild", async () => {
+  const { tab, file } = world();
+  const { host, seen } = await tab();
+  await host.sync();
+  file.db.selectValue = file.db.transaction = () => {
+    throw malformed();
+  };
+  expect(await host.sync()).toMatchObject({ state: "error", problem: "other", message: expect.stringMatching(/Rebuild it in Settings/) });
+  expect(seen.at(-1)!.state).toBe("error");
+  expect(await host.status()).toMatchObject({ state: "error", problem: "other" });
+  expect(await host.rebuild()).toMatchObject({ state: "idle", notes: 1 });
+  expect(file.erased).toBe(1);
+});
+
+test("losing the index to another tab while replacing it isn't reported as trouble", async () => {
+  const { tab, vault, locks } = world();
+  const { file, store } = sharedFile();
+  const mine = store();
+  let taken = false;
+  const open = async () => {
+    if (taken) throw new Error("the file is still open in another tab");
+    return mine.open();
+  };
+  const erase = async () => {
+    await (await tab()).host.takeOver();
+    taken = true;
+  };
+  const one = new EngineHost({ root: vault.handle, vaultId: "v1", locks, store: { ...mine, open, erase }, onStatus() {}, grace: 5 });
+  await one.start();
+  file.db.transaction = () => {
+    throw malformed();
+  };
+  expect(await one.rebuild()).toMatchObject({ state: "blocked", message: expect.stringMatching(/another tab/) });
+});
+
 /** The page and the worker, talking through copies as they would in Chrome. */
 function wire(host: EngineHost, listen: (cb: (s: IndexStatus) => void) => void) {
   const port: EnginePort = { postMessage: () => {}, onmessage: null, onerror: null, terminate: vi.fn() };
@@ -268,9 +349,15 @@ test("closing answers whatever is still waiting, and a crashed worker does too",
 
   const b = silent();
   const crashed = connect(b);
+  const seen: IndexStatus[] = [];
+  crashed.onStatus((s) => seen.push(s));
+  const last = { state: "indexing", notes: 7, sections: 9, embedded: 0, failed: [], updatedAt: 5, done: 1, total: 2 } as const;
+  b.onmessage?.({ data: { status: { ...last, failed: [] } } } as unknown as MessageEvent);
   const lost = crashed.search("x");
   b.onerror?.({ message: "out of memory" } as ErrorEvent);
   await expect(lost).rejects.toThrow(/stopped working.*Reload/);
+  // nothing else would tell the page that indexing has ended
+  expect(seen.at(-1)).toMatchObject({ state: "error", problem: "other", notes: 7, message: expect.stringMatching(/stopped working.*Reload/) });
 });
 
 test("a stolen tab stops sending notes to the embedding service", async () => {

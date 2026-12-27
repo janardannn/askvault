@@ -34,6 +34,7 @@
 .report-name { font-size: 18px; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 13px 0 6px; }
 .report .side-note { padding: 0; }
+.report .set-result { margin-top: 12px; }
 .report .tabs { margin: 20px 0 16px; }
 
 .run, .coverage { margin-top: 16px; padding: 15px 17px; border: 1px solid var(--border); border-radius: 14px; background: rgba(25, 24, 34, 0.75); }
@@ -51,15 +52,30 @@
 .run-facts small { color: var(--muted); font-size: 12px; font-weight: 400; }
 
 .coverage { padding-block: 11px; font-size: 13px; }
-.coverage > p:first-child { display: flex; align-items: center; gap: 10px; }
-.coverage > p:first-child > span { flex: 1; }
+.coverage > p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.coverage > p:first-child > span { flex: 1 1 230px; }
+.coverage > p:first-child > button { margin-left: auto; }
 .coverage > p > .icon { color: var(--ok); }
 .coverage.partial { border-color: rgba(240, 198, 116, 0.42); }
 .coverage.partial > p > .icon { color: var(--warn); }
 .coverage strong { font-weight: 600; }
-.coverage summary { margin: 6px 0 0 26px; color: var(--accent-soft); }
-.coverage ul { margin: 6px 0 2px; padding-left: 44px; overflow-wrap: anywhere; }
+.coverage > details:not(.unsure) summary { margin: 6px 0 0 26px; color: var(--accent-soft); }
+.coverage > details:not(.unsure) ul { margin: 6px 0 2px; padding-left: 44px; overflow-wrap: anywhere; }
 .coverage .side-note { margin: 6px 0 0 26px; }
+
+.agree { margin-top: 16px; padding: 15px 17px; border: 1px solid var(--accent-line); border-radius: 14px; background: var(--bg-2); }
+.agree h3 { font-size: 15px; font-weight: 600; }
+.agree > p { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.agree > p strong { color: var(--text); font-weight: 600; }
+.agree .agree-changed { display: flex; gap: 8px; color: var(--warn); }
+.agree-changed .icon { margin-top: 2px; }
+.agree-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 13px; }
+
+.unsure { margin-top: 12px; font-size: 13px; }
+.unsure summary { display: flex; gap: 8px; color: var(--warn); }
+.unsure summary .icon { margin-top: 2px; }
+.unsure-more { color: var(--accent-soft); white-space: nowrap; }
+.unsure ul { max-height: 180px; margin: 6px 0 2px; padding-left: 40px; overflow-y: auto; color: var(--muted); overflow-wrap: anywhere; }
 
 .findings section + section { margin-top: 18px; }
 .finding-note { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
@@ -74,5 +90,4 @@
   .plan-name { flex-direction: column; gap: 0; }
   .plan-name .lib-title { max-width: 100%; }
   .review-foot { flex-direction: column; align-items: stretch; gap: 11px; }
-  .coverage > p:first-child { flex-wrap: wrap; }
 }

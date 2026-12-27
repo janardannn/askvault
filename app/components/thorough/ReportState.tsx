@@ -5,13 +5,13 @@ export const readCount = (r: Report) => r.notes.filter((n) => n.status !== "wait
 
 /** One or two words on how far a report is. */
 export function ReportState({ report }: { report: Report }) {
-  const failed = report.notes.filter((n) => n.status === "failed").length;
+  const missed = report.notes.filter((n) => n.status === "failed").length + (report.unsure?.length ?? 0);
   const [text, tone] =
     report.state === "running" ? [`${count(readCount(report))} of ${count(report.notes.length)}`, "busy"]
     : report.state === "paused" ? ["Paused", "warn"]
     : report.state === "over-budget" ? ["Over estimate", "warn"]
     : report.state === "failed" ? ["Stopped", "bad"]
-    : failed ? [`${count(failed)} missed`, "warn"]
+    : missed ? [`${count(missed)} missed`, "warn"]
     : ["Done", "ok"];
   return <span className={`state state-${tone}`}>{text}</span>;
 }

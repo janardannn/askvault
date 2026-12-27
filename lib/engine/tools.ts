@@ -3,7 +3,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { EngineError } from "./errors";
-import { fold } from "./filters";
+import { dayOf, fold, folderOf } from "./filters";
 import type { Engine, ExactResult, Filters, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
 
 const EXACT_SHOWN = 40;
@@ -93,24 +93,22 @@ const clamp = (n: number | undefined, usual: number, most: number) => Math.min(m
 const outside = (path: string) =>
   new EngineError(`The user limited this chat to other notes, so "${path}" can't be used. Tell them if they need it.`);
 
-const folderOf = (f: Filters) => f.folder?.trim().replace(/^\/+|\/+$/g, "") || undefined;
-
 /** The user's limits and the model's own, both at once. Null when no note could match. */
-export function narrow(user: Filters, asked: Filters): Filters | null {
-  const [mine, theirs] = [folderOf(user), folderOf(asked)];
+function narrow(user: Filters, asked: Filters): Filters | null {
+  const [mine, theirs] = [folderOf(user), folderOf({ folder: asked.folder?.trim() })]; // models add stray spaces
   const inside = (a: string, b: string) => fold(a) === fold(b) || fold(a).startsWith(fold(b) + "/");
-  let folder = mine ?? theirs;
+  let folder = mine || theirs;
   if (mine && theirs) {
     if (inside(theirs, mine)) folder = theirs;
     else if (!inside(mine, theirs)) return null;
   }
-  const latest = [user.after, asked.after].filter((d) => d?.trim()).sort();
-  const earliest = [user.before, asked.before].filter((d) => d?.trim()).sort();
+  // compared as full days: as text, "2024-03" would come before a limit in early March
+  const days = (edge: "after" | "before") => [user, asked].flatMap((f) => dayOf(f, edge) ?? []).sort();
   return {
     folder,
     tags: [...(user.tags ?? []), ...(asked.tags ?? [])],
-    after: latest.at(-1),
-    before: earliest[0],
+    after: days("after").at(-1),
+    before: days("before")[0],
   };
 }
 
@@ -130,9 +128,10 @@ export function describeLimits(f: Filters): string {
 async function allowedPaths(engine: Engine, limits: Filters): Promise<Set<string> | null> {
   if (!describeLimits(limits)) return null;
   const paths = new Set<string>();
-  for (;;) {
-    const { total, notes } = await engine.listNotes({ ...limits, sort: "path", limit: 100, offset: paths.size });
+  // by position, since a note added meanwhile makes one come up twice
+  for (let offset = 0; ; offset += 100) {
+    const { total, notes } = await engine.listNotes({ ...limits, sort: "path", limit: 100, offset });
     for (const n of notes) paths.add(n.path);
-    if (!notes.length || paths.size >= total) return paths;
+    if (offset + 100 >= total) return paths;
   }
 }

@@ -5,7 +5,7 @@ import { deleteReport, getReport, listReports, putReport, updateReport } from "@
 import { createStorage } from "@/lib/storage";
 import type { Storage } from "@/lib/storage/types";
 import { FakeFolder } from "./fake-vault";
-import { chat, device, report, uuid } from "./storage-fakes";
+import { chat, device, macDisk, report, savableHandles, uuid } from "./storage-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const vault = new FakeFolder({ "a.md": "secret note" }, "Garden");
@@ -118,6 +118,125 @@ test("two reports with the same title each get a file", async () => {
   for (const p of pages) expect(p.split("/")).toHaveLength(2);
 });
 
+const disks: [string, (f: FakeFolder) => any][] = [["tells capitals apart", (f) => f.handle], ["ignores capitals and accents", (f) => macDisk(f.handle)]];
+const pages = (f: FakeFolder) => names(f).filter((n) => n.endsWith(".md"));
+
+test.each(disks)("on a disk that %s, a report renamed by capitals or accents keeps its readable file", async (_, disk) => {
+  const data = new FakeFolder({}, "Data", true);
+  const r = report({ title: "plan for cafe\u0301" });
+  await putReport(r);
+  const storage = start();
+  await storage.connectFolder(disk(data));
+  expect(pages(data)).toEqual(["reports/plan for cafe\u0301.md"]);
+  for (const title of ["Plan for cafe\u0301", "Plan for caf\u00e9", "Plan", "PLAN", "Something else"]) {
+    await updateReport(r.id, (x) => ({ ...x, title }));
+    await storage.syncNow();
+    expect(pages(data)).toEqual([`reports/${title}.md`]);
+    expect(data.files.get(`reports/${title}.md`)!.text).toContain(title);
+  }
+  await deleteReport(r.id);
+  await storage.syncNow();
+  expect(names(data)).toEqual(["deletions.json"]);
+});
+
+test.each(disks)("on a disk that %s, reports whose titles differ only by capitals or accents each keep a file", async (_, disk) => {
+  const data = new FakeFolder({ "reports/RESUME.md": "my own page" }, "Data", true);
+  const all = ["plan", "Plan", "PLAN", "re\u0301sume\u0301", "R\u00e9sum\u00e9", "Resume"].map((title) => report({ title }));
+  for (const r of all) await putReport(r);
+  const storage = start();
+  await storage.connectFolder(disk(data));
+  const own = () => pages(data).filter((n) => n !== "reports/RESUME.md");
+  const folded = () => new Set(own().map((n) => n.normalize("NFC").toLowerCase()));
+  expect(own()).toHaveLength(6);
+  expect(folded().size).toBe(6); // so the folder can move to any other disk
+  const [a, b] = all;
+  await updateReport(a.id, (x) => ({ ...x, title: "PLan" }));
+  await updateReport(b.id, (x) => ({ ...x, title: "plAN" }));
+  await storage.syncNow();
+  await storage.syncNow();
+  expect(own()).toHaveLength(6);
+  expect(folded().size).toBe(6);
+  for (const r of all) expect(own().filter((n) => data.files.get(n)!.text.startsWith(`---\naskvault: ${r.id}\n`))).toHaveLength(1);
+  await deleteReport(a.id);
+  await storage.syncNow();
+  expect(own()).toHaveLength(5);
+  expect(data.files.get("reports/RESUME.md")!.text).toBe("my own page");
+});
+
+test("a name Chrome refuses still gets a readable file, and only one", async () => {
+  const data = new FakeFolder({}, "Data", true);
+  const picky = (folder: any): any => ({
+    ...folder,
+    getDirectoryHandle: async (name: string, opts: any) => picky(await folder.getDirectoryHandle(name, opts)),
+    getFileHandle: async (name: string, opts: any) => {
+      if (/^Odd/.test(name)) throw new TypeError("Name is not allowed.");
+      return folder.getFileHandle(name, opts);
+    },
+  });
+  const r = report({ title: "Fine" });
+  await putReport(r);
+  const storage = start();
+  await storage.connectFolder(picky(data.handle));
+  await updateReport(r.id, (x) => ({ ...x, title: "Odd" }));
+  await storage.syncNow();
+  expect(pages(data)).toEqual([`reports/Report ${r.id.slice(0, 8)}.md`]);
+  expect(storage.status().folder).toMatchObject({ state: "ready", message: undefined });
+});
+
+test("one file that can't be read is left alone, and everything else still syncs", async () => {
+  const [there, stuck, gone] = [chat({ title: "There" }), chat({ title: "Only online" }), chat({ title: "Vanishes" })];
+  const data = new FakeFolder(Object.fromEntries([there, stuck, gone].map((c) => [`chats/${c.id}.json`, JSON.stringify(c)])), "Data", true);
+  const flaky = (folder: any): any => ({
+    ...folder,
+    getDirectoryHandle: async (name: string, opts: any) => flaky(await folder.getDirectoryHandle(name, opts)),
+    async *entries() {
+      for await (const [name, handle] of folder.entries()) {
+        const fault = name.startsWith(stuck.id) ? "NotReadableError" : name.startsWith(gone.id) ? "NotFoundError" : null;
+        const getFile = async () => { throw Object.assign(new Error("x"), { name: fault }); };
+        yield [name, fault ? { ...handle, getFile } : handle];
+      }
+    },
+  });
+  const mine = chat({ title: "Here" });
+  await putChat(mine);
+  const storage = start();
+  await storage.connectFolder(flaky(data.handle));
+  expect((await listChats()).map((c) => c.title).sort()).toEqual(["Here", "There"]);
+  expect(names(data)).toContain(`chats/${mine.id}.json`);
+  expect(JSON.parse(data.files.get(`chats/${stuck.id}.json`)!.text).title).toBe("Only online");
+  expect(storage.status().folder).toMatchObject({ state: "ready", message: expect.stringMatching(/^2 items there couldn't be read/) });
+});
+
+test("a folder that is gone is reported even when there is nothing to save, and comes back", async () => {
+  const data = new FakeFolder({}, "Data", true);
+  let missing = false;
+  const lost = () => Object.assign(new Error("x"), { name: "NotFoundError" });
+  const usb: any = {
+    ...(data.handle as any),
+    async *entries() {
+      if (missing) throw lost();
+      yield* (data.handle as any).entries();
+    },
+    getDirectoryHandle: async (name: string, opts: any) => {
+      if (missing) throw lost();
+      return data.handle.getDirectoryHandle(name, opts);
+    },
+  };
+  const storage = start();
+  await storage.connectFolder(usb);
+  missing = true;
+  await storage.syncNow();
+  expect(storage.status().folder).toMatchObject({ state: "error", message: expect.stringMatching(/can't be found/) });
+  const c = chat();
+  await putChat(c);
+  await storage.syncNow();
+  expect(await getChat(c.id)).toEqual(c); // a folder that is gone isn't an empty one
+  missing = false;
+  await storage.syncNow();
+  expect(storage.status().folder?.state).toBe("ready");
+  expect(names(data)).toEqual([`chats/${c.id}.json`]);
+});
+
 test("a crafted file can't write outside its folder or bring in something broken", async () => {
   const evil = chat({ id: "../../escape", updatedAt: 9e12 });
   const id = uuid();
@@ -166,13 +285,6 @@ test("the vault, a folder inside it and a folder around it are refused", async (
   await storage.connectFolder(await outer.handle.getDirectoryHandle("Other"));
   expect(storage.status().folder?.state).toBe("ready");
 });
-
-/** Folder handles can be saved in Chrome, but the fake ones can't be copied. */
-function savableHandles() {
-  const real = structuredClone;
-  const isHandle = (v: any) => v?.kind === "directory" && "__folder" in v;
-  vi.stubGlobal("structuredClone", (v: any) => (isHandle(v) ? v : real(v)));
-}
 
 test("the folder is remembered, and Chrome asking again is shown rather than hidden", async () => {
   savableHandles();

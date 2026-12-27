@@ -1,8 +1,10 @@
 /** Chooses the notes for a run and works out what reading them would cost. */
 
 import { AUTO_FREE, ensureCatalog, findModel } from "../catalog";
+import { fold, folderOf } from "../engine/filters";
 import type { Engine, Filters, SectionHit } from "../engine/protocol";
 import { explainError } from "../errors";
+import { condense, sizeOf, type Piece } from "./condense";
 import type { PlannedNote, RunPlan, Scope } from "./types";
 
 const FALLBACK_CONTEXT = 32_000;
@@ -10,6 +12,7 @@ const FALLBACK_CONTEXT = 32_000;
 const LONGEST_PART = 24_000;
 const PROMPT_TOKENS = 450;
 const REPORT_TOKENS = 1500;
+const CONDENSED_TO = 0.6;
 
 /** Four bytes a token holds up across languages, unlike four characters. */
 export function tokensOf(text: string): number {
@@ -33,20 +36,59 @@ export function priceOf(model: string, input: number, output: number): number | 
   return price ? (input * price.inCost + output * price.outCost) / 1e6 : null;
 }
 
-/** Everything a run would send and receive: reading each note, then writing the report. */
-export function estimate(notes: { tokens: number }[], model: string): { tokens: number; cost: number | null } {
-  if (notes.length === 0) return { tokens: 0, cost: priceOf(model, 0, 0) };
+export const pieceOf = (numbers: number[], text: string): Piece => ({ numbers, text, tokens: tokensOf(text) });
+
+/** What fits beside the question when findings are condensed or written up. */
+export const roomForFindings = (model: string, question: string) => roomFor(model).text - tokensOf(question);
+
+/** Condensed findings by round and place in it, so what is paid for is never asked for again. */
+export type Condensed = Record<string, string>;
+export const placeOf = (round: number, nth: number) => `${round}.${nth}`;
+
+/**
+ * Everything still to send and receive: reading these notes, then condensing and
+ * writing up what they give together with the findings `held` already.
+ */
+export function estimate(
+  notes: { tokens: number }[],
+  model: string,
+  question = "",
+  held: Piece[] = [],
+  condensed: Condensed = {},
+): { tokens: number; cost: number | null } {
   const size = partSize(model);
+  const overhead = PROMPT_TOKENS + tokensOf(question);
   let input = 0;
-  let found = 0;
-  for (const { tokens } of notes) {
-    input += tokens + PROMPT_TOKENS * Math.max(1, Math.ceil(tokens / size));
-    found += Math.min(2000, 200 + tokens * 0.25);
+  let output = 0;
+  const ask = (tokens: number, answer: number, times = 1) => {
+    input += tokens + overhead * times;
+    output += answer;
+  };
+  const expected = notes.map(({ tokens }): Piece => {
+    const parts = Math.max(1, Math.ceil(tokens / size));
+    const found = parts * Math.min(2000, 200 + (tokens / parts) * 0.25);
+    ask(tokens, found, parts);
+    return { numbers: [], text: "", tokens: found };
+  });
+
+  const pieces = [...held, ...expected];
+  if (pieces.length) {
+    const { answer } = roomFor(model);
+    const rounds = condense(pieces, roomForFindings(model, question));
+    let step = rounds.next();
+    for (let round = 0; !step.done; round++) {
+      const shorter = step.value.map((group, i): Piece => {
+        const text = condensed[placeOf(round, i)];
+        if (text !== undefined) return pieceOf([], text);
+        const kept = Math.min(answer, sizeOf(group) * CONDENSED_TO);
+        ask(sizeOf(group), kept);
+        return { numbers: [], text: "", tokens: kept };
+      });
+      step = rounds.next(shorter);
+    }
+    const material = sizeOf(step.value.pieces);
+    if (step.value.fits) ask(material, Math.min(answer, REPORT_TOKENS + material * 0.1));
   }
-  const { text } = roomFor(model);
-  const stages = found > text ? 2 : 1;
-  input += found * stages + PROMPT_TOKENS;
-  const output = found + REPORT_TOKENS + (stages > 1 ? found / 2 : 0);
   return { tokens: Math.ceil(input + output), cost: priceOf(model, input, output) };
 }
 
@@ -69,35 +111,41 @@ const unlisted = (path: string): PlannedNote => ({
   tokens: 0,
 });
 
-/** `unlisted` are chosen notes the index doesn't hold. They are tried, so they can be reported. */
-export async function findNotes(
-  engine: Engine,
-  question: string,
-  scope: Scope,
-): Promise<{ notes: PlannedNote[]; unlisted: PlannedNote[] }> {
+export interface Found {
+  notes: PlannedNote[];
+  unlisted: PlannedNote[]; // the index doesn't hold these, but they are tried, so they can be reported
+  unsure: string[]; // couldn't be opened, so nobody knows whether they match
+}
+
+/**
+ * `before` holds the notes a report covers already, for running it again. Then
+ * nothing may be sent, so new notes are searched for by their words only.
+ */
+export async function findNotes(engine: Engine, question: string, scope: Scope, before?: ReadonlySet<string>): Promise<Found> {
+  const { failed } = await engine.status();
   if (scope.kind === "notes") {
     const known = new Map((await listAll(engine)).map((n) => [n.path, n]));
     const paths = [...new Set(scope.paths)];
-    return {
-      notes: paths.flatMap((p) => known.get(p) ?? []),
-      unlisted: paths.filter((p) => !known.has(p)).map(unlisted),
-    };
+    // when a report is run again, a note that is gone was deleted, unless it only couldn't be opened
+    const missing = paths.filter((p) => !known.has(p) && (!before || failed.includes(p)));
+    return { notes: paths.flatMap((p) => known.get(p) ?? []), unlisted: missing.map(unlisted), unsure: [] };
   }
+
   const filters = scope.filters ?? {};
-  const listed = await listAll(engine, filters);
+  let notes = await listAll(engine, filters);
   if (scope.kind === "relevant") {
-    const known = new Map(listed.map((n) => [n.path, n]));
-    return { notes: (await relevantPaths(engine, question, filters)).flatMap((p) => known.get(p) ?? []), unlisted: [] };
-  }
-  // whether an unreadable note has a tag or date can't be known, but its folder can
-  const failed = filters.tags?.length || filters.after || filters.before ? [] : (await engine.status()).failed;
-  const missed = failed.filter(
-    (p) => (!filters.folder || p.startsWith(`${filters.folder}/`)) && !listed.some((n) => n.path === p),
-  );
-  return {
-    notes: listed.sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path)),
-    unlisted: missed.map(unlisted),
-  };
+    const known = new Map(notes.map((n) => [n.path, n]));
+    const paths = await relevantPaths(engine, question, filters, !before);
+    notes = [...new Set([...(before ?? []), ...paths])].flatMap((p) => known.get(p) ?? []);
+  } else notes.sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
+
+  // the folder of a note that can't be opened is known, but not its tags, its date or what it is about
+  const folder = fold(folderOf(filters));
+  const chosen = new Set(notes.map((n) => n.path));
+  const unopened = failed.filter((p) => !chosen.has(p) && (!folder || fold(p).startsWith(`${folder}/`)));
+  const certain = scope.kind === "filters" && !filters.tags?.length && !filters.after && !filters.before;
+  const belongs = (path: string) => certain || !!before?.has(path);
+  return { notes, unlisted: unopened.filter(belongs).map(unlisted), unsure: unopened.filter((p) => !belongs(p)) };
 }
 
 export async function planRun(engine: Engine, question: string, scope: Scope, model: string): Promise<RunPlan> {
@@ -111,9 +159,10 @@ export async function planRun(engine: Engine, question: string, scope: Scope, mo
     question,
     scope,
     notes,
+    unsure: found.unsure,
     model,
     tokens: notes.reduce((sum, n) => sum + n.tokens, 0),
-    estimatedCost: estimate(notes, model).cost,
+    estimatedCost: estimate(notes, model, question).cost,
   };
 }
 
@@ -145,14 +194,14 @@ function subjectOf(question: string): { subject: string; topics: string[] } {
 }
 
 /** Best matches first, but every match: the user decides what to drop, not a cut-off. */
-async function relevantPaths(engine: Engine, question: string, filters: Filters): Promise<string[]> {
+async function relevantPaths(engine: Engine, question: string, filters: Filters, byMeaning: boolean): Promise<string[]> {
   const { subject, topics } = subjectOf(question);
   const limit = Math.max(500, (await engine.status()).sections);
   const found = new Set<string>();
   const keep = (hits: SectionHit[]) => hits.forEach((h) => found.add(h.path));
-  keep(await engine.search(subject, { filters, limit }));
+  keep(await engine.search(subject, { filters, limit, mode: byMeaning ? "auto" : "keyword" }));
   // the full question only adds what is close in meaning; its other words match anything
-  if (subject !== question)
+  if (byMeaning && subject !== question)
     keep((await engine.search(question, { filters, limit })).filter((h) => h.via.includes("meaning")));
   for (const topic of topics) if (topic !== subject) keep(await engine.search(topic, { filters, limit, mode: "keyword" }));
   return [...found];

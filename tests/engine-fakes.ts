@@ -2,6 +2,7 @@
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { vi } from "vitest";
 import { EngineCore } from "@/lib/engine/core";
+import type { Store } from "@/lib/engine/host";
 import type { EngineConfig, IndexStatus } from "@/lib/engine/protocol";
 import { FakeFolder } from "./fake-vault";
 
@@ -9,7 +10,7 @@ import { FakeFolder } from "./fake-vault";
 const sqlite3 = await sqlite3InitModule();
 export const memoryDb = () => new sqlite3.oo1.DB(":memory:");
 
-export const ON: EngineConfig = { excluded: [], embedding: { apiKey: "test", model: "fake/embed", allowTraining: false } };
+export const ON: EngineConfig = { excluded: [], embedding: { apiKey: "test", model: "fake/embed", providers: ["fake"], allowTraining: false } };
 export const OFF: EngineConfig = { excluded: [], embedding: null };
 
 export async function engineFor(files: Record<string, string> | FakeFolder, config = OFF, db = memoryDb()) {
@@ -47,3 +48,57 @@ export function stubEmbeddings(answer?: (body: any, n: number) => Response | nul
   return calls;
 }
 export const sentTexts = (calls: any[]): string[] => calls.flatMap((c) => c.body.input);
+
+// ---- tabs of one browser ----------------------------------------------------
+
+/** The parts of Chrome's lock manager the engine uses. */
+export function fakeLocks() {
+  const held = new Map<string, { steal: (e: Error) => void }>();
+  const waiting = new Map<string, (() => void)[]>();
+  const request = async (name: string, opts: LockOptions, cb: (lock: unknown) => unknown): Promise<unknown> => {
+    if (held.has(name) && opts.steal) {
+      held.get(name)!.steal(Object.assign(new Error("Lock stolen"), { name: "AbortError" }));
+      held.delete(name);
+    } else if (held.has(name)) {
+      if (opts.ifAvailable) return cb(null);
+      await new Promise<void>((resolve, reject) => {
+        waiting.set(name, [...(waiting.get(name) ?? []), resolve]);
+        opts.signal?.addEventListener("abort", () => reject(opts.signal!.reason));
+      });
+    }
+    let steal!: (e: Error) => void;
+    const stolen = new Promise<never>((_, reject) => (steal = reject));
+    const mine = { steal };
+    held.set(name, mine);
+    try {
+      return await Promise.race([Promise.resolve(cb({ name })), stolen]);
+    } finally {
+      if (held.get(name) === mine) held.delete(name);
+      waiting.get(name)?.shift()?.();
+    }
+  };
+  return { request, held } as unknown as LockManager & { held: Map<string, unknown> };
+}
+
+/** One index file that, like the real one, only one tab may have open. */
+export function sharedFile() {
+  const file = { db: memoryDb(), openBy: null as object | null, erased: 0 };
+  const store = (): Store => {
+    const me = {};
+    return {
+      async open() {
+        if (file.openBy && file.openBy !== me) throw new Error("the file is still open in another tab");
+        file.openBy = me;
+        return file.db;
+      },
+      close() {
+        if (file.openBy === me) file.openBy = null;
+      },
+      async erase() {
+        file.erased++;
+        file.db = memoryDb();
+      },
+    };
+  };
+  return { file, store };
+}

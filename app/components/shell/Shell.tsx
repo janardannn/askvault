@@ -4,9 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { cleanFilters } from "@/app/lib/filters";
 import { buildNoteIndex } from "@/app/lib/note-index";
 import type { Scope } from "@/lib/analysis/types";
-import { buildExtraInstructions, EMPTY_AGENT_CONFIG, loadAgentConfig, saveAgentConfig, type AgentConfig } from "@/lib/agent-config";
+import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
-import type { Filters } from "@/lib/engine/protocol";
 import type { Secrets } from "@/lib/secrets";
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
@@ -26,6 +25,8 @@ import { SettingsPanel } from "../settings/SettingsPanel";
 import { ReportView } from "../thorough/ReportView";
 import { ReviewView } from "../thorough/ReviewView";
 import { Empty, Loading } from "../ui/controls";
+import { Dialog } from "../ui/Dialog";
+import { Broken, ErrorBoundary } from "../ui/ErrorBoundary";
 import { Resizer } from "../ui/Resizer";
 import { Blocked } from "./Blocked";
 import { CommandMenu, type Command } from "./CommandMenu";
@@ -63,10 +64,20 @@ export function Shell(props: ShellProps) {
 
   // ---- chats
   const [infos, setInfos] = useState<Record<string, ChatInfo>>({});
-  const onInfo = useCallback((id: string, info: ChatInfo) => setInfos((all) => (all[id] === info ? all : { ...all, [id]: info })), []);
+  const onInfo = useCallback(
+    (id: string, info: ChatInfo | null) =>
+      setInfos((all) => {
+        const next = { ...all };
+        if (info) next[id] = info;
+        else delete next[id];
+        return next;
+      }),
+    [],
+  );
   const busyIds = Object.keys(infos).filter((id) => infos[id].busy).join();
   const busy = useMemo(() => new Set(busyIds ? busyIds.split(",") : []), [busyIds]);
-  const { sessions, active, startNew, open, reload } = useSessions(busy);
+  const { sessions, active, startNew, open, reload, drop, setFilters } = useSessions(busy);
+  const { filters } = sessions.find((s) => s.id === active)!;
   const info = infos[active] ?? emptyInfo(model);
   const library = useLibrary(workspace, (chat) => {
     const shown = infos[chat.id];
@@ -78,14 +89,12 @@ export function Shell(props: ShellProps) {
   // ---- what is shown
   const [view, setView] = useState<View>({ kind: "chat" });
   const [mode, setMode] = useState<Mode>("ask");
-  const [filters, setFilters] = useState<Filters>({});
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<NoteTarget | null>(null);
   const [tab, setTab] = useState<PanelTab>("sources");
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [overlay, setOverlay] = useState<"menu" | "about" | null>(null);
-  const [agentConfig, setAgentConfig] = useState<AgentConfig>(EMPTY_AGENT_CONFIG);
-  useEffect(() => setAgentConfig(loadAgentConfig()), []);
+  const agentConfig = useAgentConfig();
   const extra = useMemo(() => buildExtraInstructions(agentConfig), [agentConfig]);
 
   // ---- side panels
@@ -106,14 +115,14 @@ export function Shell(props: ShellProps) {
     showPanel();
   }, [showPanel]);
 
-  const started = info.started;
+  const unused = infos[active]?.started === false; // a chat that can't be shown says nothing about itself
   const actions = useMemo<Actions>(() => {
     const show = (next: View) => {
       setView(next);
       setDrawer(null);
     };
     const fresh = (next: Mode) => {
-      if (started) startNew();
+      if (!unused) startNew();
       setMode(next);
       setDraft({ key: Date.now(), text: "" });
       show({ kind: "chat" });
@@ -135,12 +144,13 @@ export function Shell(props: ShellProps) {
       },
       draft: (text, opts) => {
         setMode(opts?.mode ?? "ask");
-        if (opts?.filters) setFilters(opts.filters);
+        const limits = opts?.filters;
+        if (limits) setFilters(() => cleanFilters(limits));
         setDraft({ key: Date.now(), text });
         show({ kind: "chat" });
       },
       review: (question, scope) => show({ kind: "review", question, scope }),
-      setFilters: (f) => setFilters(cleanFilters(f)),
+      setFilters: (f) => setFilters(() => cleanFilters(f)),
       toggleTag: (tag) =>
         setFilters((f) => cleanFilters({ ...f, tags: f.tags?.includes(tag) ? f.tags.filter((t) => t !== tag) : [...(f.tags ?? []), tag] })),
       openSettings: setSettings,
@@ -149,7 +159,7 @@ export function Shell(props: ShellProps) {
         setOverlay("about");
       },
     };
-  }, [chats, open, startNew, started, showPanel]);
+  }, [chats, open, startNew, setFilters, unused, showPanel]);
 
   const blocked = status?.state === "blocked";
   useEffect(() => {
@@ -162,18 +172,18 @@ export function Shell(props: ShellProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [blocked]);
 
-  // a chat or report deleted from the sidebar closes here too
+  // a chat or report that is deleted closes here too
   const report = view.kind === "report" ? reports?.find((r) => r.id === view.id) : undefined;
   const removeChat = library.removeChat;
   const shownLibrary = useMemo(
-    () => ({ ...library, removeChat: (id: string) => (id === active && startNew(), removeChat(id)) }),
-    [library, active, startNew, removeChat],
+    () => ({ ...library, removeChat: (id: string) => (drop(id), removeChat(id)) }),
+    [library, drop, removeChat],
   );
 
   const commands: Command[] = [
     { label: "New chat", icon: "plus", run: actions.newChat },
     { label: "New analysis", icon: "report", hint: "Read every chosen note", run: actions.newAnalysis },
-    { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters({}) },
+    { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters(() => ({})) },
     { label: "Check for changed notes", icon: "retry", run: sync },
     ...(wide ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
     { label: "Show sources", icon: "stack", hint: "Notes behind the answer", run: showSources },
@@ -184,6 +194,12 @@ export function Shell(props: ShellProps) {
 
   const sidebar = <Sidebar library={shownLibrary} activeChat={view.kind === "chat" ? active : null} activeReport={report?.id ?? null} busy={busy} filters={filters} />;
   const panel = <SidePanel tab={tab} onTab={setTab} sources={info.sources} busy={info.busy} note={note} onClose={closePanel} />;
+  /** The stored copy has everything the damaged view had, so trying again never starts from less. */
+  const retryChat = (id: string, retry: () => void) => {
+    const chat = chats?.find((c) => c.id === id);
+    if (chat) reload(chat);
+    retry();
+  };
   const sidebarShown = wide ? layout.sidebarOpen : drawer === "sidebar";
   const panelShown = wide ? panelOpen : drawer === "panel";
 
@@ -216,34 +232,60 @@ export function Shell(props: ShellProps) {
                 )}
                 <main className="centre">
                   {sessions.map((s) => (
-                    <ChatView
+                    <ErrorBoundary
                       key={s.key}
-                      id={s.id}
-                      hidden={view.kind !== "chat" || s.id !== active}
-                      initialMessages={s.messages}
-                      initialEvents={s.events}
-                      apiKey={secrets.openrouter}
-                      pref={pref}
-                      onPref={onPref}
-                      extra={extra}
-                      mode={mode}
-                      onMode={setMode}
-                      filters={filters}
-                      draft={s.id === active ? draft : null}
-                      chats={chats ?? []}
-                      reports={reports ?? []}
-                      notice={<EngineNotice onAllow={props.onAllow} onChangeVault={props.onChangeVault} />}
-                      onSaved={onSaved}
-                      onInfo={onInfo}
-                      onShowSources={showSources}
-                    />
+                      fallback={(error, retry) => (
+                        <div className="view" hidden={view.kind !== "chat" || s.id !== active}>
+                          <Broken what="chat" error={error} onRetry={() => retryChat(s.id, retry)} onDelete={() => void shownLibrary.removeChat(s.id)} />
+                        </div>
+                      )}
+                    >
+                      <ChatView
+                        id={s.id}
+                        hidden={view.kind !== "chat" || s.id !== active}
+                        initialMessages={s.messages}
+                        initialEvents={s.events}
+                        apiKey={secrets.openrouter}
+                        pref={pref}
+                        onPref={onPref}
+                        extra={extra}
+                        mode={mode}
+                        onMode={setMode}
+                        filters={s.filters}
+                        draft={s.id === active ? draft : null}
+                        chats={chats ?? []}
+                        reports={reports ?? []}
+                        notice={<EngineNotice onAllow={props.onAllow} onChangeVault={props.onChangeVault} />}
+                        onSaved={onSaved}
+                        onInfo={onInfo}
+                        onShowSources={showSources}
+                      />
+                    </ErrorBoundary>
                   ))}
                   {view.kind === "review" && (
                     <ReviewView question={view.question} scope={view.scope} model={model} onBack={() => setView({ kind: "chat" })} />
                   )}
                   {view.kind === "report" &&
                     (report ? (
-                      <ReportView key={report.id} report={report} library={library} />
+                      <ErrorBoundary
+                        key={report.id}
+                        watch={report}
+                        fallback={(error, retry) => (
+                          <div className="view">
+                            <Broken
+                              what="report"
+                              error={error}
+                              onRetry={retry}
+                              onDelete={() => {
+                                void library.removeReport(report.id);
+                                actions.newAnalysis();
+                              }}
+                            />
+                          </div>
+                        )}
+                      >
+                        <ReportView report={report} library={library} />
+                      </ErrorBoundary>
                     ) : reports ? (
                       <Empty title="This report is gone">It was deleted, here or on another device.</Empty>
                     ) : (
@@ -264,7 +306,17 @@ export function Shell(props: ShellProps) {
                   {drawer === "sidebar" ? sidebar : panel}
                 </Drawer>
               )}
-              {overlay === "menu" && <CommandMenu library={library} commands={commands} onClose={() => setOverlay(null)} />}
+              {overlay === "menu" && (
+                <ErrorBoundary
+                  fallback={(error, retry) => (
+                    <Dialog label="Search and commands" onClose={() => setOverlay(null)}>
+                      <Broken what="menu" error={error} onRetry={retry} />
+                    </Dialog>
+                  )}
+                >
+                  <CommandMenu library={library} commands={commands} onClose={() => setOverlay(null)} />
+                </ErrorBoundary>
+              )}
               {overlay === "about" && <AboutPanel onClose={() => setOverlay(null)} />}
               {settings && (
                 <SettingsPanel
@@ -275,11 +327,6 @@ export function Shell(props: ShellProps) {
                   modelPref={pref}
                   onModel={onPref}
                   onChangeVault={props.onChangeVault}
-                  agentConfig={agentConfig}
-                  onAgentConfig={(c) => {
-                    setAgentConfig(c);
-                    saveAgentConfig(c);
-                  }}
                   usage={info.usage}
                   onSaved={saved}
                   onRemoveKey={props.onRemoveKey}

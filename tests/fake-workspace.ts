@@ -1,6 +1,6 @@
 /** An in-memory Workspace that behaves like the real one, for interface tests and for looking at the site. */
 
-import type { Analysis, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
+import type { Analysis, NextRun, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
 import type { Engine, EngineConfig, Filters, IndexStatus, NoteMeta, RelatedNote, SectionHit } from "@/lib/engine/protocol";
 import type { Storage, StorageStatus } from "@/lib/storage/types";
 import type { Workspace } from "@/lib/workspace";
@@ -56,6 +56,10 @@ export interface FakeOptions {
   vaultId?: string;
   blocked?: boolean;
   failed?: string[];
+  /** Notes a plan reports as impossible to open. */
+  unsure?: string[];
+  /** Embedding models this vault is already prepared with. */
+  prepared?: string[];
   /** Pause between notes in a thorough run. */
   pace?: number;
   /** Charge three times the estimate, to reach the cost stop. */
@@ -88,7 +92,7 @@ export function createFakeEngine(opts: FakeOptions = {}) {
 
   let status: IndexStatus = { state: "idle", notes: 0, sections: 0, embedded: 0, failed: [], updatedAt: null };
   const set = (patch: Partial<IndexStatus>) => {
-    status = { ...status, done: undefined, total: undefined, message: undefined, ...patch };
+    status = { ...status, done: undefined, total: undefined, message: undefined, problem: undefined, ...patch };
     status$.emit(status);
     return status;
   };
@@ -186,9 +190,11 @@ export function createFakeEngine(opts: FakeOptions = {}) {
         tags: [...tags].map(([tag, n]) => ({ tag, notes: n })).sort((a, b) => b.notes - a.notes),
       };
     },
-    async estimateEmbedding() {
-      log("estimateEmbedding");
-      return { sections: sections().length, tokens: visible().reduce((a, p) => a + tokensOf(notes[p]), 0) };
+    async estimateEmbedding(model) {
+      log("estimateEmbedding", model);
+      const ready = status.updatedAt !== null;
+      if (!ready || opts.prepared?.includes(model)) return { sections: 0, tokens: 0, ready };
+      return { sections: sections().length, tokens: visible().reduce((a, p) => a + tokensOf(notes[p]), 0), ready };
     },
     async close() {
       log("close");
@@ -202,6 +208,7 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
   const reports = new Map<string, Report>();
   const changed = emitter<Report>();
   const started: RunPlan[] = [];
+  const proceeded: NextRun[] = [];
   let runs = 0;
   const PRICE = 0.4 / 1_000_000;
 
@@ -248,6 +255,9 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
     void run(id);
   };
 
+  const toRead = (r: Report, step: NextRun["step"]) =>
+    r.notes.filter((n) => step === "rerun" || n.status === (step === "retry" ? "failed" : "waiting")).map((n) => n.path);
+
   const analysis: Analysis = {
     async plan(question, scope: Scope) {
       let paths: string[];
@@ -256,23 +266,37 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
       else paths = (await engine.listNotes({ ...scope.filters, sort: "date", limit: 100 })).notes.map((n) => n.path);
       const planned = paths.map((path) => ({ path, title: titleOf(path), date: notes[path].date, tokens: tokensOf(notes[path]) }));
       const tokens = planned.reduce((a, n) => a + n.tokens, 0);
-      return { question, scope, notes: planned, model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
+      return { question, scope, notes: planned, unsure: opts.unsure ?? [], model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
     },
     async start(plan) {
       started.push(plan);
       const id = `r${++runs}`;
       reports.set(id, {
         id, title: plan.question.slice(0, 60), question: plan.question, scope: plan.scope, model: plan.model, vaultId: opts.vaultId ?? "fake", vaultLabel: "Fjord notes",
-        state: "running", notes: plan.notes.map((n) => ({ path: n.path, hash: "", status: "waiting", findings: [] })), droppedQuotes: 0, markdown: "",
+        state: "running", notes: plan.notes.map((n) => ({ path: n.path, hash: "", status: "waiting", findings: [] })), unsure: plan.unsure, droppedQuotes: 0, markdown: "",
         estimatedCost: plan.estimatedCost, cost: 0, createdAt: Date.now(), updatedAt: Date.now(),
       });
       go(id);
       return id;
     },
     pause: async (id) => void save({ ...reports.get(id)!, state: "paused" }),
-    resume: async (id) => go(id),
-    retryFailed: async (id) => go(id, { notes: reports.get(id)!.notes.map((n) => (n.status === "failed" ? { ...n, status: "waiting" } : n)) }),
-    rerun: async (id) => go(id, { notes: reports.get(id)!.notes.map((n) => ({ ...n, status: "waiting" })) }),
+    async preview(id, step) {
+      const r = reports.get(id)!;
+      const tokens = toRead(r, step).reduce((sum, path) => sum + tokensOf(notes[path]), 0);
+      return {
+        step, notes: toRead(r, step).length, model: r.model, modelChanged: false, tokens, estimatedCost: tokens * PRICE,
+        needsYes: step === "rerun" || r.state === "over-budget",
+      };
+    },
+    async proceed(id, agreed) {
+      proceeded.push(agreed);
+      const r = reports.get(id)!;
+      const again = new Set(toRead(r, agreed.step));
+      go(id, {
+        model: agreed.model, estimatedCost: r.cost + (agreed.estimatedCost ?? 0),
+        notes: r.notes.map((n) => (again.has(n.path) ? { ...n, status: "waiting" } : n)),
+      });
+    },
     list: async () => [...reports.values()].sort((a, b) => b.updatedAt - a.updatedAt),
     get: async (id) => reports.get(id) ?? null,
     rename: async (id, title) => void save({ ...reports.get(id)!, title }),
@@ -280,7 +304,7 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
     exportMarkdown: (r) => `# ${r.title}\n\n${r.markdown}`,
     subscribe: changed.on,
   };
-  return { analysis, started, put: (r: Report) => void reports.set(r.id, r) };
+  return { analysis, started, proceeded, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
 }
 
 export function createFakeStorage() {

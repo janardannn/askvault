@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { loadAgentConfig, saveAgentConfig } from "@/lib/agent-config";
 import { listChats, putChat } from "@/lib/chats";
+import { onLocalChange } from "@/lib/db";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, closeApp, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
+import { $, $$, ask, closeApp, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 let bodies: unknown[];
 beforeEach(async () => {
@@ -138,13 +140,64 @@ test("a panel's width can be changed from the keyboard and is remembered", async
   expect(JSON.parse(localStorage.getItem("askvault.layout.v1")!).sidebar).toBe(now);
 });
 
-test("an engine problem is explained, and trying again asks Chrome first", async () => {
+test("a lost folder is explained, and trying again asks Chrome first", async () => {
   const onAllow = vi.fn(async () => true);
   const { engine } = await openApp({ props: { onAllow } });
-  engine.setStatus({ state: "error", message: "askvault can no longer read this folder." });
-  expect((await until(() => $(".notice-bad"))).textContent).toContain("can no longer read");
+  engine.setStatus({ state: "error", problem: "folder", message: "askvault can no longer read this folder." });
+  const notice = await until(() => $(".notice-bad"));
+  expect(notice.textContent).toContain("can no longer read");
+  expect(control("Choose the folder again", notice)).toBeTruthy();
   const syncs = engine.named("sync").length;
   await press("Try again");
   await until(() => engine.named("sync").length > syncs);
   expect(onAllow).toHaveBeenCalled();
+});
+
+test("a problem with the key, credit or provider leads to the settings that fix it", async () => {
+  const onAllow = vi.fn(async () => true);
+  const { engine } = await openApp({ props: { onAllow } });
+  const shown = async (problem: "key" | "credit" | "provider" | "network", message: string) => {
+    engine.setStatus({ state: "error", problem, message, notes: 28 });
+    return until(() => ($(".notice-bad")?.textContent?.includes(message) ? $(".notice-bad") : null));
+  };
+  for (const [problem, button, heading] of [
+    ["key", "Open key settings", "OpenRouter key"],
+    ["credit", "Open key settings", "OpenRouter key"],
+    ["provider", "Open search settings", "Search"],
+  ] as const) {
+    const notice = await shown(problem, `A ${problem} problem.`);
+    expect(notice.textContent).not.toMatch(/keep asking|folder/i);
+    await press(button, notice);
+    await until(() => $(".settings-body h3")?.textContent === heading);
+    key("Escape");
+    await until(() => !$(".settings"));
+  }
+  // the folder is fine, so Chrome isn't asked about it
+  const syncs = engine.named("sync").length;
+  await press("Try again", await shown("network", "No connection."));
+  await until(() => engine.named("sync").length > syncs);
+  expect(onAllow).not.toHaveBeenCalled();
+});
+
+test("assistant preferences from another device are used and shown at once, and a change adds to them", async () => {
+  const { storage } = await openApp();
+  await press("Settings");
+  await press("Assistant", await until(() => $(".settings-nav")));
+  const box = await until(() => $<HTMLTextAreaElement>("textarea[aria-label='Extra instructions']"));
+  saveAgentConfig({ presets: ["terse"], custom: "Always answer in Hindi" }, { announce: false }); // as a sync does
+  storage.incoming();
+  await until(() => box.value === "Always answer in Hindi");
+
+  let told = 0;
+  const off = onLocalChange(() => told++);
+  await press("Backlink-aware");
+  off();
+  expect(loadAgentConfig()).toEqual({ presets: ["terse", "backlinks"], custom: "Always answer in Hindi" });
+  expect(told).toBe(1); // so storage copies it
+
+  key("Escape");
+  await until(() => !$(".settings"));
+  await ask("anything");
+  await until(() => bodies.length);
+  expect(JSON.stringify(bodies[0])).toContain("Always answer in Hindi");
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { planRun } from "@/lib/analysis/plan";
+import { estimate, planRun } from "@/lib/analysis/plan";
 import { loadModels, notesEngine } from "./analysis-fakes";
 
 beforeEach(async () => {
@@ -68,6 +68,12 @@ test("token counts come from note sizes, and the cost covers reading and writing
   const readingAlone = (11_264 * 0.1) / 1e6;
   expect(plan.estimatedCost!).toBeGreaterThan(readingAlone);
   expect(plan.estimatedCost!).toBeLessThan(readingAlone * 6);
+});
+
+test("a long question is counted with every request it goes into", () => {
+  const notes = Array.from({ length: 10 }, () => ({ tokens: 300 }));
+  const question = "why ".repeat(1000); // 1000 tokens, sent with ten notes and with the report
+  expect(estimate(notes, "a/cheap", question).tokens - estimate(notes, "a/cheap").tokens).toBe(11_000);
 });
 
 test("free models cost nothing, and an unknown price is not guessed", async () => {

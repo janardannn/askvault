@@ -15,9 +15,10 @@ export interface Mirror {
   kinds: ReadonlySet<SyncRecord["kind"]>;
   /**
    * `local` lets it leave out contents that can't matter, because this browser
-   * has something newer. `unreadable` lists records to leave exactly as they are.
+   * has something newer. `unreadable` lists records to leave exactly as they are,
+   * and `forged` the ones someone else marked as deleted.
    */
-  read(local: SyncRecord[]): Promise<{ records: SyncRecord[]; unreadable: string[] }>;
+  read(local: SyncRecord[]): Promise<{ records: SyncRecord[]; unreadable: string[]; forged?: string[] }>;
   /** Resolves with the records that couldn't be saved. */
   write(records: SyncRecord[]): Promise<string[]>;
 }

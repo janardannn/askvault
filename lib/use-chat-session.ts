@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import { AUTO_FREE, labelFor, markRefused, resolveModel } from "./catalog";
-import { saveTurn, type MetaEvt } from "./chats";
+import { filtersOf, lastQuestion, saveTurn, type MetaEvt } from "./chats";
 import type { Filters, MessageMeta } from "./engine/protocol";
-import { explainError, isPrivacyRefusal, rawError } from "./errors";
+import { explainError, isPrivacyRefusal, rawError, settingsFor } from "./errors";
 import { repairHistory } from "./history";
 import { getSettings } from "./settings";
 import { createVaultTransport } from "./transport";
@@ -22,6 +22,7 @@ export interface SessionOptions {
   apiKey: string;
   /** The saved choice: a fixed model, or "Best free". */
   pref: string;
+  /** For the next question. An answer keeps the ones its question was sent with. */
   filters: Filters;
   /** The person's own instructions for the assistant. */
   extra: string;
@@ -65,6 +66,7 @@ export function useChatSession(opts: SessionOptions) {
   // the model the last message was actually sent to
   const sentTo = useRef(lastModelOf(opts.initialMessages) ?? model);
 
+  const asked = useRef<Filters>({}); // what the current question is limited to
   const causeRef = useRef<unknown>(null);
   const transport = useMemo(
     () =>
@@ -72,7 +74,7 @@ export function useChatSession(opts: SessionOptions) {
         apiKey,
         engine: workspace.engine,
         getModel: () => live.current.model,
-        getFilters: () => live.current.filters,
+        getFilters: () => asked.current,
         getExtra: () => live.current.extra,
         allowTraining: () => getSettings().allowTraining,
         onCompact: () => {
@@ -90,9 +92,9 @@ export function useChatSession(opts: SessionOptions) {
   );
 
   const persist = useCallback(
-    async (messages: UIMessage[]) => {
+    async (messages: UIMessage[], { late }: { late: boolean }) => {
       const { model: used, vaultLabel, onSaved } = live.current;
-      await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current });
+      await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, late });
       onSaved();
     },
     [id],
@@ -107,7 +109,7 @@ export function useChatSession(opts: SessionOptions) {
       if (isError) return; // onError saves this turn, with its error
       const clean = repairHistory(messages as UIMessage[]);
       if (clean !== messages) setMessages(clean as never);
-      void persist(clean);
+      void persist(clean, { late: true });
     },
     onError: (reported) => {
       const err = causeRef.current ?? reported;
@@ -127,17 +129,18 @@ export function useChatSession(opts: SessionOptions) {
           reason: explainError(err, failed),
           detail: rawError(err),
           model: failed,
+          settings: settingsFor(err, failed),
           afterId: clean.at(-1)?.id ?? null,
         },
       ]);
-      void persist(clean);
+      void persist(clean, { late: true });
     },
   });
   messagesRef.current = messages;
 
   // save the question as soon as it is sent, so closing the tab can't lose it
   useEffect(() => {
-    if (status === "submitted") void persist(repairHistory(messagesRef.current));
+    if (status === "submitted") void persist(repairHistory(messagesRef.current), { late: false });
   }, [status, persist]);
 
   const busy = status === "submitted" || status === "streaming";
@@ -152,13 +155,15 @@ export function useChatSession(opts: SessionOptions) {
         { id: `m${Date.now()}`, kind: "model", label: labelFor(model), afterId: messages.at(-1)?.id ?? null },
       ]);
     sentTo.current = model;
+    asked.current = opts.filters;
     start();
-    void sendMessage({ text, metadata: { createdAt: new Date().toISOString() } } as never);
+    void sendMessage({ text, metadata: { createdAt: new Date().toISOString(), filters: opts.filters } } as never);
   }
 
   function retry() {
     setEvents(eventsRef.current.slice(0, -1)); // the error being retried
     sentTo.current = model;
+    asked.current = filtersOf(lastQuestion(messages as UIMessage[]));
     void regenerate();
   }
 
