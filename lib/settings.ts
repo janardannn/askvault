@@ -1,6 +1,7 @@
 /** Preferences that aren't secret, kept in localStorage. */
 
 import { useSyncExternalStore } from "react";
+import type { EngineConfig } from "./engine/protocol";
 
 export interface Settings {
   /** Allow providers that may train on what they receive. Off by default. */
@@ -56,6 +57,20 @@ export function subscribeSettings(cb: () => void): () => void {
 
 export function useSettings(): Settings {
   return useSyncExternalStore(subscribeSettings, getSettings, () => DEFAULT_SETTINGS);
+}
+
+/** The yes to sending notes counts only for the vault it was given for. */
+export function meaningIsOn(settings: Settings, vaultId: string): boolean {
+  return settings.meaning.enabled && settings.meaning.vaultId === vaultId;
+}
+
+export function engineConfig(settings: Settings, apiKey: string, vaultId: string): EngineConfig {
+  return {
+    excluded: settings.excluded,
+    embedding: meaningIsOn(settings, vaultId)
+      ? { apiKey, model: settings.meaning.model, allowTraining: settings.allowTraining }
+      : null,
+  };
 }
 
 export function resetSettingsForTests() {

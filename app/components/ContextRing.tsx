@@ -2,46 +2,35 @@
 
 import { fmtTokens, type CtxUsage } from "@/lib/usage";
 
-/** Live navbar gauge: how full the model's working context is for this chat.
- *  Green -> amber -> red as it fills; clicking opens the agent & context panel. */
-export function ContextRing({
-  usage,
-  onClick,
-}: {
-  usage: CtxUsage;
-  onClick: () => void;
-}) {
-  const { pct, used, budget, window: win } = usage;
-  const r = 8.5;
-  const c = 2 * Math.PI * r;
-  const off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
-  const tier = pct >= 88 ? "hot" : pct >= 65 ? "warm" : "cool";
-  const title =
-    `Context: ${pct}% of working budget\n` +
-    `~${fmtTokens(used)} / ${fmtTokens(budget)} tokens · model window ${fmtTokens(win)}\n` +
-    `Click for agent & context settings`;
+const R = 9;
+const AROUND = 2 * Math.PI * R;
 
+export const fillTone = (pct: number) => (pct >= 88 ? "hot" : pct >= 65 ? "warm" : "cool");
+
+/** How full the model's working space is for this chat. Opens the assistant settings. */
+export function ContextRing({ usage, onClick }: { usage: CtxUsage; onClick: () => void }) {
+  const { pct, used, budget } = usage;
   return (
     <button
       type="button"
-      className={`ctx-ring ctx-${tier}`}
+      className={`ctx-ring ctx-${fillTone(pct)}`}
       onClick={onClick}
-      title={title}
-      aria-label={`Context ${pct}% used — open agent settings`}
+      title={`This chat fills ${pct}% of what the model can work with (about ${fmtTokens(used)} of ${fmtTokens(budget)} tokens)`}
+      aria-label={`Chat space ${pct}% used. Open assistant settings`}
     >
-      <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
-        <circle className="ctx-track" cx="15" cy="15" r={r} />
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+        <circle className="ctx-track" cx="12" cy="12" r={R} />
         <circle
           className="ctx-fill"
-          cx="15"
-          cy="15"
-          r={r}
-          strokeDasharray={c}
-          strokeDashoffset={off}
-          transform="rotate(-90 15 15)"
+          cx="12"
+          cy="12"
+          r={R}
+          strokeDasharray={AROUND}
+          strokeDashoffset={AROUND * (1 - Math.min(100, pct) / 100)}
+          transform="rotate(-90 12 12)"
         />
       </svg>
-      <span className="ctx-num">{pct}</span>
+      <span className="ctx-num">{pct}%</span>
     </button>
   );
 }

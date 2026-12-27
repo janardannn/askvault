@@ -1,0 +1,179 @@
+/** Stand-ins for thorough-mode tests: an engine over made-up notes, a scripted model and Chrome's locks. */
+import { vi } from "vitest";
+import type { Ask, AskReply, AskRequest } from "@/lib/analysis/ask";
+import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
+import type { Engine, Filters, IndexStatus, NoteMeta } from "@/lib/engine/protocol";
+import { freeModel, stubOpenRouter } from "./helpers";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export interface MadeUpNote {
+  text: string;
+  date?: string;
+  tags?: string[];
+}
+
+export function notesEngine(initial: Record<string, string | MadeUpNote>) {
+  const notes = new Map<string, MadeUpNote>();
+  const write = (path: string, note: string | MadeUpNote) => notes.set(path, typeof note === "string" ? { text: note } : note);
+  Object.entries(initial).forEach(([p, n]) => write(p, n));
+
+  const fake = {
+    notes,
+    write,
+    reads: [] as string[],
+    searches: [] as { query: string; mode?: string; limit?: number }[],
+    broken: new Set<string>(),
+    state: "idle" as IndexStatus["state"],
+    pageLines: 40,
+    engine: null as unknown as Engine,
+  };
+  const status = (): IndexStatus => ({
+    state: fake.state, notes: notes.size, sections: notes.size, embedded: 0, failed: [...fake.broken], updatedAt: 1,
+    message: fake.state === "blocked" ? "askvault is open in another tab." : undefined,
+  });
+  const guard = () => {
+    if (fake.state === "blocked") throw new Error("askvault is open in another tab.");
+  };
+  const matching = (f: Filters) =>
+    [...notes].filter(
+      ([p, n]) =>
+        (!f.folder || p.startsWith(`${f.folder}/`)) &&
+        (f.tags ?? []).every((t) => n.tags?.includes(t)) &&
+        (!f.after || (n.date ?? "2026-01-01") >= f.after) &&
+        (!f.before || (n.date ?? "2026-01-01") <= f.before),
+    );
+  const meta = ([path, n]: [string, MadeUpNote]): NoteMeta => ({
+    path, title: path.split("/").at(-1)!.replace(/\.md$/, ""), date: n.date ?? "2026-01-01",
+    modifiedAt: "2026-01-01T00:00:00.000Z", sizeKB: n.text.length / 1024, tags: n.tags ?? [],
+  });
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
+  fake.engine = {
+    configure: async () => {},
+    sync: async () => status(),
+    rebuild: async () => status(),
+    status: async () => status(),
+    onStatus: () => () => {},
+    takeOver: async () => status(),
+    async search(query, opts = {}) {
+      guard();
+      fake.searches.push({ query, mode: opts.mode, limit: opts.limit });
+      const wanted = words(query);
+      return matching(opts.filters ?? {})
+        .map((entry) => {
+          const own = words(`${entry[0]} ${entry[1].text}`);
+          return { entry, score: [...wanted].filter((w) => own.has(w)).length };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, opts.limit ?? 10)
+        .map(({ entry: [path, n], score }) => ({ path, heading: "", startLine: 1, endLine: 1, text: n.text, score, via: ["keyword" as const] }));
+    },
+    findExact: async () => ({ matches: 0, notes: 0, hits: [] }),
+    async listNotes(q = {}) {
+      guard();
+      const all = matching(q).map(meta).filter((n) => !fake.broken.has(n.path));
+      all.sort((a, b) => a.path.localeCompare(b.path));
+      return { total: all.length, notes: all.slice(q.offset ?? 0, (q.offset ?? 0) + Math.min(q.limit ?? 100, 100)) };
+    },
+    async readNote(path, opts = {}) {
+      guard();
+      if (fake.broken.has(path)) throw new Error("The file couldn't be opened.");
+      const note = notes.get(path);
+      if (!note) throw Object.assign(new Error("No such note"), { name: "NotFoundError" });
+      const page = opts.page ?? 1;
+      if (page === 1) fake.reads.push(path);
+      const lines = note.text.split(/(?<=\n)/);
+      const pages = Math.max(1, Math.ceil(lines.length / fake.pageLines));
+      return {
+        path, page, pages, modifiedAt: "2026-01-01T00:00:00.000Z",
+        content: lines.slice((page - 1) * fake.pageLines, page * fake.pageLines).join(""),
+      };
+    },
+    related: async () => [],
+    facets: async () => ({ folders: [], tags: [] }),
+    estimateEmbedding: async () => ({ sections: 0, tokens: 0 }),
+    close: async () => {},
+  };
+  return fake;
+}
+
+export const reply = (text: string, over: Partial<AskReply> = {}): AskReply => ({
+  text, input: 100, output: 20, cost: 0, truncated: false, ...over,
+});
+export const findings = (...list: { claim: string; quote: string }[]) => JSON.stringify({ findings: list });
+
+/** The text of the note inside a prompt. */
+export const noteIn = (req: AskRequest) => /<(note-\w+)>\n([\s\S]*)\n<\/\1>/.exec(req.prompt)?.[2] ?? "";
+export const pathIn = (req: AskRequest) => /^Note: "(.*)"/m.exec(req.prompt)?.[1] ?? "";
+
+/** Quotes each line of the note that starts with "Decision:", as a careful model would. */
+export const careful = (req: AskRequest): AskReply => {
+  if (req.task === "read") {
+    const lines = noteIn(req).split("\n").filter((l) => l.startsWith("Decision:"));
+    return reply(findings(...lines.map((l) => ({ claim: `It was decided: ${l.slice(10)}`, quote: l }))));
+  }
+  const numbers = [...req.prompt.matchAll(/^\[(\d+)\]/gm)].map((m) => Number(m[1]));
+  return reply(`## Decisions\n\n${numbers.map((n) => `- Point ${n} [${n}]`).join("\n")}`);
+};
+
+export function scriptedModel(answer: (req: AskRequest, nth: number) => AskReply | Promise<AskReply> = careful) {
+  const requests: AskRequest[] = [];
+  let busy = 0;
+  const seen = { most: 0 };
+  const ask: Ask = async (req) => {
+    const nth = requests.push(req);
+    seen.most = Math.max(seen.most, ++busy);
+    try {
+      await new Promise((r) => setTimeout(r, 1));
+      return await answer(req, nth);
+    } finally {
+      busy--;
+    }
+  };
+  return { ask, requests, seen, of: (task: AskRequest["task"]) => requests.filter((r) => r.task === task) };
+}
+
+export const httpError = (status: number, message: string, headers: Record<string, string> = {}) =>
+  Object.assign(new Error(message), { statusCode: status, responseBody: JSON.stringify({ error: { message, code: status } }), responseHeaders: headers });
+
+/** Loads the real catalogue code with made-up models. */
+export async function loadModels(...models: { id: string; prompt?: string; completion?: string; context?: number }[]) {
+  resetCatalogForTests();
+  const bodies = stubOpenRouter(
+    models.map((m) => freeModel(m.id, m.id, { context_length: m.context ?? 128_000, pricing: { prompt: m.prompt ?? "0", completion: m.completion ?? "0" } })),
+    () => Response.json({}),
+  );
+  await refreshCatalog(true);
+  return bodies;
+}
+
+/** Chrome's lock manager, shared by "tabs". Closing a tab releases what it held. */
+export function chromeLocks() {
+  const held = new Map<string, () => void>();
+  const manager = {
+    async request(name: string, a: any, b?: any): Promise<any> {
+      const options = b ? a : {};
+      const work = b ?? a;
+      if (held.has(name)) {
+        if (options.ifAvailable) return work(null);
+        await new Promise<void>((r) => setTimeout(r, 1));
+        return manager.request(name, a, b);
+      }
+      let closed!: () => void;
+      const closing = new Promise<void>((r) => (closed = r));
+      held.set(name, () => {
+        held.delete(name);
+        closed();
+      });
+      try {
+        return await Promise.race([work({ name }), closing]);
+      } finally {
+        held.delete(name);
+      }
+    },
+    query: async () => ({ held: [...held.keys()].map((name) => ({ name })), pending: [] }),
+  };
+  vi.stubGlobal("navigator", { locks: manager, onLine: true });
+  return { held, closeTab: () => [...held.values()].forEach((release) => release()) };
+}

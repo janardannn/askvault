@@ -6,13 +6,17 @@
  * stopped turns leave exactly those behind.
  */
 
+import { asSchema, type ToolSet } from "ai";
+import type { NoteList, NotePage, SectionHit } from "./engine/protocol";
+import type { NoteContent, SearchHit } from "./vault-browser";
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const INTERRUPTED = "Stopped before it finished.";
 
 function repairPart(p: any): any | null {
   if (typeof p?.type !== "string") return null;
-  if (!p.type.startsWith("tool-")) return p;
+  if (!p.type.startsWith("tool-") && p.type !== "dynamic-tool") return p;
   if (p.state === "input-streaming") return null; // its input is incomplete
   if (p.state === "input-available")
     return { ...p, state: "output-error", errorText: INTERRUPTED };
@@ -40,3 +44,48 @@ export function repairHistory<T>(messages: T[]): T[] {
   }
   return changed ? out : messages;
 }
+
+/**
+ * Rewrite tool calls from earlier versions of askvault as today's tools, for
+ * sending only. The SDK refuses a history whose tool inputs don't fit, so a
+ * call that can't be rewritten is left out. The saved chat keeps everything.
+ */
+export async function modernTools<T>(messages: T[], tools: ToolSet): Promise<T[]> {
+  const out: any[] = [];
+  for (const m of messages as any[]) {
+    const parts: any[] = [];
+    for (const old of m.parts ?? []) {
+      const part = modernPart(old);
+      if (!part.type?.startsWith("tool-") || (await fits(part, tools))) parts.push(part);
+    }
+    out.push({ ...m, parts });
+  }
+  return repairHistory(out) as T[];
+}
+
+async function fits(part: any, tools: ToolSet): Promise<boolean> {
+  const tool = tools[part.type.slice(5)];
+  if (!tool) return false;
+  if (part.state === "output-error") return true;
+  const checked = await asSchema(tool.inputSchema).validate?.(part.input);
+  return checked?.success !== false;
+}
+
+function modernPart(p: any): any {
+  const done = p.state === "output-available";
+  if (p.type === "tool-search_vault")
+    return { ...p, type: "tool-search_notes", ...(done && Array.isArray(p.output) ? { output: p.output.flatMap(toSections).slice(0, 40) } : {}) };
+  if (p.type === "tool-list_notes" && done && Array.isArray(p.output))
+    return { ...p, output: { total: p.output.length, notes: p.output.slice(0, 100) } satisfies { total: number; notes: Partial<NoteList["notes"][0]>[] } };
+  if (p.type === "tool-read_note" && done && "truncated" in Object(p.output)) {
+    const { path, content, truncated, modifiedAt } = p.output as NoteContent;
+    return { ...p, output: { path, content, page: 1, pages: truncated ? 2 : 1, modifiedAt } satisfies NotePage };
+  }
+  return p;
+}
+
+/** A note that only matched by name had no lines. */
+const toSections = ({ path, matches }: SearchHit): Omit<SectionHit, "score" | "via">[] =>
+  (matches?.length ? matches : [{ line: 1, text: "" }]).map(({ line, text }) => ({
+    path, heading: "", startLine: line, endLine: line, text,
+  }));

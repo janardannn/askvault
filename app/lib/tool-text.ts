@@ -1,0 +1,101 @@
+/** Says what a tool call did, in words. Also covers calls saved by earlier versions. */
+
+import type { IconName } from "@/app/components/ui/Icon";
+import { fileName, plural, shortDate } from "./format";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+export interface ToolText {
+  icon: IconName;
+  doing: string;
+  did: string;
+  result?: string;
+}
+
+export const isTool = (part: any) => typeof part?.type === "string" && part.type.startsWith("tool-");
+export const isRunning = (part: any) => part.state === "input-streaming" || part.state === "input-available";
+
+function limits(input: any): string {
+  const out = [
+    input?.folder && `in ${input.folder}`,
+    input?.tags?.length && `tagged ${input.tags.map((t: string) => `#${t.replace(/^#/, "")}`).join(" ")}`,
+    input?.after && `from ${shortDate(input.after)}`,
+    input?.before && `up to ${shortDate(input.before)}`,
+  ].filter(Boolean);
+  return out.length ? ` ${out.join(", ")}` : "";
+}
+
+const quoted = (s: unknown) => (s ? ` “${String(s)}”` : "");
+const list = (x: any): any[] => (Array.isArray(x) ? x : []);
+
+export function toolText(part: any): ToolText {
+  const { input, output } = part;
+  const ok = part.state === "output-available";
+  switch (part.type) {
+    case "tool-search_notes":
+    case "tool-search_vault": {
+      const hits = list(output);
+      const notes = new Set(hits.map((h) => h.path)).size;
+      const sections = part.type === "tool-search_notes" && hits.length > notes ? `${plural(hits.length, "section")} in ` : "";
+      return {
+        icon: "search",
+        doing: `Searching for${quoted(input?.query)}${limits(input)}`,
+        did: `Searched for${quoted(input?.query)}${limits(input)}`,
+        result: ok ? (hits.length ? `${sections}${plural(notes, "note")}` : "nothing found") : undefined,
+      };
+    }
+    case "tool-find_exact":
+      return {
+        icon: "quote",
+        doing: `Looking for the exact text${quoted(input?.text ?? input?.query)}${limits(input)}`,
+        did: `Looked for the exact text${quoted(input?.text ?? input?.query)}${limits(input)}`,
+        result: ok ? (output?.matches ? `${plural(output.matches, "match", "matches")} in ${plural(output.notes, "note")}` : "nothing found") : undefined,
+      };
+    case "tool-list_notes":
+      return {
+        icon: "filter",
+        doing: `Listing notes${limits(input)}`,
+        did: `Listed notes${limits(input)}`,
+        result: ok ? plural(Array.isArray(output) ? output.length : (output?.total ?? 0), "note") : undefined,
+      };
+    case "tool-read_note": {
+      const name = input?.path ? ` ${fileName(input.path)}` : " a note";
+      const part_ = input?.heading ? `, “${input.heading}”` : "";
+      return {
+        icon: "note",
+        doing: `Reading${name}${part_}`,
+        did: `Read${name}${part_}`,
+        result: ok && output?.pages > 1 ? `page ${output.page} of ${output.pages}` : output?.truncated ? "first part only" : undefined,
+      };
+    }
+    case "tool-related_notes":
+      return {
+        icon: "link",
+        doing: `Following links from ${fileName(input?.path ?? "a note")}`,
+        did: `Followed links from ${fileName(input?.path ?? "a note")}`,
+        result: ok ? plural(list(output).length, "related note") : undefined,
+      };
+    default: {
+      const name = part.type.replace(/^tool-/, "").replace(/_/g, " ");
+      return { icon: "sliders", doing: `Using ${name}`, did: `Used ${name}` };
+    }
+  }
+}
+
+/** "Searched twice, read 3 notes", for a finished group of steps. */
+export function summarize(parts: any[]): string {
+  const n = (...types: string[]) => parts.filter((p) => types.includes(p.type.slice(5))).length;
+  const times = (k: number) => (k === 1 ? "once" : k === 2 ? "twice" : `${k} times`);
+  const searches = n("search_notes", "search_vault", "find_exact");
+  const reads = n("read_note");
+  const lists = n("list_notes");
+  const links = n("related_notes");
+  const out = [
+    searches && `searched ${times(searches)}`,
+    lists && (lists === 1 ? "listed notes" : `listed notes ${times(lists)}`),
+    reads && `read ${plural(reads, "note")}`,
+    links && "followed links",
+  ].filter(Boolean) as string[];
+  const text = out.join(", ") || plural(parts.length, "step");
+  return text[0].toUpperCase() + text.slice(1);
+}

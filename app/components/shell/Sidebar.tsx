@@ -1,0 +1,234 @@
+"use client";
+
+import { useDeferredValue, useState } from "react";
+import { findChats, findNotes, findReports, useInNotes } from "@/app/lib/find";
+import { ago, count } from "@/app/lib/format";
+import type { Report } from "@/lib/analysis/types";
+import type { StoredChat } from "@/lib/chats";
+import type { Filters } from "@/lib/engine/protocol";
+import { useActions } from "@/lib/use-actions";
+import type { Library } from "@/lib/use-library";
+import { useVault } from "@/lib/use-vault";
+import { useWorkspace } from "@/lib/use-workspace";
+import { Found } from "../chat/ToolSteps";
+import { isAbout, ReportState } from "../thorough/ReportState";
+import { Empty, Loading } from "../ui/controls";
+import { Icon } from "../ui/Icon";
+import { Tabs } from "../ui/Tabs";
+import { LibraryRow } from "./LibraryRow";
+import { NoteBrowser, NoteRow } from "./NoteBrowser";
+import { SavedTo } from "./SavedTo";
+
+type Section = "chats" | "reports" | "notes";
+
+export interface SidebarProps {
+  library: Library;
+  activeChat: string | null;
+  activeReport: string | null;
+  /** Chats that are still being answered. */
+  busy: ReadonlySet<string>;
+  filters: Filters;
+}
+
+export function Sidebar(props: SidebarProps) {
+  const { library } = props;
+  const { newChat, newAnalysis } = useActions();
+  const { notes } = useVault();
+  const [section, setSection] = useState<Section>("chats");
+  const [query, setQuery] = useState("");
+  const q = useDeferredValue(query.trim());
+
+  return (
+    <div className="sidebar-inner">
+      <div className="side-new">
+        <button type="button" className="primary-sm" onClick={newChat}>
+          <Icon name="plus" size={15} />
+          New chat
+        </button>
+        <button type="button" className="ghost-sm" onClick={newAnalysis}>
+          <Icon name="report" size={15} />
+          New analysis
+        </button>
+      </div>
+      <div className="side-search">
+        <Icon name="search" size={15} />
+        <input
+          type="search"
+          className="field"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !query) return;
+            e.stopPropagation();
+            setQuery("");
+          }}
+          placeholder="Search chats, reports, notes"
+          aria-label="Search chats, reports and notes"
+        />
+      </div>
+      {q ? (
+        <Results {...props} query={q} />
+      ) : (
+        <>
+          <Tabs
+            label="Library"
+            controls="library"
+            value={section}
+            onChange={setSection}
+            tabs={[
+              { id: "chats", label: "Chats", count: library.chats?.length },
+              { id: "reports", label: "Reports", count: library.reports?.length },
+              { id: "notes", label: "Notes", count: notes?.length },
+            ]}
+          />
+          <div className="side-scroll" id="library" role="tabpanel" aria-label={section}>
+            {section === "chats" && <Chats {...props} />}
+            {section === "reports" && <Reports {...props} />}
+            {section === "notes" && <NoteBrowser filters={props.filters} />}
+          </div>
+        </>
+      )}
+      <SavedTo />
+    </div>
+  );
+}
+
+function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: StoredChat }) {
+  const { openChat } = useActions();
+  const { label } = useVault();
+  return (
+    <LibraryRow
+      kind="chat"
+      icon="chat"
+      title={chat.title}
+      meta={busy.has(chat.id) ? "Answering" : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
+      active={chat.id === activeChat}
+      pinned={chat.pinned}
+      onOpen={() => openChat(chat.id)}
+      onRename={(t) => void library.renameChat(chat.id, t)}
+      onPin={() => void library.pinChat(chat.id, !chat.pinned)}
+      onRemove={() => void library.removeChat(chat.id)}
+    />
+  );
+}
+
+function ReportRow({ report, library, activeReport }: SidebarProps & { report: Report }) {
+  const { openReport } = useActions();
+  const { vaultId } = useWorkspace();
+  const { label } = useVault();
+  return (
+    <LibraryRow
+      kind="report"
+      icon="report"
+      title={report.title}
+      meta={
+        <>
+          <ReportState report={report} /> {ago(report.createdAt)}
+          {!isAbout(report, vaultId, label) && `, ${report.vaultLabel}`}
+        </>
+      }
+      active={report.id === activeReport}
+      onOpen={() => openReport(report.id)}
+      onRename={(t) => void library.renameReport(report.id, t)}
+      onRemove={() => void library.removeReport(report.id)}
+    />
+  );
+}
+
+function Chats(props: SidebarProps) {
+  const { chats } = props.library;
+  if (!chats) return <Loading label="Loading chats" />;
+  if (!chats.length) return <Empty title="No chats yet">Ask something below and it will be kept here.</Empty>;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const groups = [
+    { title: "Pinned", list: chats.filter((c) => c.pinned) },
+    { title: "Today", list: chats.filter((c) => !c.pinned && c.updatedAt >= midnight) },
+    { title: "Earlier", list: chats.filter((c) => !c.pinned && c.updatedAt < midnight) },
+  ];
+  return groups
+    .filter((g) => g.list.length)
+    .map((g) => (
+      <section key={g.title} aria-label={g.title}>
+        <h3 className="side-head">
+          {g.title} <span className="count">{count(g.list.length)}</span>
+        </h3>
+        <ul>
+          {g.list.map((c) => (
+            <ChatRow key={c.id} {...props} chat={c} />
+          ))}
+        </ul>
+      </section>
+    ));
+}
+
+function Reports(props: SidebarProps) {
+  const { newAnalysis } = useActions();
+  const { reports } = props.library;
+  if (!reports) return <Loading label="Loading reports" />;
+  if (!reports.length)
+    return (
+      <Empty title="No reports yet">
+        An analysis reads every note you choose and writes a report with checked quotes.{" "}
+        <button type="button" className="text-btn" onClick={newAnalysis}>
+          Start one
+        </button>
+      </Empty>
+    );
+  return (
+    <ul>
+      {reports.map((r) => (
+        <ReportRow key={r.id} {...props} report={r} />
+      ))}
+    </ul>
+  );
+}
+
+function Results({ query, ...props }: SidebarProps & { query: string }) {
+  const { engine } = useWorkspace();
+  const { notes } = useVault();
+  const { openNote } = useActions();
+  const chats = findChats(props.library.chats ?? [], query, 8);
+  const reports = findReports(props.library.reports ?? [], query, 6);
+  const named = findNotes(notes ?? [], query, 12);
+  const inside = useInNotes(engine, query, 8);
+  const none = !chats.length && !reports.length && !named.length && !inside.length;
+  return (
+    <div className="side-scroll" role="region" aria-label="Search results">
+      {none && <Empty title={`Nothing found for “${query}”`}>Try fewer words, or ask it as a question in the chat.</Empty>}
+      <ResultGroup title="Notes" n={named.length}>
+        {named.map((n) => (
+          <NoteRow key={n.path} note={n} onOpen={openNote} />
+        ))}
+      </ResultGroup>
+      <ResultGroup title="Inside notes" n={inside.length}>
+        {inside.map((h) => (
+          <li key={`${h.path}:${h.startLine}`}>
+            <Found path={h.path} section={{ ...h, via: [] }} />
+          </li>
+        ))}
+      </ResultGroup>
+      <ResultGroup title="Chats" n={chats.length}>
+        {chats.map((c) => (
+          <ChatRow key={c.id} {...props} chat={c} />
+        ))}
+      </ResultGroup>
+      <ResultGroup title="Reports" n={reports.length}>
+        {reports.map((r) => (
+          <ReportRow key={r.id} {...props} report={r} />
+        ))}
+      </ResultGroup>
+    </div>
+  );
+}
+
+function ResultGroup({ title, n, children }: { title: string; n: number; children: React.ReactNode }) {
+  if (!n) return null;
+  return (
+    <section aria-label={title}>
+      <h3 className="side-head">
+        {title} <span className="count">{count(n)}</span>
+      </h3>
+      <ul>{children}</ul>
+    </section>
+  );
+}

@@ -1,0 +1,32 @@
+.md { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md pre { margin: 0 0 11px; }
+.md h1, .md h2, .md h3, .md h4 { margin: 20px 0 8px; font-weight: 640; line-height: 1.3; letter-spacing: -0.02em; }
+.md h1 { font-size: 1.36em; }
+.md h2 { font-size: 1.2em; }
+.md h3 { font-size: 1.07em; }
+.md h4 { font-size: 1em; }
+.md a { color: var(--accent-soft); text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
+.md a:hover { text-decoration-color: currentColor; }
+.md strong { color: #fff; font-weight: 640; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li { margin: 3px 0; }
+.md li > p { margin-bottom: 5px; }
+.md li::marker { color: var(--accent-soft); }
+.md li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4em; }
+.md li > input[type="checkbox"] { margin-right: 7px; vertical-align: -2px; }
+.md blockquote { padding: 1px 0 1px 14px; border-left: 3px solid var(--accent-line); color: var(--muted); }
+.md hr { margin: 18px 0; border: none; border-top: 1px solid var(--border); }
+.md code { padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.075); font-family: var(--font-mono-stack); font-size: 0.87em; }
+.md pre { padding: 13px 15px; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: 11px; background: var(--well); line-height: 1.55; overflow-wrap: normal; }
+.md pre code { padding: 0; background: none; font-size: 13px; }
+.md-table-wrap { margin: 0 0 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: normal; }
+.md table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.md th, .md td { padding: 7px 12px; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; }
+.md th { background: var(--hover); font-weight: 600; white-space: nowrap; }
+.md tr:last-child td { border-bottom: none; }
+
+.note-link { color: var(--accent-soft); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; }
+.note-link:hover { text-decoration-color: currentColor; }
+.note-link:focus-visible { border-radius: 4px; }

@@ -1,0 +1,260 @@
+import { beforeEach, expect, test, vi } from "vitest";
+import { EngineCore } from "@/lib/engine/core";
+import { embedBatch } from "@/lib/engine/embed";
+import { engineFor, memoryDb, OFF, ON, sentTexts, stubEmbeddings } from "./engine-fakes";
+import { FakeFolder } from "./fake-vault";
+
+const NOTES = {
+  "Car.md": "# Repairs\nThe vehicle needs new brakes at the garage.",
+  "Health.md": "# Appointment\nPhysician at nine, bring the form.",
+  "Food.md": "# Dinner\nAn onion soup from the kitchen shelf.",
+  "Misc.md": "# Misc\nPaint the fence.",
+};
+const error = (status: number, message: string) => Response.json({ error: { code: status, message } }, { status });
+const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${i}.md`, `Note ${i} about the car`]));
+
+let calls: ReturnType<typeof stubEmbeddings>;
+beforeEach(() => {
+  calls = stubEmbeddings();
+});
+
+test("with search by meaning off, nothing leaves the device", async () => {
+  const { engine } = await engineFor(NOTES, OFF);
+  await engine.search("automobile");
+  await engine.findExact("vehicle");
+  await engine.related("Car.md");
+  await engine.estimateEmbedding();
+  await engine.rebuild();
+  await engine.settled();
+  expect(calls).toEqual([]);
+});
+
+test("turning it off stops at once, queries included", async () => {
+  const { engine } = await engineFor(NOTES, ON);
+  const before = calls.length;
+  expect(before).toBeGreaterThan(0);
+  await engine.configure(OFF);
+  await engine.sync();
+  await engine.settled();
+  await engine.search("automobile");
+  expect(calls).toHaveLength(before);
+  expect((await engine.status()).embedded).toBe(0);
+});
+
+test("turning it off, or leaving a folder out, counts for what hasn't been sent yet", async () => {
+  const files = { ...many(300), ...Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`Private/${i}.md`, `diary ${i}`])) };
+  const { engine } = await engineFor(files, OFF);
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const reply = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (calls.length >= 1) await gate;
+    return reply(url, init);
+  });
+  await engine.configure(ON);
+  await vi.waitFor(() => expect(calls.length).toBe(1));
+  expect((await engine.status()).state).toBe("embedding");
+  await engine.configure({ ...ON, excluded: ["Private"] });
+  release();
+  await engine.settled();
+  expect(sentTexts(calls).slice(64).join()).not.toContain("diary");
+
+  const again = await engineFor(files, OFF);
+  calls = stubEmbeddings();
+  await again.engine.configure(ON);
+  await again.engine.configure(OFF);
+  await again.engine.settled();
+  await new Promise((r) => setTimeout(r, 10));
+  expect(calls.length).toBeLessThanOrEqual(1);
+  expect(await again.engine.status()).toMatchObject({ state: "idle", embedded: 0 });
+});
+
+test("finds notes that share no words with the question", async () => {
+  const { engine } = await engineFor(NOTES, ON);
+  expect(await engine.status()).toMatchObject({ state: "idle", sections: 4, embedded: 4 });
+  const [top] = await engine.search("automobile");
+  expect(top).toMatchObject({ path: "Car.md", via: ["meaning"] });
+  expect((await engine.search("soup"))[0]).toMatchObject({ path: "Food.md", via: ["keyword", "meaning"] });
+  expect(await engine.search("automobile", { mode: "keyword" })).toEqual([]);
+});
+
+test("filters apply to meaning too", async () => {
+  const { engine } = await engineFor({ ...many(30), "Old/x.md": "The vehicle is parked" }, ON);
+  const hits = await engine.search("automobile", { filters: { folder: "Old" } });
+  expect(hits.map((h) => h.path)).toEqual(["Old/x.md"]);
+});
+
+test("each request goes to OpenRouter, refuses training by default, and carries heading and text", async () => {
+  await engineFor({ "Secret name.md": "# Trip\n\n## Packing\nsocks" }, ON);
+  expect(calls[0].url).toBe("https://openrouter.ai/api/v1/embeddings");
+  expect(calls[0].headers.Authorization).toBe("Bearer test");
+  expect(calls[0].body).toMatchObject({ model: "fake/embed", provider: { data_collection: "deny" } });
+  expect(sentTexts(calls)).toEqual(["Trip > Packing\n\n# Trip\n\n## Packing\nsocks"]);
+  calls.length = 0;
+  await engineFor(NOTES, { excluded: [], embedding: { ...ON.embedding!, allowTraining: true } });
+  expect(calls[0].body.provider.data_collection).toBe("allow");
+});
+
+test("nothing is paid for twice: moves, renames, copies, rebuilds and restarts", async () => {
+  const db = memoryDb();
+  const { engine, vault } = await engineFor({ ...NOTES, "Copy of Car.md": NOTES["Car.md"] }, ON, db);
+  expect(sentTexts(calls)).toHaveLength(4);
+  calls.length = 0;
+
+  vault.files.set("Garage/New name.md", vault.files.get("Car.md")!);
+  vault.files.delete("Car.md");
+  await engine.sync();
+  await engine.rebuild();
+  await engine.settled();
+  const restarted = await engineFor(vault, ON, db);
+  expect(sentTexts(calls)).toEqual([]);
+  expect((await restarted.engine.search("automobile", {})).map((h) => h.path)).toContain("Garage/New name.md");
+
+  calls.length = 0;
+  vault.write("Food.md", "# Dinner\nA new recipe.");
+  await engine.sync();
+  await engine.settled();
+  expect(sentTexts(calls)).toEqual(["Dinner\n\n# Dinner\nA new recipe."]);
+});
+
+test("notes left out are never sent", async () => {
+  await engineFor({ ...NOTES, "Private/x.md": "my diary" }, { ...ON, excluded: ["Private"] });
+  expect(sentTexts(calls).join()).not.toContain("diary");
+});
+
+test("pasted images and other encoded data are never sent", async () => {
+  const image = "iVBORw0KGgo".repeat(3000);
+  const { engine } = await engineFor({ "a.md": `# Holiday\nOn the boat ![](data:image/png;base64,${image}) all day` }, ON);
+  expect(sentTexts(calls).join("")).toContain("On the boat");
+  expect(sentTexts(calls).join("").length).toBeLessThan(500);
+  const { sections, embedded } = await engine.status();
+  expect(embedded).toBe(sections);
+});
+
+test("the estimate counts only what hasn't been sent", async () => {
+  const { engine, vault } = await engineFor({ ...NOTES, "Copy.md": NOTES["Car.md"], "Empty.md": "" }, OFF);
+  const all = await engine.estimateEmbedding();
+  expect(all.sections).toBe(4);
+  expect(all.tokens).toBeGreaterThan(30);
+  await engine.configure(ON);
+  await engine.settled();
+  expect(await engine.estimateEmbedding()).toEqual({ sections: 0, tokens: 0 });
+  expect(await engine.status()).toMatchObject({ sections: 6, embedded: 6 });
+  vault.write("New.md", "something new");
+  await engine.configure(OFF);
+  await engine.sync();
+  expect((await engine.estimateEmbedding()).sections).toBe(1);
+});
+
+test("a busy or failing service is retried, then left for the next update to continue", async () => {
+  let down = true;
+  let served = 0;
+  calls = stubEmbeddings(() => (served >= 2 && down ? error(429, "slow down") : (served++, null)));
+  const { engine } = await engineFor(many(300), ON);
+  const stopped = await engine.status();
+  expect(stopped.state).toBe("error");
+  expect(stopped.message).toMatch(/busy/);
+  expect(stopped.embedded).toBeGreaterThan(0);
+  expect(stopped.embedded).toBeLessThan(300);
+  expect((await engine.search("car", { mode: "keyword" })).length).toBeGreaterThan(0);
+
+  down = false;
+  calls.length = 0;
+  await engine.sync();
+  await engine.settled();
+  expect(await engine.status()).toMatchObject({ state: "idle", embedded: 300 });
+  expect(sentTexts(calls)).toHaveLength(300 - stopped.embedded);
+});
+
+test("settings don't wait for a retry that is still counting down", async () => {
+  calls = stubEmbeddings(() => error(429, "slow down"));
+  const vault = new FakeFolder(NOTES);
+  const engine = new EngineCore({ db: memoryDb(), root: vault.handle, wait: () => new Promise(() => {}) });
+  await engine.configure(ON);
+  await engine.sync();
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  await engine.configure(OFF);
+  expect(await engine.status()).toMatchObject({ state: "idle" });
+});
+
+test("a short outage is waited out", async () => {
+  calls = stubEmbeddings((_, n) => (n === 1 ? error(503, "try later") : n === 2 ? error(429, "slow down") : null));
+  const { engine } = await engineFor(NOTES, ON);
+  expect(await engine.status()).toMatchObject({ state: "idle", embedded: 4 });
+});
+
+test.each([
+  [401, "User not found.", /rejected your key/],
+  [402, "Insufficient credits", /credit has run out/],
+  [404, "No endpoints found matching your data policy", /promises not to train/],
+  [404, "No endpoints found for fake/embed", /isn't available/],
+])("a %i stops after one request with a clear message, and keyword search still works", async (status, message, expected) => {
+  calls = stubEmbeddings(() => error(status, message));
+  const { engine } = await engineFor(many(300), ON);
+  expect(calls).toHaveLength(1);
+  expect(await engine.status()).toMatchObject({ state: "error", notes: 300, embedded: 0, message: expect.stringMatching(expected) });
+  expect((await engine.search("car")).length).toBeGreaterThan(0);
+});
+
+test("one text the model refuses doesn't hold up the others", async () => {
+  calls = stubEmbeddings((body) => (body.input.some((t: string) => t.includes("poison")) ? error(400, "input too long") : null));
+  const { engine } = await engineFor({ ...many(20), "bad.md": "poison" }, ON);
+  expect(await engine.status()).toMatchObject({ state: "idle", sections: 21, embedded: 20 });
+});
+
+test("a model that accepts nothing stops quickly", async () => {
+  calls = stubEmbeddings(() => error(400, "fake/embed is not a valid model ID"));
+  const { engine } = await engineFor(many(200), ON);
+  expect(calls.length).toBeLessThan(5);
+  expect((await engine.status()).message).toMatch(/not a valid model ID/);
+});
+
+test("if the question can't be embedded, keyword results come back", async () => {
+  const { engine } = await engineFor(NOTES, ON);
+  calls = stubEmbeddings(() => error(500, "down"));
+  expect((await engine.search("onion"))[0]).toMatchObject({ path: "Food.md", via: ["keyword"] });
+});
+
+test("changing the model embeds again, and switching back is free", async () => {
+  const { engine } = await engineFor(NOTES, ON);
+  calls.length = 0;
+  await engine.configure({ ...ON, embedding: { ...ON.embedding!, model: "other/embed" } });
+  await engine.settled();
+  expect(calls.every((c) => c.body.model === "other/embed")).toBe(true);
+  expect(sentTexts(calls)).toHaveLength(4);
+  calls.length = 0;
+  await engine.configure(ON);
+  await engine.settled();
+  expect(calls).toEqual([]);
+  expect((await engine.status()).embedded).toBe(4);
+  expect((await engine.search("automobile"))[0].path).toBe("Car.md");
+  // only the last two models are kept
+  for (const model of ["other/embed", "third/embed"]) {
+    await engine.configure({ ...ON, embedding: { ...ON.embedding!, model } });
+    await engine.settled();
+  }
+  calls.length = 0;
+  await engine.configure(ON);
+  await engine.settled();
+  expect(sentTexts(calls)).toHaveLength(4);
+});
+
+test("progress counts up to every section", async () => {
+  const { seen } = await engineFor({ ...many(300), "copy.md": "Note 1 about the car" }, ON);
+  const counts = seen.filter((s) => s.state === "embedding").map((s) => s.embedded);
+  expect(counts).toEqual([...counts].sort((a, b) => a - b));
+  expect(new Set(counts).size).toBeGreaterThan(3);
+  expect(seen.at(-1)).toMatchObject({ state: "idle", sections: 301, embedded: 301 });
+});
+
+test("similar notes are found by meaning", async () => {
+  const { engine } = await engineFor({ ...NOTES, "Parking.md": "Where the automobile sleeps" }, ON);
+  expect((await engine.related("Car.md"))[0]).toEqual({ path: "Parking.md", title: "Parking", why: "similar" });
+});
+
+test("answers are matched to texts by index, and a short answer is refused", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ data: [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }] }));
+  const cfg = ON.embedding!;
+  expect(await embedBatch(cfg, ["a", "b"])).toEqual([[1, 0], [0, 1]]);
+  await expect(embedBatch(cfg, ["a", "b", "c"], { wait: async () => {} })).rejects.toThrow();
+});

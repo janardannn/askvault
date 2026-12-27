@@ -1,0 +1,119 @@
+.app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+/* ---- top bar ---- */
+.topbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-1);
+}
+.topbar-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.topbar-start { flex: 1; }
+.brand-sm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.brand-sm:hover, .vault-status:hover { background: var(--hover); }
+.vault-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: none;
+  border-left: 1px solid var(--border);
+  border-radius: 0 9px 9px 0;
+  background: none;
+  font-size: 13px;
+}
+.vault-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.vault-text { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); white-space: nowrap; }
+.vault-text > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.tone-busy .dot { background: var(--accent-soft); animation: pulse 1.4s infinite ease-in-out; }
+.tone-warn .dot { background: var(--warn); }
+.tone-bad .dot { background: var(--danger); }
+.tone-bad { color: var(--danger); }
+
+.menu-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--well);
+  color: var(--muted);
+  font-size: 13px;
+}
+.menu-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.cost { padding: 0 6px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ctx-ring {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 7px 0 5px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-ring:hover { background: var(--hover); }
+.ctx-track { fill: none; stroke: rgba(255, 255, 255, 0.14); stroke-width: 3; }
+.ctx-fill { fill: none; stroke: var(--ring); stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset 0.4s var(--ease-quint); }
+.ctx-num { color: var(--muted); }
+.ctx-cool { --ring: var(--accent-soft); }
+.ctx-warm { --ring: var(--warn); }
+.ctx-hot { --ring: var(--danger); }
+
+/* ---- the three columns ---- */
+.columns { display: flex; flex: 1; min-height: 0; }
+.sidebar, .side-panel { display: flex; flex-shrink: 0; min-width: 0; background: rgba(18, 17, 26, 0.88); }
+.sidebar > *, .side-panel > * { flex: 1; min-width: 0; }
+.centre { display: flex; flex: 1; min-width: 0; }
+.view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.stream { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.column { width: 100%; max-width: 800px; margin: 0 auto; padding: 0 24px; }
+.stream > .column { padding-top: 26px; padding-bottom: 28px; }
+.dock { padding-top: 6px; padding-bottom: 16px; }
+
+.resizer { position: relative; flex-shrink: 0; width: 1px; background: var(--border-subtle); cursor: col-resize; touch-action: none; }
+.resizer::before { content: ""; position: absolute; inset: 0 -5px; z-index: 5; }
+.resizer::after { content: ""; position: absolute; inset: 0 -1px; background: var(--accent); opacity: 0; transition: opacity 0.15s; }
+.resizer:hover::after, .resizer:active::after, .resizer:focus-visible::after { opacity: 1; }
+.resizer:focus-visible { outline: none; }
+
+@media (max-width: 1180px) {
+  .menu-btn-text, .menu-btn kbd { display: none; }
+  .menu-btn { padding: 4px 8px; }
+}
+@media (max-width: 899px) {
+  .topbar { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; }
+  .topbar-end { justify-content: flex-end; }
+  .topbar-end .switcher { flex: 1; }
+  .vault-status { flex: 1; }
+  .column { padding-inline: 14px; }
+  .dock { padding-bottom: 10px; }
+}
+@media (max-width: 480px) {
+  .brand-sm span:last-child { display: none; }
+  .topbar-group { gap: 2px; }
+}

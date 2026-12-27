@@ -1,12 +1,17 @@
-import { DirectChatTransport } from "ai";
+import { readUIMessageStream, type UIMessage } from "ai";
 import { beforeEach, expect, test, vi } from "vitest";
-import { createVaultAgent, type VaultAgentOptions } from "@/lib/agent";
 import { resetCatalogForTests } from "@/lib/catalog";
 import { fitToBudget } from "@/lib/context";
+import type { Engine, Filters, SectionHit } from "@/lib/engine/protocol";
+import { localDate } from "@/lib/engine/indexer";
+import { createVaultTransport, type VaultTransportOptions } from "@/lib/transport";
+import { engineFor } from "./engine-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+type Step = { text?: string; calls?: [string, object][]; usage?: object; status?: number; error?: string };
 let sent: any[] = [];
-beforeEach(() => {
+/** A fake model that follows a script, one entry per request. */
+function script(...steps: Step[]) {
   sent = [];
   resetCatalogForTests();
   vi.stubGlobal("fetch", async (url: any, init: any) => {
@@ -17,25 +22,46 @@ beforeEach(() => {
         data: [{ id: "small/model", name: "Small: Model", context_length: 32000, pricing: { prompt: "0", completion: "0" } }],
       });
     sent.push(JSON.parse(init.body));
+    const step = steps[Math.min(sent.length, steps.length) - 1];
+    if (step.status) return Response.json({ error: { code: step.status, message: step.error } }, { status: step.status });
+    const tool_calls = step.calls?.map(([name, args], index) => ({
+      index, id: `call-${sent.length}-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+    }));
+    const chunk = (delta: object, finish_reason: string | null, usage?: object) => ({ id: "x", model: "m", choices: [{ index: 0, delta, finish_reason }], usage });
     const chunks = [
-      { id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "ok" } }] },
-      { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+      chunk({ role: "assistant", content: step.text ?? "", tool_calls }, null),
+      chunk({}, step.calls ? "tool_calls" : "stop", step.usage),
     ];
-    return new Response(
-      chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n",
-      { headers: { "content-type": "text/event-stream" } },
-    );
+    return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
   });
-});
+}
+beforeEach(() => script({ text: "ok" }));
 
-async function send(messages: any[], opts: Partial<VaultAgentOptions> = {}) {
-  const agent = createVaultAgent({ apiKey: "k", getModel: () => "small/model", root: {} as any, ...opts });
-  const stream = await new DirectChatTransport({ agent } as any).sendMessages({ messages } as any);
-  const reader = stream.getReader();
-  while (!(await reader.read()).done);
-  return sent[0];
+const VAULT = {
+  "Work/Plan.md": "---\ntags: plan\ndate: 2024-03-01\n---\n# Plan\nLaunch in spring. See [[Diary]].",
+  "Work/Old.md": "---\ntags: plan\ndate: 2020-01-01\n---\n# Old plan\nLaunch someday.",
+  "Journal/Diary.md": "---\ndate: 2024-03-02\n---\n# Diary\nThe launch scares me. See [[Plan]].",
+};
+
+async function ask(messages: any[], opts: Partial<VaultTransportOptions> = {}) {
+  const { engine } = await engineFor(VAULT);
+  const transport = createVaultTransport({
+    apiKey: "k", getModel: () => "small/model", engine: engine as unknown as Engine, onError: (e) => String(e), ...opts,
+  });
+  const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });
+  let reply: UIMessage | undefined;
+  for await (const m of readUIMessageStream({ stream, onError: () => {} })) reply = m;
+  return reply as any;
 }
 const user = (id: string, text: string) => ({ id, role: "user", parts: [{ type: "text", text }] });
+const outputs = (reply: any) => reply.parts.filter((p: any) => p.type.startsWith("tool-")).map((p: any) => p.output ?? p.errorText);
+const run = async (calls: [string, object][], filters?: Filters) => {
+  script({ calls }, { text: "done" });
+  return outputs(await ask([user("1", "q")], { getFilters: () => filters ?? {} }));
+};
+const system = () => JSON.stringify(sent[0].messages[0]);
 
 test("a long chat is trimmed to the model's window and keeps the latest question", async () => {
   const messages: any[] = [];
@@ -45,21 +71,24 @@ test("a long chat is trimmed to the model's window and keeps the latest question
   }
   messages.push(user("last", "final question"));
   const onCompact = vi.fn();
-  const body = await send(messages, { onCompact });
-  expect(JSON.stringify(body.messages).length / 4).toBeLessThan(21_000);
-  expect(JSON.stringify(body.messages)).toContain("final question");
+  await ask(messages, { onCompact });
+  expect(JSON.stringify(sent[0].messages).length / 4).toBeLessThan(21_000);
+  expect(JSON.stringify(sent[0].messages)).toContain("final question");
   expect(onCompact).toHaveBeenCalledOnce();
 });
 
-test("agent preferences reach the model", async () => {
-  const body = await send([user("1", "hi")], { getExtra: () => "ALWAYS ANSWER IN RHYME" });
-  expect(JSON.stringify(body.messages)).toContain("ALWAYS ANSWER IN RHYME");
+test("agent preferences and today's date reach the model", async () => {
+  await ask([user("1", "hi")], { getExtra: () => "ALWAYS ANSWER IN RHYME" });
+  expect(system()).toContain("ALWAYS ANSWER IN RHYME");
+  expect(system()).toContain(localDate(Date.now()));
 });
 
 test("providers that train on data are refused unless the user allows them", async () => {
-  expect((await send([user("1", "hi")])).provider.data_collection).toBe("deny");
-  sent = [];
-  expect((await send([user("1", "hi")], { allowTraining: () => true })).provider.data_collection).toBe("allow");
+  await ask([user("1", "hi")]);
+  expect(sent[0].provider.data_collection).toBe("deny");
+  script({ text: "ok" });
+  await ask([user("1", "hi")], { allowTraining: () => true });
+  expect(sent[0].provider.data_collection).toBe("allow");
 });
 
 test("older tool results are cleared when one turn grows too big, the newest stays", () => {
@@ -71,4 +100,130 @@ test("older tool results are cleared when one turn grows too big, the newest sta
   expect(out).toHaveLength(4);
   expect(JSON.stringify(out[1])).toContain("removed to save space");
   expect(JSON.stringify(out[3])).toContain("cccc");
+});
+
+test("the five tools answer from the index", async () => {
+  const [search, exact, list, read, related] = await run([
+    ["search_notes", { query: "launch in spring" }],
+    ["find_exact", { text: "LAUNCH" }],
+    ["list_notes", { sort: "date", limit: 2 }],
+    ["read_note", { path: "Work/Plan.md", heading: "Plan" }],
+    ["related_notes", { path: "Work/Plan.md" }],
+  ]);
+  expect(sent[0].tools.map((t: any) => t.function.name).sort()).toEqual(["find_exact", "list_notes", "read_note", "related_notes", "search_notes"]);
+  expect(search[0]).toMatchObject({ path: "Work/Plan.md", heading: "Plan" });
+  expect(exact).toMatchObject({ matches: 3, notes: 3 });
+  expect(list).toMatchObject({ total: 3, notes: [{ path: "Journal/Diary.md" }, { path: "Work/Plan.md" }] });
+  expect(read).toMatchObject({ path: "Work/Plan.md", page: 1, pages: 1 });
+  expect(related[0]).toMatchObject({ path: "Journal/Diary.md", why: "links to" });
+});
+
+test("limits set by the user always apply, whatever the model asks for", async () => {
+  const work: Filters = { folder: "Work", after: "2021-01-01" };
+  const calls: [string, object][] = [
+    ["search_notes", { query: "launch" }],
+    ["search_notes", { query: "launch", folder: "Journal" }],
+    ["search_notes", { query: "launch", folder: "", after: "2019-01-01" }],
+    ["find_exact", { text: "launch", folder: "Journal" }],
+    ["list_notes", { after: "2000-01-01" }],
+    ["read_note", { path: "Journal/Diary.md" }],
+    ["read_note", { path: "Work/Old.md" }],
+    ["read_note", { path: "work/plan" }],
+    ["related_notes", { path: "Work/Plan.md" }],
+    ["related_notes", { path: "Journal/Diary.md" }],
+  ];
+  const out = await run(calls, work);
+  const paths = (hits: SectionHit[]) => hits.map((h) => h.path);
+  expect(paths(out[0])).toEqual(["Work/Plan.md"]);
+  expect(out[1]).toEqual([]);
+  expect(paths(out[2])).toEqual(["Work/Plan.md"]);
+  expect(out[3]).toEqual({ matches: 0, notes: 0, hits: [] });
+  expect(out[4].notes.map((n: any) => n.path)).toEqual(["Work/Plan.md"]);
+  expect(out[5]).toMatch(/limited/);
+  expect(out[6]).toMatch(/limited/);
+  expect(out[7].path).toBe("Work/Plan.md");
+  expect(out[8]).toEqual([]);
+  expect(out[9]).toMatch(/limited/);
+  expect(system()).toContain("Work");
+  expect(system()).toContain("2021-01-01");
+
+  const both = await run([["search_notes", { query: "launch", folder: "Work/", tags: ["plan"], before: "2030-01-01" }]], { folder: "work", tags: ["#plan"], before: "2020-12-31" });
+  expect(paths(both[0])).toEqual(["Work/Old.md"]);
+});
+
+test("inputs a model leaves empty with null count as not given", async () => {
+  const [hits] = await run([["search_notes", { query: "launch", folder: null, tags: null, limit: null }]]);
+  expect(hits).toHaveLength(3);
+});
+
+test("a tool that fails tells the model why, and isn't reported as a failed answer", async () => {
+  const onError = vi.fn(() => "x");
+  script({ calls: [["read_note", { path: "Nope.md" }], ["list_notes", { after: "last week" }]] }, { text: "Sorry" });
+  const reply = await ask([user("1", "q")], { onError });
+  expect(outputs(reply)).toEqual([expect.stringMatching(/no note at "Nope.md"/), expect.stringMatching(/YYYY-MM-DD/)]);
+  expect(JSON.stringify(sent[1].messages)).toContain("no note at");
+  expect(onError).not.toHaveBeenCalled();
+});
+
+test("the original error reaches onError", async () => {
+  script({ status: 402, error: "Insufficient credits" });
+  const onError = vi.fn((_e: unknown) => "explained");
+  await ask([user("1", "q")], { onError }).catch(() => {});
+  expect(onError.mock.calls.map(([e]) => (e as any).statusCode)).toContain(402);
+});
+
+test("usage and cost are added up over the whole turn", async () => {
+  const usage = (prompt_tokens: number, completion_tokens: number, cost?: number) => ({ prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens, cost });
+  script({ calls: [["search_notes", { query: "launch" }]], usage: usage(100, 10, 0.001) }, { text: "done", usage: usage(300, 20, 0.002) });
+  const { metadata } = await ask([user("1", "q")]);
+  expect(metadata).toMatchObject({ model: "small/model", usage: { input: 400, output: 30 } });
+  expect(metadata.usage.cost).toBeCloseTo(0.003);
+  expect(new Date(metadata.createdAt).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  expect(sent[0].usage).toEqual({ include: true });
+
+  script({ text: "done", usage: usage(5, 5) });
+  expect((await ask([user("1", "q")])).metadata.usage).toEqual({ input: 5, output: 5, cost: null });
+});
+
+test("the last step has to answer instead of calling another tool", async () => {
+  script({ calls: [["search_notes", { query: "launch" }]] });
+  await ask([user("1", "q")]);
+  expect(sent.length).toBeGreaterThan(8);
+  expect(sent.length).toBeLessThan(30);
+  expect(sent.at(-1).tool_choice).toBe("none");
+  expect(sent[0].tool_choice).not.toBe("none");
+});
+
+test("chats saved with the old tools still open and continue", async () => {
+  const messages: any[] = [
+    user("1", "find budget"),
+    { id: "2", role: "assistant", parts: [
+      { type: "step-start" },
+      { type: "tool-search_vault", toolCallId: "a", state: "output-available", input: { query: "budget" }, output: [{ path: "Old/Budget.md", matches: [{ line: 4, text: "budget is 500" }] }, { path: "Old/Named budget.md", matches: [] }] },
+      { type: "tool-list_notes", toolCallId: "b", state: "output-available", input: {}, output: Array.from({ length: 300 }, (_, i) => ({ path: `n${i}.md`, modifiedAt: "2024-01-01T00:00:00Z", sizeKB: 1 })) },
+      { type: "tool-read_note", toolCallId: "c", state: "output-available", input: { path: "Old/Budget.md" }, output: { path: "Old/Budget.md", content: "budget is 500", truncated: true, modifiedAt: "2024-01-01T00:00:00Z" } },
+      { type: "tool-search_vault", toolCallId: "d", state: "output-error", input: {}, errorText: "failed" },
+      { type: "tool-search_vault", toolCallId: "e", state: "input-available", input: { query: "z" } },
+      { type: "tool-write_note", toolCallId: "f", state: "output-available", input: { a: 1 }, output: "x" },
+      { type: "tool-read_note", toolCallId: "g", state: "output-available", input: { wrong: true }, output: "x" },
+      { type: "text", text: "It is 500." },
+    ] },
+    user("3", "thanks, and now?"),
+  ];
+  const before = structuredClone(messages);
+  const reply = await ask(messages);
+  expect(reply.parts.at(-1).text).toBe("ok");
+  expect(messages).toEqual(before);
+
+  const body = JSON.stringify(sent[0].messages);
+  expect(body).toContain("budget is 500");
+  expect(body).toContain("Old/Budget.md");
+  expect(body).toContain("Old/Named budget.md");
+  expect(body).not.toContain("search_vault");
+  expect(body).not.toContain("n299.md");
+  expect(body).toContain('\\"total\\":300');
+  const calls = sent[0].messages.flatMap((m: any) => m.tool_calls ?? []).map((c: any) => c.id);
+  const results = sent[0].messages.filter((m: any) => m.role === "tool").map((m: any) => m.tool_call_id);
+  expect(results).toEqual(calls);
+  expect(calls).toEqual(expect.arrayContaining(["a", "b", "c"]));
 });

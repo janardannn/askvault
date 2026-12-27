@@ -1,7 +1,15 @@
 /** Persisted conversations — stored locally in IndexedDB, never server-side. */
 
 import type { UIMessage } from "ai";
-import { openDb, CHATS_STORE } from "./db";
+import {
+  CHATS_STORE,
+  deleteItem,
+  editedAt,
+  getDeletion,
+  nextEdit,
+  putItem,
+  transact,
+} from "./db";
 
 export interface MetaEvt {
   id: string;
@@ -20,6 +28,7 @@ export interface StoredChat {
   vaultLabel: string;
   createdAt: number;
   updatedAt: number;
+  editedAt?: number; // last rename, pin or restore, which don't move it in the list
   messages: UIMessage[];
   events?: MetaEvt[];
   pinned?: boolean;
@@ -44,50 +53,29 @@ export function deriveTitle(messages: UIMessage[]): string {
 }
 
 export async function listChats(): Promise<StoredChat[]> {
-  const db = await openDb();
-  const all = await new Promise<StoredChat[]>((resolve, reject) => {
-    const tx = db.transaction(CHATS_STORE, "readonly");
-    const req = tx.objectStore(CHATS_STORE).getAll();
-    req.onsuccess = () => resolve(req.result as StoredChat[]);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
+  const all = await transact<StoredChat[]>([CHATS_STORE], "readonly", (tx) =>
+    tx.objectStore(CHATS_STORE).getAll(),
+  );
   return all.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function getChat(id: string): Promise<StoredChat | null> {
-  const db = await openDb();
-  const chat = await new Promise<StoredChat | null>((resolve, reject) => {
-    const tx = db.transaction(CHATS_STORE, "readonly");
-    const req = tx.objectStore(CHATS_STORE).get(id);
-    req.onsuccess = () => resolve((req.result as StoredChat) ?? null);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
-  return chat;
+  const chat = await transact<StoredChat | undefined>([CHATS_STORE], "readonly", (tx) =>
+    tx.objectStore(CHATS_STORE).get(id),
+  );
+  return chat ?? null;
 }
 
-export async function putChat(chat: StoredChat): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(CHATS_STORE, "readwrite");
-    tx.objectStore(CHATS_STORE).put(chat);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+export function putChat(chat: StoredChat): Promise<void> {
+  return putItem("chat", chat);
 }
 
-export async function deleteChat(id: string): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(CHATS_STORE, "readwrite");
-    tx.objectStore(CHATS_STORE).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+export function deleteChat(id: string): Promise<void> {
+  return deleteItem("chat", id);
 }
+
+const time = (value: unknown, fallback: number) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 /** Import chats from an export file, merging by id. Returns how many imported. */
 export async function importChats(raw: unknown): Promise<number> {
@@ -99,17 +87,23 @@ export async function importChats(raw: unknown): Promise<number> {
   let n = 0;
   for (const c of arr) {
     if (!c || typeof c.id !== "string" || !Array.isArray(c.messages)) continue;
-    const incomingUpdatedAt = c.updatedAt ?? Date.now();
+    const incomingUpdatedAt = time(c.updatedAt, Date.now());
+    let edited = time(c.editedAt, 0);
+    const incomingEdit = Math.max(incomingUpdatedAt, edited);
     // merge by id, last-write-wins: don't clobber a newer local chat with an older import
     const existing = await getChat(c.id);
-    if (existing && existing.updatedAt >= incomingUpdatedAt) continue;
+    if (existing && editedAt(existing) >= incomingEdit) continue;
+    // importing a chat that was deleted since is a request to have it back
+    const gone = await getDeletion("chat", c.id);
+    if (gone && gone.at >= incomingEdit) edited = nextEdit(gone.at);
     await putChat({
       id: c.id,
       title: c.title ?? deriveTitle(c.messages),
       model: c.model ?? "",
       vaultLabel: c.vaultLabel ?? "imported",
-      createdAt: c.createdAt ?? incomingUpdatedAt,
+      createdAt: time(c.createdAt, incomingUpdatedAt),
       updatedAt: incomingUpdatedAt,
+      ...(edited ? { editedAt: edited } : {}),
       messages: c.messages,
       events: Array.isArray(c.events) ? c.events : [],
       pinned: !!c.pinned,
@@ -138,7 +132,8 @@ export async function saveTurn(params: {
   );
   if (messages.length === 0) return;
   const existing = await getChat(params.id);
-  const now = Date.now();
+  const gone = await getDeletion("chat", params.id);
+  const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
   await putChat({
     id: params.id,
     // keep a user-renamed title; otherwise derive from the first message
@@ -160,12 +155,12 @@ export async function renameChat(id: string, title: string): Promise<void> {
   if (!c) return;
   const next = title.trim();
   if (!next) return;
-  await putChat({ ...c, title: next, titleCustom: true });
+  await putChat({ ...c, title: next, titleCustom: true, editedAt: nextEdit(editedAt(c)) });
 }
 
 /** Pin / unpin a chat. */
 export async function setChatPinned(id: string, pinned: boolean): Promise<void> {
   const c = await getChat(id);
   if (!c) return;
-  await putChat({ ...c, pinned });
+  await putChat({ ...c, pinned, editedAt: nextEdit(editedAt(c)) });
 }

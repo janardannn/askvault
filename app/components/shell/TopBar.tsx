@@ -1,0 +1,88 @@
+"use client";
+
+import type { ChatInfo } from "../chat/ChatView";
+import { count, money } from "@/app/lib/format";
+import { describeStatus } from "@/app/lib/status-text";
+import { useActions } from "@/lib/use-actions";
+import { useVault } from "@/lib/use-vault";
+import { ContextRing } from "../ContextRing";
+import { Gem } from "../Gem";
+import { ModelSwitcher } from "../ModelSwitcher";
+import { Icon, IconButton } from "../ui/Icon";
+
+export function TopBar({
+  info,
+  pref,
+  onPref,
+  sidebarOpen,
+  onSidebar,
+  panelOpen,
+  onPanel,
+  onMenu,
+  onLock,
+}: {
+  info: ChatInfo;
+  pref: string;
+  onPref: (model: string) => void;
+  sidebarOpen: boolean;
+  onSidebar: () => void;
+  panelOpen: boolean;
+  onPanel: () => void;
+  onMenu: () => void;
+  onLock: () => void;
+}) {
+  const { openSettings, newChat } = useActions();
+  return (
+    <header className="topbar">
+      <div className="topbar-group topbar-start">
+        <IconButton icon="sidebar" label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} aria-expanded={sidebarOpen} onClick={onSidebar} />
+        <button type="button" className="brand-sm" title="Start page" onClick={newChat}>
+          <Gem size={22} />
+          <span>askvault</span>
+        </button>
+        <VaultStatus onClick={() => openSettings("vault")} />
+      </div>
+      <div className="topbar-group topbar-end">
+        <button type="button" className="menu-btn" onClick={onMenu} aria-label="Search and commands" title="Search and commands">
+          <Icon name="search" size={15} />
+          <span className="menu-btn-text">Go to</span>
+          <kbd>{/Mac/.test(navigator.userAgent) ? "⌘ K" : "Ctrl K"}</kbd>
+        </button>
+        <ModelSwitcher value={pref} onChange={onPref} />
+        <Cost info={info} />
+        <ContextRing usage={info.usage} onClick={() => openSettings("assistant")} />
+        <IconButton icon="sliders" label="Settings" onClick={() => openSettings("key")} />
+        <IconButton icon="lock" label="Lock" onClick={onLock} />
+        <IconButton icon="panel" label={panelOpen ? "Hide side panel" : "Show side panel"} aria-expanded={panelOpen} onClick={onPanel} />
+      </div>
+    </header>
+  );
+}
+
+function VaultStatus({ onClick }: { onClick: () => void }) {
+  const { label, status } = useVault();
+  const { text, tone } = describeStatus(status);
+  return (
+    <button type="button" className="vault-status" onClick={onClick} title={`${label}: ${text}. askvault can only read it.`}>
+      <span className="vault-name">{label}</span>
+      <span className={`vault-text tone-${tone}`}>
+        <span className="dot" aria-hidden />
+        <span>{text}</span>
+      </span>
+    </button>
+  );
+}
+
+function Cost({ info }: { info: ChatInfo }) {
+  const { cost, unknown, input, output, answers } = info.cost;
+  const partial = unknown > 0;
+  const detail = !answers
+    ? "Nothing spent in this chat yet"
+    : `${count(answers)} ${answers === 1 ? "answer" : "answers"}, ${count(input)} tokens in, ${count(output)} out.${partial ? ` The cost of ${count(unknown)} isn't known.` : ""}`;
+  return (
+    <span className="cost" title={detail}>
+      <span className="visually-hidden">This chat has cost </span>
+      {partial && cost === 0 && answers ? "Cost unknown" : `${partial ? "at least " : ""}${money(cost)}`}
+    </span>
+  );
+}

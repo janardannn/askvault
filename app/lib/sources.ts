@@ -1,0 +1,88 @@
+/** The notes behind an answer, read from its tool calls. */
+
+import { findMentions, type NoteIndex } from "./note-index";
+
+export type Via = "keyword" | "meaning" | "exact";
+
+export interface SourceSection {
+  heading: string;
+  startLine: number;
+  endLine: number;
+  text: string;
+  via: Via[];
+}
+
+export interface Source {
+  path: string;
+  cited: boolean; // the answer names it
+  read: boolean; // opened, not only found
+  sections: SourceSection[];
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+interface Found {
+  path: string;
+  read?: boolean;
+  section?: SourceSection;
+}
+
+/** What one finished tool call returned. Also reads calls saved by earlier versions. */
+function foundBy(part: any): Found[] {
+  if (part?.state !== "output-available") return [];
+  const { output } = part;
+  const list: any[] = Array.isArray(output) ? output : [];
+  switch (part.type) {
+    case "tool-search_notes":
+      return list.map((h) => ({
+        path: h.path,
+        section: { heading: h.heading, startLine: h.startLine, endLine: h.endLine, text: h.text, via: h.via ?? [] },
+      }));
+    case "tool-find_exact":
+      return (output?.hits ?? []).map((h: any) => ({
+        path: h.path,
+        section: { heading: "", startLine: h.line, endLine: h.line, text: h.text, via: ["exact"] },
+      }));
+    case "tool-search_vault":
+      return list.flatMap((h) =>
+        h.matches?.length
+          ? h.matches.map((m: any) => ({
+              path: h.path,
+              section: { heading: "", startLine: m.line, endLine: m.line, text: m.text, via: ["keyword"] },
+            }))
+          : [{ path: h.path }],
+      );
+    case "tool-read_note":
+      return output?.path ? [{ path: output.path, read: true }] : [];
+    default:
+      return [];
+  }
+}
+
+export function sourcesOf(parts: any[], idx: NoteIndex | null): Source[] {
+  const byPath = new Map<string, Source>();
+  const at = (path: string) => {
+    let s = byPath.get(path);
+    if (!s) byPath.set(path, (s = { path, cited: false, read: false, sections: [] }));
+    return s;
+  };
+
+  for (const part of parts)
+    for (const { path, read, section } of foundBy(part)) {
+      const source = at(path);
+      if (read) source.read = true;
+      if (!section) continue;
+      const same = source.sections.find((s) => s.startLine === section.startLine && s.endLine === section.endLine);
+      if (same) same.via = [...new Set([...same.via, ...section.via])];
+      else source.sections.push(section);
+    }
+
+  const cited: string[] = [];
+  for (const part of parts)
+    if (part?.type === "text")
+      for (const { path } of findMentions(part.text ?? "", idx)) if (!cited.includes(path)) cited.push(path);
+  for (const path of cited) at(path).cited = true;
+
+  const rank = (s: Source) => (s.cited ? cited.indexOf(s.path) : cited.length + (s.read ? 0 : 1));
+  return [...byPath.values()].sort((a, b) => rank(a) - rank(b));
+}

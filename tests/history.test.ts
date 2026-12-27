@@ -28,3 +28,13 @@ test("an unfinished tool call gets a result, so the chat can be sent again", asy
   const calls = model.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((p: any) => /^tool-/.test(p.type));
   expect(calls.map((p: any) => [p.type, p.toolCallId])).toEqual([["tool-call", "c1"], ["tool-result", "c1"]]);
 });
+
+test("a call to a tool that doesn't exist, cut off midway, is repaired too", async () => {
+  const messages: any[] = [
+    user("1"),
+    { id: "2", role: "assistant", parts: [{ type: "dynamic-tool", toolName: "made_up", toolCallId: "c1", state: "input-available", input: {} }] },
+    user("3"),
+  ];
+  const model = await convertToModelMessages(await validateUIMessages({ messages: repairHistory(messages) }));
+  expect(JSON.stringify(model)).toContain('"tool-result"');
+});

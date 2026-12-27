@@ -1,0 +1,71 @@
+/** Decides what has to move between this browser and a copy elsewhere. No reading or writing here. */
+
+import type { ItemKind } from "../db";
+
+export interface SyncRecord {
+  kind: ItemKind | "preferences";
+  id: string;
+  at: number; // when it was last edited, or deleted
+  data: unknown; // null when deleted
+}
+
+/** Somewhere records are copied to. */
+export interface Mirror {
+  /** What it can hold. */
+  kinds: ReadonlySet<SyncRecord["kind"]>;
+  /**
+   * `local` lets it leave out contents that can't matter, because this browser
+   * has something newer. `unreadable` lists records to leave exactly as they are.
+   */
+  read(local: SyncRecord[]): Promise<{ records: SyncRecord[]; unreadable: string[] }>;
+  /** Resolves with the records that couldn't be saved. */
+  write(records: SyncRecord[]): Promise<string[]>;
+}
+
+export const keyOf = (r: Pick<SyncRecord, "kind" | "id">) => `${r.kind}/${r.id}`;
+
+/** JSON that is the same for equal contents, whatever order the fields are in. */
+export function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+      : v,
+  );
+}
+
+/**
+ * Which of two versions wins: the later one, then a deletion, then whichever
+ * sorts last. Every device decides the same way, so they all end up the same.
+ */
+export function compare(a: SyncRecord, b: SyncRecord): number {
+  if (a.at !== b.at) return a.at - b.at;
+  if (a.data === null || b.data === null) return Number(a.data === null) - Number(b.data === null);
+  const [x, y] = [canonical(a.data), canonical(b.data)];
+  return x === y ? 0 : x > y ? 1 : -1;
+}
+
+export function syncRecords(
+  local: SyncRecord[],
+  mirror: SyncRecord[],
+): { toLocal: SyncRecord[]; toMirror: SyncRecord[] } {
+  const mine = byKey(local);
+  const theirs = byKey(mirror);
+  const toLocal: SyncRecord[] = [];
+  const toMirror: SyncRecord[] = [];
+  for (const key of new Set([...mine.keys(), ...theirs.keys()])) {
+    const [a, b] = [mine.get(key), theirs.get(key)];
+    try {
+      const order = !a ? -1 : !b ? 1 : compare(a, b);
+      if (order < 0) toLocal.push(b!);
+      if (order > 0) toMirror.push(a!);
+    } catch {
+      /* contents that can't be compared are left alone */
+    }
+  }
+  return { toLocal, toMirror };
+}
+
+function byKey(records: SyncRecord[]): Map<string, SyncRecord> {
+  const sound = records.filter((r) => typeof r?.id === "string" && Number.isFinite(r.at) && r.data !== undefined);
+  return new Map(sound.map((r) => [keyOf(r), r]));
+}

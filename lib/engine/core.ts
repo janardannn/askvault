@@ -1,0 +1,311 @@
+/**
+ * The engine itself: one vault, one database. It runs inside the worker, but
+ * knows nothing about workers or tabs, so tests can run it directly.
+ */
+
+import { isLeftOut, isMarkdown, openNote } from "../vault-browser";
+import { embedBatch, embedMissing } from "./embed";
+import { EngineError, explainFolderError, LOST_ACCESS, readableError } from "./errors";
+import { removeNotes, syncIndex } from "./indexer";
+import { readHeading } from "./parse";
+import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
+import { count, getMeta, isDamaged, prepareDb, rows, type Db } from "./schema";
+import { facets, findExact, keywordSearch, listNotes, mergeHits, relatedNotes, resolveNote, similarByWords, toPages } from "./search";
+import { countEmbedded, countSections, dropUnused, estimateMissing, keepModels, lastModel, VectorTable } from "./vectors";
+
+export interface CoreOptions {
+  db: Db;
+  root: FileSystemDirectoryHandle;
+  onStatus?: (s: IndexStatus) => void;
+  wait?: (ms: number) => Promise<void>;
+}
+
+const QUERY_TIMEOUT = 8000;
+const QUERIES_KEPT = 50;
+
+export class EngineCore {
+  private db: Db;
+  private root: FileSystemDirectoryHandle;
+  private config: EngineConfig = { excluded: [], embedding: null };
+  private running: Promise<IndexStatus> | null = null;
+  private queued: Promise<IndexStatus> | null = null;
+  private embedding: { stop: AbortController; done: Promise<void> } | null = null;
+  private table: VectorTable | null = null;
+  private queries = new Map<string, number[]>();
+  private counts: { notes: number; sections: number; embedded: number } | null = null;
+  private progress: { done: number; total: number } | null = null;
+  private failed: string[] = [];
+  private folderProblem: string | null = null;
+  private embedProblem: string | null = null;
+  private synced = false;
+  /** The database file is broken; only a new one will help. */
+  damaged = false;
+  private closed = false;
+
+  constructor(private opts: CoreOptions) {
+    this.db = opts.db;
+    this.root = opts.root;
+    prepareDb(this.db);
+  }
+
+  async configure(next: EngineConfig): Promise<void> {
+    const before = this.config.embedding;
+    this.config = structuredClone(next);
+    // out of the index at once, not at the next sync
+    const leftOut = rows<[number, string]>(this.db, "select id, path from note").filter(([, p]) => isLeftOut(p, next.excluded));
+    if (leftOut.length) {
+      this.db.transaction(() => removeNotes(this.db, leftOut.map(([id]) => id)));
+      this.indexChanged();
+    }
+    if (JSON.stringify(before) !== JSON.stringify(next.embedding)) {
+      await this.stopEmbedding();
+      this.embedProblem = null;
+      const model = this.config.embedding?.model;
+      if (model && this.table?.model !== model) {
+        const previous = this.table?.model ?? lastModel(this.db);
+        if (previous) keepModels(this.db, [model, previous]);
+        this.table = null;
+      }
+      this.counts = null;
+      if (this.synced) this.startEmbedding();
+    }
+    this.report();
+  }
+
+  // ---- keeping the index current --------------------------------------------
+
+  sync(): Promise<IndexStatus> {
+    return this.enqueue(false);
+  }
+  rebuild(): Promise<IndexStatus> {
+    // a rebuild is never merged into someone else's sync
+    return this.running ? this.running.then(() => this.rebuild()) : this.enqueue(true);
+  }
+
+  /** One at a time. Calls during a run share one that starts when it ends, so they see every change. */
+  private enqueue(rebuild: boolean): Promise<IndexStatus> {
+    if (this.running)
+      return (this.queued ??= this.running.then(() => {
+        this.queued = null;
+        return this.sync();
+      }));
+    return (this.running = this.update(rebuild).finally(() => (this.running = null)));
+  }
+
+  private async update(rebuild: boolean): Promise<IndexStatus> {
+    // checking for changes is quick and happens often, so only a first index or a rebuild shows it
+    if (rebuild || !this.current().notes) {
+      this.progress = { done: 0, total: 0 };
+      this.report();
+    }
+    try {
+      this.failed = await syncIndex({
+        db: this.db,
+        root: this.root,
+        excluded: () => this.config.excluded,
+        rebuild,
+        check: () => this.mustBeOpen(),
+        onProgress: (done, total) => {
+          this.progress = { done, total };
+          this.indexChanged();
+          this.report();
+        },
+      });
+      this.folderProblem = null;
+      this.synced = true;
+      this.indexChanged();
+      const model = this.config.embedding?.model;
+      if (model && dropUnused(this.db, model)) this.table = null;
+      this.startEmbedding();
+    } catch (err) {
+      this.mustBeOpen();
+      this.damaged = isDamaged(err);
+      const fault = err instanceof EngineError || (err as Error)?.name === "SQLite3Error";
+      this.folderProblem = fault ? readableError(err) : explainFolderError(err);
+    } finally {
+      this.progress = null;
+    }
+    this.report();
+    return this.statusNow();
+  }
+
+  // ---- search by meaning ----------------------------------------------------
+
+  private startEmbedding() {
+    const cfg = this.config.embedding;
+    if (!cfg || this.embedding) return;
+    if (!estimateMissing(this.db, cfg.model).sections) {
+      this.embedProblem = null;
+      return;
+    }
+    const stop = new AbortController();
+    this.embedProblem = null;
+    const done = embedMissing(this.db, cfg, {
+      signal: stop.signal,
+      wait: this.opts.wait,
+      onSaved: (saved) => {
+        if (this.table?.model === cfg.model) this.table.add(saved);
+        if (this.counts) this.counts.embedded += countSections(this.db, saved.map(([hash]) => hash));
+        this.report();
+      },
+    })
+      .catch((err) => {
+        if (!stop.signal.aborted) this.embedProblem = readableError(err);
+      })
+      .finally(() => {
+        this.embedding = null;
+        if (!this.closed) this.report();
+      });
+    this.embedding = { stop, done };
+  }
+
+  private async stopEmbedding() {
+    this.embedding?.stop.abort();
+    await this.embedding?.done;
+  }
+
+  /** Resolves when nothing is running in the background. */
+  async settled(): Promise<void> {
+    while (this.running || this.embedding) await (this.running ?? this.embedding!.done);
+  }
+
+  private vectors(): VectorTable | null {
+    const model = this.config.embedding?.model;
+    if (!model) return null;
+    if (this.table?.model !== model) this.table = new VectorTable(this.db, model);
+    return this.table;
+  }
+
+  private async embedQuery(text: string): Promise<number[] | null> {
+    const cfg = this.config.embedding;
+    if (!cfg || !this.vectors()?.size) return null;
+    const key = `${cfg.model}\n${text}`;
+    const known = this.queries.get(key);
+    if (known) return known;
+    try {
+      const [vector] = await embedBatch(cfg, [text], { tries: 1, timeout: QUERY_TIMEOUT });
+      if (this.queries.size >= QUERIES_KEPT) this.queries.delete(this.queries.keys().next().value!);
+      this.queries.set(key, vector);
+      return this.config.embedding?.model === cfg.model ? vector : null;
+    } catch {
+      return null; // keyword results are better than none
+    }
+  }
+
+  // ---- questions ------------------------------------------------------------
+
+  async search(query: string, opts: { filters?: Filters; limit?: number; mode?: "auto" | "keyword" } = {}): Promise<SectionHit[]> {
+    const text = query.trim();
+    if (!text) return [];
+    const limit = Math.max(1, Math.floor(opts.limit ?? 10));
+    const vector = opts.mode === "keyword" ? null : await this.embedQuery(text);
+    this.mustBeOpen();
+    const candidates = Math.max(200, limit * 5);
+    const keyword = keywordSearch(this.db, text, opts.filters, candidates);
+    // settings may have changed while the question was being embedded
+    const meaning = vector ? (this.vectors()?.search(vector, opts.filters, candidates) ?? []) : [];
+    return mergeHits(this.db, keyword, meaning, limit);
+  }
+
+  async findExact(text: string, filters?: Filters): Promise<ExactResult> {
+    return findExact(this.db, text, filters);
+  }
+  async listNotes(query?: ListQuery): Promise<NoteList> {
+    return listNotes(this.db, query);
+  }
+  async facets(): Promise<Facets> {
+    return facets(this.db);
+  }
+  async related(path: string, limit = 10): Promise<RelatedNote[]> {
+    return relatedNotes(this.db, path, limit, (note, n) =>
+      this.vectors()?.size ? this.vectors()!.similarNotes(note, n) : similarByWords(this.db, note, n),
+    );
+  }
+  async estimateEmbedding(): Promise<{ sections: number; tokens: number }> {
+    return estimateMissing(this.db, this.config.embedding?.model ?? lastModel(this.db));
+  }
+
+  async readNote(path: string, opts: { heading?: string; page?: number } = {}): Promise<NotePage> {
+    const real = this.checkPath(path);
+    let file: File;
+    let text: string;
+    try {
+      file = await openNote(this.root, real);
+      text = await file.text();
+    } catch (err) {
+      const name = (err as Error)?.name;
+      if (name === "NotAllowedError") throw new EngineError(LOST_ACCESS);
+      if (name === "NotFoundError" || name === "TypeMismatchError")
+        throw new EngineError(`There is no note at "${real}". It may have been moved or deleted.`);
+      throw new EngineError(`Couldn't read "${real}" (${(err as Error)?.message}).`);
+    }
+    if (opts.heading?.trim()) {
+      const found = readHeading(text, opts.heading);
+      if ("headings" in found) {
+        const list = found.headings.slice(0, 40).join("; ");
+        throw new EngineError(`"${real}" has no heading "${opts.heading}". ${list ? `Its headings are: ${list}` : "It has no headings."}`);
+      }
+      text = found.text;
+    }
+    const pages = toPages(text);
+    const page = Math.min(pages.length, Math.max(1, Math.floor(opts.page ?? 1)));
+    return { path: real, content: pages[page - 1], page, pages: pages.length, modifiedAt: new Date(file.lastModified).toISOString() };
+  }
+
+  /** The real path of a note we may read. Refuses everything else. */
+  private checkPath(input: string): string {
+    const path = input.trim().replace(/^\/+/, "");
+    if (!path || path.split("/").some((p) => !p || p === "." || p === ".."))
+      throw new EngineError(`"${input}" isn't a path inside your vault.`);
+    if (isLeftOut(path, this.config.excluded)) throw new EngineError(`"${path}" is in a folder that is left out of askvault.`);
+    // everything in the index is Markdown and allowed, so a near miss is safe to correct
+    const known = resolveNote(this.db, path);
+    if (known) return known.path;
+    if (!isMarkdown(path)) throw new EngineError(`"${path}" isn't a Markdown note. askvault only reads .md files.`);
+    return path;
+  }
+
+  // ---- status ---------------------------------------------------------------
+
+  async status(): Promise<IndexStatus> {
+    return this.statusNow();
+  }
+
+  private indexChanged() {
+    this.counts = null;
+    this.table?.sectionsChanged();
+  }
+
+  private current() {
+    const model = this.config.embedding?.model;
+    return (this.counts ??= {
+      notes: count(this.db, "select count(*) from note"),
+      sections: count(this.db, "select count(*) from section"),
+      embedded: model ? countEmbedded(this.db, model) : 0,
+    });
+  }
+
+  private statusNow(): IndexStatus {
+    const { embedded, sections } = this.current();
+    const base = { ...this.current(), failed: this.failed, updatedAt: getMeta<number>(this.db, "updated") };
+    if (this.progress) return { state: "indexing", ...base, ...this.progress };
+    const problem = this.folderProblem ?? (this.embedding ? null : this.embedProblem);
+    if (problem) return { state: "error", ...base, message: problem };
+    if (this.embedding) return { state: "embedding", ...base, done: embedded, total: sections };
+    return { state: "idle", ...base };
+  }
+
+  private report() {
+    if (!this.closed) this.opts.onStatus?.(this.statusNow());
+  }
+
+  private mustBeOpen() {
+    if (this.closed) throw new EngineError("The search engine was closed.");
+  }
+
+  /** Stop everything. The caller owns the database and closes it afterwards. */
+  close(): void {
+    this.closed = true;
+    this.embedding?.stop.abort();
+  }
+}

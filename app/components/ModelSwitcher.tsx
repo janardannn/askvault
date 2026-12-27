@@ -1,24 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { ago, count } from "@/app/lib/format";
 import { AUTO_FREE, labelFor, resolveModel, type CatalogModel } from "@/lib/catalog";
 import { fmtCost, type Tier } from "@/lib/models";
+import { fmtTokens } from "@/lib/usage";
 import { useCatalog } from "@/lib/use-catalog";
+import { useLayer } from "@/lib/use-layer";
+import { Icon } from "./ui/Icon";
 
 const TOP = 10;
 const TIERS: { tier: Tier; title: string; rule: string }[] = [
-  { tier: "free", title: "Free", rule: "$0" },
-  { tier: "affordable", title: "Affordable", rule: "≤$3 in · ≤$5 out" },
-  { tier: "premium", title: "Premium", rule: "pricier" },
+  { tier: "free", title: "Free", rule: "" },
+  { tier: "affordable", title: "Low cost", rule: "up to $3 in, $5 out" },
+  { tier: "premium", title: "Premium", rule: "costs more" },
 ];
-
-function ago(ts: number): string {
-  const m = Math.floor((Date.now() - ts) / 60_000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} days ago`;
-}
 
 export function ModelSwitcher({
   value,
@@ -34,21 +30,8 @@ export function ModelSwitcher({
   const ref = useRef<HTMLDivElement>(null);
   const { models, fetchedAt, failed, best } = useCatalog();
 
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayer(menu, { open, onClose: () => setOpen(false), outside: ref });
 
   function choose(id: string) {
     onChange(id);
@@ -68,12 +51,15 @@ export function ModelSwitcher({
       type="button"
       key={m.id}
       title={m.id}
+      aria-current={m.id === value || undefined}
       className={`switcher-item ${m.id === value ? "sel" : ""}`}
       onClick={() => choose(m.id)}
     >
       <span className="si-text">
         <span className="si-main">{m.label}</span>
-        <span className="si-note">{m.provider}</span>
+        <span className="si-note">
+          {m.provider}, {fmtTokens(m.context)} context
+        </span>
       </span>
       <span className={`si-cost ${m.free ? "free" : ""}`}>{fmtCost(m.inCost, m.outCost)}</span>
     </button>
@@ -85,20 +71,18 @@ export function ModelSwitcher({
         type="button"
         className="switcher-trigger"
         onClick={() => setOpen((o) => !o)}
-        title={actual}
+        title={`Model: ${actual}`}
         aria-expanded={open}
+        aria-haspopup="dialog"
       >
-        <span className="dot" />
         <span className="switcher-label">
           {auto && best.current ? `Best free · ${labelFor(best.current)}` : labelFor(value)}
         </span>
-        <svg width="11" height="11" viewBox="0 0 24 24" className="chev" aria-hidden>
-          <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.5" />
-        </svg>
+        <Icon name="down" size={13} />
       </button>
 
       {open && (
-        <div className="switcher-menu">
+        <div className="switcher-menu" ref={menu} role="dialog" aria-label="Choose a model" tabIndex={-1}>
           <button
             type="button"
             className={`switcher-item switcher-auto ${auto ? "sel" : ""}`}
@@ -118,6 +102,9 @@ export function ModelSwitcher({
           {/* not a <form>, so it can sit inside the onboarding form */}
           <div className="switcher-custom">
             <input
+              type="search"
+              className="field"
+              data-autofocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -125,7 +112,7 @@ export function ModelSwitcher({
                 e.preventDefault();
                 if (found[0]) choose(found[0].id);
               }}
-              placeholder={models.length ? `Search ${models.length} models…` : "Search models…"}
+              placeholder={models.length ? `Search ${count(models.length)} models` : "Search models"}
               aria-label="Search models"
               spellCheck={false}
             />
@@ -145,7 +132,7 @@ export function ModelSwitcher({
               {TIERS.map(({ tier, title, rule }) => (
                 <div className="sm-col" key={tier}>
                   <div className="switcher-head">
-                    {title} <span className="sm-head-rule">{rule}</span>
+                    {title} {rule && <span className="sm-head-rule">{rule}</span>}
                   </div>
                   {models.filter((m) => m.tier === tier).slice(0, TOP).map(item)}
                 </div>
@@ -155,10 +142,10 @@ export function ModelSwitcher({
 
           <div className="sm-updated">
             {fetchedAt
-              ? `Most used on OpenRouter this week · ${failed ? "couldn't refresh, list from" : "updated"} ${ago(fetchedAt)}`
+              ? `Most used on OpenRouter this week. Prices are per million tokens. ${failed ? "Couldn't refresh, list from" : "Updated"} ${ago(fetchedAt)}.`
               : failed
                 ? "Couldn't load the model list. Check your connection."
-                : "Loading models…"}
+                : "Loading models"}
           </div>
         </div>
       )}

@@ -1,0 +1,103 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: rgba(6, 6, 10, 0.66);
+  animation: fade 0.16s ease both;
+}
+.backdrop-top { place-items: start center; padding-top: min(14vh, 120px); }
+.dialog {
+  position: relative;
+  width: 100%;
+  max-height: min(760px, calc(100dvh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--bg-1);
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.8);
+  animation: rise 0.24s var(--ease-expo) both;
+}
+.dialog:focus { outline: none; }
+.dialog-close { position: absolute; top: 14px; right: 14px; z-index: 2; background: var(--bg-1); }
+
+.popover-wrap { position: relative; }
+.popover, .switcher-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 30;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-2);
+  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.8);
+  animation: fade 0.12s ease both;
+}
+.popover:focus, .switcher-menu:focus { outline: none; }
+.align-left { left: 0; }
+.align-right { right: 0; }
+.composer .popover { top: auto; bottom: calc(100% + 10px); }
+
+/* ---- choosing filters ---- */
+.filter-picker { width: 340px; max-width: calc(100vw - 32px); padding: 4px 10px 10px; }
+.filter-picker .field { margin-top: 10px; }
+.picker-list { max-height: 260px; margin-top: 8px; overflow-y: auto; }
+.picker-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+}
+.picker-list button:hover { background: var(--hover); }
+.picker-list button[aria-pressed="true"] { background: var(--accent-quiet); }
+.picker-check { display: grid; place-items: center; width: 16px; height: 16px; color: var(--accent-soft); }
+.picker-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.picker-empty { padding: 12px 8px; color: var(--muted); font-size: 13px; }
+.picker-dates { padding: 12px 4px 4px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.date-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.date-row .field { margin-top: 4px; }
+.picker-note { margin-top: 12px; color: var(--faint); font-size: 12px; }
+
+/* ---- command menu ---- */
+.command { display: flex; flex-direction: column; max-width: 620px; max-height: min(560px, 74dvh); }
+.command-box { display: flex; align-items: center; gap: 11px; padding: 4px 18px; border-bottom: 1px solid var(--border); color: var(--faint); }
+.command-box input { flex: 1; min-width: 0; padding: 14px 0; border: none; background: none; color: var(--text); font-size: 16px; }
+.command-box input:focus { outline: none; }
+.command-box input::placeholder { color: var(--faint); }
+.command-list { flex: 1; overflow-y: auto; padding: 6px 8px 10px; }
+.command-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; font-size: 14px; cursor: pointer; }
+.command-item > .icon { color: var(--faint); }
+.command-item[aria-selected="true"] { background: var(--accent-quiet); }
+.command-item[aria-selected="true"] > .icon { color: var(--accent-soft); }
+.command-foot { display: flex; gap: 18px; padding: 9px 18px; border-top: 1px solid var(--border); color: var(--faint); font-size: 12px; }
+
+/* ---- open in another tab ---- */
+.blocked { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 20px; background: rgba(8, 8, 13, 0.86); }
+.blocked-card { display: flex; flex-direction: column; align-items: center; max-width: 440px; padding: 34px 32px 28px; text-align: center; }
+.blocked-card h2 { margin: 16px 0 8px; font-size: 20px; font-weight: 620; letter-spacing: -0.02em; }
+.blocked-card p { color: var(--muted); }
+.blocked-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 22px; }
+
+/* ---- side panels on a narrow window ---- */
+.drawer-backdrop { display: block; padding: 0; }
+.drawer {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  width: min(360px, calc(100vw - 44px));
+  background: var(--bg-1);
+  box-shadow: 0 0 60px rgba(0, 0, 0, 0.7);
+}
+.drawer:focus { outline: none; }
+.drawer > .sidebar-inner, .drawer > .panel-inner { flex: 1; min-width: 0; }
+.drawer-left { left: 0; border-right: 1px solid var(--border); animation: from-left 0.22s var(--ease-quint) both; }
+.drawer-right { right: 0; width: min(520px, calc(100vw - 32px)); border-left: 1px solid var(--border); animation: from-right 0.22s var(--ease-quint) both; }
+.drawer-close { position: absolute; top: 10px; right: -40px; background: var(--bg-2); }
