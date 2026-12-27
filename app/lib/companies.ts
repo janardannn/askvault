@@ -43,15 +43,19 @@ export function useCompanies(model: string): { companies: Company[] | null; fail
 }
 
 /**
- * "Steady, made by Maker and run by DeepInfra or Parasail". Who made a model says nothing
- * about who gets the notes, so the companies are named only when they are known, and few.
+ * "Steady, made by Maker. OpenRouter runs this model at DeepInfra or Parasail right now, ..." Who made
+ * a model says nothing about who gets the notes. The companies are named only when they are known, and
+ * few, and never as a promise: unlike search by meaning, these requests aren't limited to them.
  */
 export function useModelOrigin(id: string): string {
   useCatalog(); // names appear once the list has loaded
   const { companies } = useCompanies(id);
   const maker = findModel(id)?.provider;
-  const runner = companies && companies.length <= 4 ? anyOf(companies.map((c) => c.name)) : "a company OpenRouter picks";
-  return `${labelFor(id)}, ${maker ? `made by ${maker} and ` : ""}run by ${runner}`;
+  const runner =
+    companies && companies.length <= 4
+      ? `OpenRouter runs this model at ${anyOf(companies.map((c) => c.name))} right now, and may use another company later.`
+      : "OpenRouter picks the company that runs it.";
+  return `${labelFor(id)}${maker ? `, made by ${maker}` : ""}. ${runner}`;
 }
 
 const NAMES: Record<string, string> = {

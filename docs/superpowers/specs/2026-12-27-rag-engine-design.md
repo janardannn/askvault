@@ -86,9 +86,9 @@ The model gets these tools, all read-only:
 
 Search by meaning needs each section turned into a vector by an embedding model, through the user's OpenRouter key.
 
-- **Off until the user agrees.** Today only snippets leave the device; this sends every note once. The screen names the model and every company that may receive the notes, as OpenRouter lists them now, and shows the estimated cost and any folders left out. Notes go only to those companies. If OpenRouter adds another, it isn't used until the user agrees again. At $0.02 per million tokens, 2,000 average notes cost about 3 cents.
+- **Off until the user agrees.** Today only snippets leave the device; this sends every note once, with its name, because a section often doesn't say what it is about. Folder names aren't sent. The screen names the model and every company that may receive the notes, as OpenRouter lists them now, and shows the estimated cost and any folders left out. Notes go only to those companies. If OpenRouter adds another, it isn't used until the user agrees again. At $0.02 per million tokens, 2,000 average notes cost about 3 cents.
 - **Without it, keyword search still works**, and is already much better than today.
-- **Left-out folders belong to one vault,** and are never searched, read or sent.
+- **Left-out folders** are never searched, read or sent. Each vault has its own list. Chrome can't tell a renamed vault from a new one, so a folder left out of one vault is also left out of another that has it, with a notice, unless both vaults clearly exist side by side. Taking it back lasts.
 - **Training is refused by default.** Every request, chat included, tells OpenRouter to use only providers that don't train on user data. If a model the user picked can't meet that, the app says so and lets them decide. "Best free" moves on to the next free model that can, and asks only if none can.
 - **The embedding model never switches by itself**, because changing it means re-embedding the whole vault.
 - The About page and README wording changes to match.

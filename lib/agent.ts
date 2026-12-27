@@ -9,12 +9,13 @@
  * trimmed to the model's context window before each call and each step.
  */
 
-import { InvalidToolInputError, ToolLoopAgent, stepCountIs } from "ai";
+import { InvalidToolInputError, ToolLoopAgent, stepCountIs, wrapLanguageModel } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { budgetFor, compactModelMessages, fitToBudget, getContextLength } from "./context";
 import { localDate } from "./engine/indexer";
 import type { Engine, Filters } from "./engine/protocol";
 import { describeLimits, vaultTools } from "./engine/tools";
+import { withoutLeftOut } from "./history";
 
 const MAX_STEPS = 16;
 
@@ -46,6 +47,8 @@ export interface VaultAgentOptions {
   engine: Engine;
   /** Limits the user set in the interface. The model can narrow them, never widen them. */
   getFilters?: () => Filters;
+  /** Folders whose notes must not be sent, not even from earlier in the chat. */
+  getLeftOut: () => string[];
   /** Earlier messages were left out of what the model sees. */
   onCompact?: () => void;
   /** The user's own preferences, read live so edits apply on the next turn. */
@@ -57,9 +60,16 @@ export interface VaultAgentOptions {
 export function createVaultAgent(opts: VaultAgentOptions) {
   const openrouter = createOpenRouter({ apiKey: opts.apiKey, appName: "askvault" });
   const model = () =>
-    openrouter(opts.getModel(), {
-      provider: { data_collection: opts.allowTraining?.() ? "allow" : "deny" },
-      usage: { include: true }, // what each call cost
+    wrapLanguageModel({
+      model: openrouter(opts.getModel(), {
+        provider: { data_collection: opts.allowTraining?.() ? "allow" : "deny" },
+        usage: { include: true }, // what each call cost
+      }),
+      // done for every request, repeated ones too, since a folder can be left out in the middle of an answer
+      middleware: {
+        specificationVersion: "v3",
+        transformParams: async ({ params }) => ({ ...params, prompt: withoutLeftOut(params.prompt, opts.getLeftOut()) }),
+      },
     });
   const budget = async () => budgetFor(await getContextLength(opts.getModel()));
   const filters = () => opts.getFilters?.() ?? {};

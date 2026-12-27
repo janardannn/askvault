@@ -12,9 +12,7 @@ export function ReportState({ report }: { report: Report }) {
     : report.state === "over-budget" ? ["Over estimate", "warn"]
     : report.state === "failed" ? ["Stopped", "bad"]
     : missed ? [`${count(missed)} missed`, "warn"]
+    : report.unchecked ? ["Maybe incomplete", "warn"]
     : ["Done", "ok"];
   return <span className={`state state-${tone}`}>{text}</span>;
 }
-
-/** Reports from another device carry another id for the same vault, so there the name has to do. */
-export const isAbout = (r: Report, vaultId: string, label: string) => r.vaultId === vaultId || r.vaultLabel === label;

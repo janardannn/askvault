@@ -31,14 +31,19 @@ const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const aborted = (signal?: AbortSignal) =>
   new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
 
-/** One vector per text, in the same order. Retries when the service is busy or briefly down. */
-export async function embedBatch(cfg: EmbedConfig, texts: string[], opts: EmbedOptions = {}): Promise<number[][]> {
+/**
+ * One vector per text, in the same order. Retries when the service is busy or
+ * briefly down, and asks for the texts again each time, since some may be gone by then.
+ */
+export async function embedBatch(cfg: EmbedConfig, texts: () => string[], opts: EmbedOptions = {}): Promise<number[][]> {
   const { tries = TRIES, wait = pause, timeout = TIMEOUT } = opts;
   // sent as it is, an empty list could be read as "any company"
   if (!cfg.providers.length)
     throw new EngineError(`Nothing was sent, because you haven't agreed to a company for search by meaning. Choose one in Settings. ${WORKS}`, "provider");
   for (let attempt = 1; ; attempt++) {
     opts.signal?.throwIfAborted();
+    const input = texts();
+    if (!input.length) return [];
     let failure: EngineError;
     try {
       const res = await fetch(URL, {
@@ -46,14 +51,14 @@ export async function embedBatch(cfg: EmbedConfig, texts: string[], opts: EmbedO
         headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           model: cfg.model,
-          input: texts,
+          input,
           encoding_format: "float",
           provider: { only: cfg.providers, data_collection: cfg.allowTraining ? "allow" : "deny" },
         }),
         signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(opts.signal ? [opts.signal] : [])]),
       });
       const body = await res.json().catch(() => null);
-      const vectors = readVectors(body, texts.length);
+      const vectors = readVectors(body, input.length);
       if (res.ok && vectors) return vectors;
       const status = res.ok ? Number(body?.error?.code) || 502 : res.status;
       const message = String(body?.error?.message ?? "");
@@ -130,28 +135,33 @@ export async function embedMissing(
   let proven = false; // whether this model has accepted anything yet
 
   const embed = async (hashes: string[]): Promise<void> => {
-    // read the text only now: the note may have changed or been left out meanwhile
-    const items = hashes.flatMap((hash) => {
-      const text = textFor(db, hash);
-      return text ? [{ hash, text }] : [];
-    });
-    if (!items.length) return;
+    let sent: string[] = [];
+    // read before every try: the note may have changed or been left out meanwhile
+    const texts = () => {
+      const items = hashes.flatMap((hash) => {
+        const text = textFor(db, hash);
+        return text ? [{ hash, text }] : [];
+      });
+      sent = items.map((i) => i.hash);
+      return items.map((i) => i.text);
+    };
     let vectors: number[][];
     try {
-      vectors = await embedBatch(cfg, items.map((i) => i.text), opts);
+      vectors = await embedBatch(cfg, texts, opts);
     } catch (err) {
       if (!(err instanceof RefusedInput)) throw err;
       // is it the model, or something in this batch?
-      if (!proven) await embedBatch(cfg, ["hello"], opts);
+      if (!proven) await embedBatch(cfg, () => ["hello"], opts);
       proven = true;
       if (hashes.length === 1) return void refused.add(hashes[0]);
       const half = Math.ceil(hashes.length / 2);
       await embed(hashes.slice(0, half));
       return embed(hashes.slice(half));
     }
+    if (!vectors.length) return;
     opts.signal?.throwIfAborted();
     proven = true;
-    const saved = items.map((item, i): [string, Int8Array] => [item.hash, quantise(vectors[i])]);
+    const saved = sent.map((hash, i): [string, Int8Array] => [hash, quantise(vectors[i])]);
     saveVectors(db, cfg.model, saved);
     opts.onSaved(saved);
   };

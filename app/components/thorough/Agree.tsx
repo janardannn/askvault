@@ -35,7 +35,7 @@ export function Agree({ next, model, onYes, onNo }: { next: NextRun; model: stri
         </strong>
       </p>
       <p>
-        {next.notes ? "The notes go to" : "The quotes go to"} {origin}.
+        {next.notes ? "The notes go to" : "The quotes go to"} {origin}
         {next.step === "rerun" && " Notes that haven’t changed since aren’t read again."} The run stops and asks if it goes 25% over.
       </p>
       <div className="agree-actions">

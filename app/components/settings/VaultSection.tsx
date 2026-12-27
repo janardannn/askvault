@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { companyName } from "@/app/lib/companies";
 import { ago, anyOf, count, plural } from "@/app/lib/format";
 import { describeStatus } from "@/app/lib/status-text";
-import { excludedIn, meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { excludedIn, leaveOut, meaningIsOn, useSettings } from "@/lib/settings";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { failure, ResultLine, Row, type Result } from "./parts";
@@ -104,7 +104,9 @@ function LeaveOut({ saved }: { saved: string[] }) {
   return (
     <section className="set-block" aria-labelledby="leave-out">
       <strong id="leave-out">Folders to leave out</strong>
-      <span className="muted">Notes in these folders are never read, searched or sent anywhere.</span>
+      <span className="muted">
+        Notes in these folders are never read, searched or sent anywhere. Answers already written stay in the chat and are sent with it, but the notes themselves no longer are.
+      </span>
       {folders.length === 0 ? (
         <span className="muted">This vault has no folders.</span>
       ) : (
@@ -134,7 +136,7 @@ function LeaveOut({ saved }: { saved: string[] }) {
           <button type="button" className="ghost-sm" onClick={() => setPicked(saved)}>
             Undo
           </button>
-          <button type="button" className="primary-sm" onClick={() => saveSettings((now) => ({ excluded: { ...now.excluded, [vaultId]: picked } }))}>
+          <button type="button" className="primary-sm" onClick={() => leaveOut(vaultId, picked)}>
             {picked.length ? `Leave out ${plural(picked.length, "folder")}` : "Leave out nothing"}
           </button>
         </div>

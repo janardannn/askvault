@@ -10,6 +10,8 @@
 import { AUTO_FREE } from "./catalog";
 import type { EncryptedBlob } from "./crypto";
 import { DB_NAME, openDb, HANDLES_STORE } from "./db";
+import { excludedIn, followOthers, getSettings, hasFollowed } from "./settings";
+import { canStillRead, isSameName, mayHaveFolder } from "./vault-browser";
 
 const KEY_BLOB = "askvault.keyBlob";
 const MODEL_PREF = "askvault.model";
@@ -100,12 +102,40 @@ export async function loadVaultHandle(): Promise<FileSystemDirectoryHandle | nul
   return handle;
 }
 
+interface Saved {
+  id: string;
+  handle: FileSystemDirectoryHandle;
+}
+
+/**
+ * A vault may be another one of these that was renamed, moved or copied, and
+ * Chrome doesn't tell. So a folder that is left out of any of them is left out
+ * here too, unless it clearly belongs to a different vault. One folder too many
+ * only needs a click. One too few would be sent.
+ */
+async function followLeftOut(id: string, handle: FileSystemDirectoryHandle, known: Saved[]): Promise<void> {
+  const isNew = !known.some((v) => v.id === id);
+  const found: { from: string; folder: string }[] = [];
+  for (const v of known) {
+    const folders = excludedIn(getSettings(), v.id).filter((f) => !hasFollowed(getSettings(), id, v.id, f));
+    if (v.id === id || !folders.length) continue;
+    const there = await canStillRead(v.handle);
+    const sameName = isSameName(v.handle.name, handle.name);
+    for (const folder of folders) {
+      // both have it at the same time, so they are two vaults. A name in other capitals can still be the same folder
+      if (there && !sameName && (await mayHaveFolder(v.handle, folder))) continue;
+      // a vault that is still being copied may get the folder later
+      if ((isNew && (!there || sameName)) || (await mayHaveFolder(handle, folder))) found.push({ from: v.id, folder });
+    }
+  }
+  followOthers(id, found);
+}
+
 /**
  * A stable id for a vault folder, so each vault has its own index and picking
  * the same folder again finds it.
  */
 export async function rememberVault(handle: FileSystemDirectoryHandle): Promise<string> {
-  type Saved = { id: string; handle: FileSystemDirectoryHandle };
   const db = await openDb();
   const known = await new Promise<Saved[]>((resolve, reject) => {
     const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get("vaults");
@@ -113,9 +143,13 @@ export async function rememberVault(handle: FileSystemDirectoryHandle): Promise<
     req.onerror = () => reject(req.error);
   });
   let id: string | null = null;
-  for (const v of known) if (await v.handle.isSameEntry(handle)) id = v.id;
-  if (!id) {
-    id = crypto.randomUUID();
+  // the check can fail for a folder that is gone
+  for (const v of known) if (await v.handle.isSameEntry(handle).catch(() => false)) id = v.id;
+  const isNew = !id;
+  id ??= crypto.randomUUID();
+  // before a new vault is saved, or closing the tab in between would lose the list
+  await followLeftOut(id, handle, known);
+  if (isNew) {
     const next = [...known, { id, handle }];
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");

@@ -27,7 +27,7 @@ test("nothing is read or sent until Start, and removed notes stay out", async ()
   const all = rows().length;
   expect(all).toBeGreaterThan(3);
   expect(sum()).toMatch(new RegExp(`^${all} notes, about [\\d,]+ tokens, about \\$|under`));
-  expect(sum()).toContain("Steady, made by Maker and run by a company OpenRouter picks");
+  expect(sum()).toContain("Steady, made by Maker. OpenRouter picks the company that runs it.");
   expect(analysis.started).toHaveLength(0);
   expect(engine.named("readNote")).toHaveLength(0);
   expect(bodies).toHaveLength(0);
@@ -105,11 +105,11 @@ test("a run that costs more than expected stops, explains itself and can go on",
   expect(analysis.proceeded[0]).toMatchObject({ step: "resume", needsYes: true });
 });
 
-test("the companies that run the model are named when OpenRouter says who they are", async () => {
+test("the companies that run the model now are named, without promising that it stays that way", async () => {
   listCompanies({ "maker/steady": [["Parasail", "parasail"], ["DeepInfra", "deepinfra/fp32"]] });
   await openApp();
   await review();
-  await until(() => sum().includes("run by DeepInfra or Parasail"));
+  await until(() => sum().includes("OpenRouter runs this model at DeepInfra or Parasail right now, and may use another company later."));
 });
 
 const finished = async (opts: Parameters<typeof openApp>[0] = {}) => {
@@ -176,6 +176,20 @@ test("notes that couldn't be opened are named before the run and in the report",
   const coverage = await until(() => $(".coverage"));
   expect(coverage.className).toContain("partial");
   expect(coverage.textContent).toContain("Work/Pricing.md");
+});
+
+test("a folder that couldn't be checked, and notes left out since, are said in the review and the report", async () => {
+  const unchecked = "Your folder couldn’t be checked just now, so newer notes may be missing.";
+  await openApp({ unchecked, leftOut: 2 });
+  await review();
+  expect($(".review .unsure")!.textContent).toBe(unchecked);
+  await press("Start reading");
+  const coverage = await until(() => $(".coverage"));
+  expect(coverage.className).toContain("partial");
+  expect(coverage.textContent).toContain(unchecked);
+  expect(coverage.textContent).toContain("2 notes were taken out, because you have left their folder out since.");
+  await press(/^Reports/);
+  expect((await until(() => $(".sidebar .state"))).textContent).not.toBe("Done");
 });
 
 test("a running report shows its progress and can be paused", async () => {

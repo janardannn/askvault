@@ -29,6 +29,7 @@ export const isMarkdown = (path: string) => /\.md$/i.test(path);
 
 // macOS opens "private" when the folder is "Private", so case can't matter here
 const same = (s: string) => s.normalize("NFC").toLowerCase();
+export const isSameName = (a: string, b: string) => same(a) === same(b);
 
 /** True for Obsidian's own folders and for folders the user left out. */
 export function isLeftOut(path: string, excluded: string[]): boolean {
@@ -63,6 +64,23 @@ export async function canStillRead(root: FileSystemDirectoryHandle): Promise<boo
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Whether the vault has this folder. Yes when that can't be told. */
+export async function mayHaveFolder(root: FileSystemDirectoryHandle, folder: string): Promise<boolean> {
+  let dir = root;
+  try {
+    for (const part of same(folder).split("/").filter(Boolean)) {
+      let next: FileSystemDirectoryHandle | null = null;
+      // @ts-expect-error - async iteration isn't in TS's DOM types yet
+      for await (const [name, handle] of dir.entries()) if (handle.kind === "directory" && same(name) === part) next = handle;
+      if (!next) return false;
+      dir = next;
+    }
+    return true;
+  } catch {
+    return true;
   }
 }
 

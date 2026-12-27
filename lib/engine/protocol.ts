@@ -123,5 +123,6 @@ export interface Engine {
 export interface MessageMeta {
   createdAt: string;
   model?: string;
+  vaultId?: string; // whose notes the tools looked at
   usage?: { input: number; output: number; cost: number | null }; // cost in US dollars
 }

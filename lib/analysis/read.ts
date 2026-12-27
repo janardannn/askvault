@@ -23,25 +23,6 @@ export async function readWhole(engine: Engine, path: string): Promise<string> {
   }
 }
 
-/**
- * Tells a problem with one note from a problem with the folder or the engine,
- * where every note would fail. Null when only this note is affected.
- */
-export async function vaultProblem(engine: Engine, err: unknown): Promise<string | null> {
-  const since = Date.now();
-  const status = await engine.sync().catch(() => null);
-  // an error can also be about search by meaning, while the folder is fine
-  const unchecked = status?.state === "error" && (status.updatedAt ?? 0) < since;
-  if (status && status.state !== "blocked" && !unchecked) return null;
-  return status?.message ?? reasonFor(err);
-}
-
-export function reasonFor(err: unknown): string {
-  const { name, message } = (err ?? {}) as Error;
-  if (name === "QuotaExceededError") return "This browser is out of storage space.";
-  return message || "Something went wrong. Try again.";
-}
-
 export async function hashOf(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");

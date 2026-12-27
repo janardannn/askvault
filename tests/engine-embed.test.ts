@@ -229,6 +229,63 @@ test("settings don't wait for a retry that is still counting down", async () => 
   expect(await engine.status()).toMatchObject({ state: "idle" });
 });
 
+/** An engine whose first request failed, and that waits for `carryOn` before it tries again. */
+async function waitingToRetry(files: Record<string, string>) {
+  calls = stubEmbeddings((_, n) => (n === 1 ? error(503, "try later") : null));
+  const vault = new FakeFolder(files);
+  const db = memoryDb();
+  let carryOn: (() => void) | undefined;
+  const engine = new EngineCore({ db, root: vault.handle, wait: () => new Promise((r) => (carryOn = r)) });
+  await engine.configure(ON);
+  await engine.sync();
+  await vi.waitFor(() => expect(carryOn).toBeDefined());
+  return { engine, vault, db, carryOn: carryOn! };
+}
+
+test("a retry sends only what is still in the vault as it was, and nothing is paid for twice", async () => {
+  const files = { "Work/car.md": "work car", "Work/old.md": "old words", "Work/gone.md": "deleted words", "Private/diary.md": "secret diary", "Copy.md": "work car" };
+  const { engine, vault, carryOn } = await waitingToRetry(files);
+  expect(sentTexts(calls)).toHaveLength(5);
+
+  await engine.configure({ ...ON, excluded: ["Private"] });
+  vault.write("Work/old.md", "new words");
+  vault.files.delete("Work/gone.md");
+  await engine.sync();
+  carryOn();
+  await engine.settled();
+  expect(sentTexts(calls.slice(1)).sort()).toEqual(["Copy\n\nwork car", "car\n\nwork car", "old\n\nnew words"]);
+  expect(await engine.status()).toMatchObject({ state: "idle", sections: 3, embedded: 3 });
+
+  const before = calls.length;
+  await engine.configure(ON);
+  await engine.sync();
+  await engine.settled();
+  expect(sentTexts(calls.slice(before))).toEqual(["diary\n\nsecret diary"]);
+});
+
+test("a retry with nothing left to send sends nothing", async () => {
+  const { engine, carryOn } = await waitingToRetry({ "Private/diary.md": "secret diary" });
+  await engine.configure({ ...ON, excluded: ["Private"] });
+  carryOn();
+  await engine.settled();
+  expect(calls).toHaveLength(1);
+  expect(await engine.status()).toMatchObject({ state: "idle", sections: 0, embedded: 0 });
+});
+
+test("when notes that were left out can't be taken out of the index, sending stops", async () => {
+  const { engine, db, carryOn } = await waitingToRetry({ "Work/car.md": "work car", "Private/diary.md": "secret diary" });
+  vi.spyOn(db, "transaction").mockImplementationOnce(() => {
+    throw new Error("database or disk is full");
+  });
+  await expect(engine.configure({ ...ON, excluded: ["Private"] })).rejects.toThrow(/full/);
+  carryOn();
+  await engine.settled();
+  expect(calls).toHaveLength(1);
+  await engine.sync();
+  await engine.settled();
+  expect(sentTexts(calls.slice(1))).toEqual(["car\n\nwork car"]);
+});
+
 test("a short outage is waited out", async () => {
   calls = stubEmbeddings((_, n) => (n === 1 ? error(503, "try later") : n === 2 ? error(429, "slow down") : null));
   const { engine } = await engineFor(NOTES, ON);
@@ -290,7 +347,7 @@ test("with no company agreed to, nothing is sent", async () => {
   calls = stubEmbeddings();
   await engine.configure({ ...ON, embedding: { ...ON.embedding!, providers: [] } });
   await engine.search("automobile");
-  await expect(embedBatch({ ...ON.embedding!, providers: [] }, ["a"])).rejects.toThrow(/agree/);
+  await expect(embedBatch({ ...ON.embedding!, providers: [] }, () => ["a"])).rejects.toThrow(/agree/);
   expect(calls).toEqual([]);
 });
 
@@ -353,6 +410,42 @@ test("similar notes are found by meaning", async () => {
 test("answers are matched to texts by index, and a short answer is refused", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ data: [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }] }));
   const cfg = ON.embedding!;
-  expect(await embedBatch(cfg, ["a", "b"])).toEqual([[1, 0], [0, 1]]);
-  await expect(embedBatch(cfg, ["a", "b", "c"], { wait: async () => {} })).rejects.toThrow();
+  expect(await embedBatch(cfg, () => ["a", "b"])).toEqual([[1, 0], [0, 1]]);
+  await expect(embedBatch(cfg, () => ["a", "b", "c"], { wait: async () => {} })).rejects.toThrow();
+});
+
+test("every section is sent with the name of its note, once", async () => {
+  const { engine } = await engineFor(
+    {
+      "Projects/Fjord launch.md": "We chose the second option.\n\n## Budget\nTwelve thousand.",
+      "Garden.md": "# Garden\nPlant the beans.",
+      "Log.md": "# The big log\n\n## Garden\nWatered it.",
+    },
+    ON,
+  );
+  await engine.settled();
+  expect(sentTexts(calls).sort()).toEqual([
+    "Fjord launch\n\nBudget\n\n## Budget\nTwelve thousand.",
+    "Fjord launch\n\nWe chose the second option.",
+    "Garden\n\n# Garden\nPlant the beans.",
+    "The big log > Garden\n\n# The big log\n\n## Garden\nWatered it.",
+  ]);
+});
+
+test("renaming a note sends that note again, and moving it sends nothing", async () => {
+  const { engine, vault: folder } = await engineFor({ "Fjord.md": "We chose the second option.", "Other.md": "Paint the fence." }, ON);
+  await engine.settled();
+  calls.length = 0;
+  const move = (from: string, to: string) => {
+    folder.write(to, folder.files.get(from)!.text);
+    folder.files.delete(from);
+  };
+  move("Fjord.md", "Work/Fjord.md");
+  await engine.sync();
+  await engine.settled();
+  expect(sentTexts(calls)).toEqual([]);
+  move("Work/Fjord.md", "Work/Harbour.md");
+  await engine.sync();
+  await engine.settled();
+  expect(sentTexts(calls)).toEqual(["Harbour\n\nWe chose the second option."]);
 });

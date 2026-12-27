@@ -58,6 +58,10 @@ export interface FakeOptions {
   failed?: string[];
   /** Notes a plan reports as impossible to open. */
   unsure?: string[];
+  /** Why a plan may be missing newer notes. */
+  unchecked?: string;
+  /** Notes taken out of a report because their folder was left out since. */
+  leftOut?: number;
   /** Embedding models this vault is already prepared with. */
   prepared?: string[];
   /** Pause between notes in a thorough run. */
@@ -266,14 +270,14 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
       else paths = (await engine.listNotes({ ...scope.filters, sort: "date", limit: 100 })).notes.map((n) => n.path);
       const planned = paths.map((path) => ({ path, title: titleOf(path), date: notes[path].date, tokens: tokensOf(notes[path]) }));
       const tokens = planned.reduce((a, n) => a + n.tokens, 0);
-      return { question, scope, notes: planned, unsure: opts.unsure ?? [], model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
+      return { question, scope, notes: planned, unsure: opts.unsure ?? [], unchecked: opts.unchecked, model: "maker/steady", tokens, estimatedCost: tokens * PRICE };
     },
     async start(plan) {
       started.push(plan);
       const id = `r${++runs}`;
       reports.set(id, {
         id, title: plan.question.slice(0, 60), question: plan.question, scope: plan.scope, model: plan.model, vaultId: opts.vaultId ?? "fake", vaultLabel: "Fjord notes",
-        state: "running", notes: plan.notes.map((n) => ({ path: n.path, hash: "", status: "waiting", findings: [] })), unsure: plan.unsure, droppedQuotes: 0, markdown: "",
+        state: "running", notes: plan.notes.map((n) => ({ path: n.path, hash: "", status: "waiting", findings: [] })), unsure: plan.unsure, unchecked: plan.unchecked, leftOut: opts.leftOut, droppedQuotes: 0, markdown: "",
         estimatedCost: plan.estimatedCost, cost: 0, createdAt: Date.now(), updatedAt: Date.now(),
       });
       go(id);
@@ -299,6 +303,7 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
     },
     list: async () => [...reports.values()].sort((a, b) => b.updatedAt - a.updatedAt),
     get: async (id) => reports.get(id) ?? null,
+    isHere: async (r) => r.vaultId === (opts.vaultId ?? "fake") || r.vaultLabel === "Fjord notes",
     rename: async (id, title) => void save({ ...reports.get(id)!, title }),
     remove: async (id) => void reports.delete(id),
     exportMarkdown: (r) => `# ${r.title}\n\n${r.markdown}`,

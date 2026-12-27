@@ -7,8 +7,9 @@
  */
 
 import { asSchema, type ToolSet } from "ai";
+import { folderOf } from "./engine/filters";
 import type { NoteList, NotePage, SectionHit } from "./engine/protocol";
-import type { NoteContent, SearchHit } from "./vault-browser";
+import { isLeftOut, isMarkdown, type NoteContent, type SearchHit } from "./vault-browser";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -89,3 +90,80 @@ const toSections = ({ path, matches }: SearchHit): Omit<SectionHit, "score" | "v
   (matches?.length ? matches : [{ line: 1, text: "" }]).map(({ line, text }) => ({
     path, heading: "", startLine: line, endLine: line, text,
   }));
+
+const LEFT_OUT = "This is in a folder the user has left out of askvault, so it can't be used.";
+
+/**
+ * What is about to be sent, without anything tools were asked or answered about
+ * notes in these folders. What the assistant wrote itself stays.
+ */
+export function withoutLeftOut<T>(prompt: T[], folders: string[]): T[] {
+  const gone = (path: unknown) =>
+    typeof path === "string" && [path, folderOf({ folder: path.trim() })].some((p) => isLeftOut(p, folders));
+  /** For errors, and for inputs that aren't valid JSON: there a path always follows a quotation mark. */
+  const quotes = (text: string) => [...text.matchAll(/"/g)].some(({ index }) => gone(text.slice(index + 1)));
+
+  const names = ({ input, output }: any): boolean => {
+    if (typeof input === "string") return quotes(input);
+    if (typeof output?.value === "string" && output.type.startsWith("error")) return quotes(output.value);
+    return (
+      gone(output?.value?.path) ||
+      Object.entries(input ?? {}).some(([key, v]) => gone(v) && (key === "path" || key === "folder" || isMarkdown(v as string)))
+    );
+  };
+  const kept = (entry: any) => !gone(typeof entry === "string" ? entry : entry?.path);
+
+  /** A list without its entries from these folders, and the totals without them too. */
+  const shorten = (value: any): any => {
+    if (Array.isArray(value)) return value.filter(kept);
+    if (Array.isArray(value?.notes)) {
+      const notes = value.notes.filter(kept);
+      return { ...value, total: value.total - (value.notes.length - notes.length), notes };
+    }
+    if (Array.isArray(value?.hits)) {
+      const hits = value.hits.filter(kept);
+      const paths = new Set(value.hits.filter((h: any) => !kept(h)).map((h: any) => h.path));
+      return { ...value, matches: value.matches - (value.hits.length - hits.length), notes: value.notes - paths.size, hits };
+    }
+    return value;
+  };
+
+  let hidden = new Set<string>(); // calls of the latest step, whose results come in the next message
+  return (prompt as any[]).map((m, i) => {
+    if (!Array.isArray(m.content)) return m;
+    if (m.role === "assistant") {
+      const results = prompt[i + 1] as any;
+      const parts = [...m.content, ...(results?.role === "tool" ? results.content : [])];
+      hidden = new Set(parts.filter(names).map((p) => p.toolCallId));
+    }
+    const content = m.content.map((p: any) => {
+      if (p.type === "tool-call") return hidden.has(p.toolCallId) ? { ...p, input: {} } : p;
+      if (p.type !== "tool-result") return p;
+      if (hidden.has(p.toolCallId)) return { ...p, output: { type: "text", value: LEFT_OUT } };
+      return p.output.type === "json" ? { ...p, output: { ...p.output, value: shorten(p.output.value) } } : p;
+    });
+    return { ...m, content };
+  });
+}
+
+/** The same for one saved answer, before it becomes part of a prompt. */
+export function answerWithoutLeftOut<T>(message: T, folders: string[]): T {
+  const m = message as any;
+  if (m.role !== "assistant") return message;
+  const parts = m.parts.map((p: any) => {
+    if (!p.type?.startsWith("tool-")) return p;
+    const { type, toolCallId, input = p.rawInput } = p; // a failed call may only have the raw one
+    const output = p.state === "output-error" ? { type: "error-text", value: p.errorText ?? "" } : { type: "json", value: p.output };
+    const [, result] = withoutLeftOut(
+      [
+        { role: "assistant", content: [{ type: "tool-call", toolCallId, input }] },
+        { role: "tool", content: [{ type: "tool-result", toolCallId, output }] },
+      ] as any[],
+      folders,
+    );
+    const now = result.content[0].output;
+    if (now.type === "text") return { type, toolCallId, state: "output-error", input: {}, errorText: now.value };
+    return now.type === "json" ? { ...p, output: now.value } : p;
+  });
+  return { ...m, parts };
+}

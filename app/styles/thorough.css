@@ -72,8 +72,8 @@
 .agree-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 13px; }
 
 .unsure { margin-top: 12px; font-size: 13px; }
-.unsure summary { display: flex; gap: 8px; color: var(--warn); }
-.unsure summary .icon { margin-top: 2px; }
+.unsure summary, .unsure-line { display: flex; gap: 8px; color: var(--warn); }
+.unsure summary .icon, .unsure-line .icon { margin-top: 2px; }
 .unsure-more { color: var(--accent-soft); white-space: nowrap; }
 .unsure ul { max-height: 180px; margin: 6px 0 2px; padding-left: 40px; overflow-y: auto; color: var(--muted); overflow-wrap: anywhere; }
 

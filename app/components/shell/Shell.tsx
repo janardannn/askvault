@@ -32,6 +32,7 @@ import { Blocked } from "./Blocked";
 import { CommandMenu, type Command } from "./CommandMenu";
 import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
+import { LeftOutNotice } from "./LeftOutNotice";
 import { LiveRegion } from "./LiveRegion";
 import { SidePanel, type PanelTab } from "./SidePanel";
 import { Sidebar } from "./Sidebar";
@@ -133,6 +134,7 @@ export function Shell(props: ShellProps) {
       openChat: (id) => {
         const chat = chats?.find((c) => c.id === id);
         if (chat) open(chat);
+        setMode("ask");
         show({ kind: "chat" });
       },
       openReport: (id) => show({ kind: "report", id }),
@@ -255,7 +257,12 @@ export function Shell(props: ShellProps) {
                         draft={s.id === active ? draft : null}
                         chats={chats ?? []}
                         reports={reports ?? []}
-                        notice={<EngineNotice onAllow={props.onAllow} onChangeVault={props.onChangeVault} />}
+                        notice={
+                          <>
+                            <LeftOutNotice />
+                            <EngineNotice onAllow={props.onAllow} onChangeVault={props.onChangeVault} />
+                          </>
+                        }
                         onSaved={onSaved}
                         onInfo={onInfo}
                         onShowSources={showSources}
@@ -326,6 +333,7 @@ export function Shell(props: ShellProps) {
                   onSecrets={props.onSecrets}
                   modelPref={pref}
                   onModel={onPref}
+                  onAllow={props.onAllow}
                   onChangeVault={props.onChangeVault}
                   usage={info.usage}
                   onSaved={saved}

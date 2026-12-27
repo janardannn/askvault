@@ -9,7 +9,7 @@ import { COMBINE_SYSTEM, WRITE_AGAIN, WRITE_SYSTEM, writePrompt } from "./prompt
 import { checkQuotations, namesOf, type Sources } from "./quotations";
 import { quoteChecker } from "./quotes";
 import { inTurns } from "./turns";
-import type { Finding, NoteResult, PlannedNote } from "./types";
+import type { Finding, PlannedNote, Report } from "./types";
 
 type Call = (request: Pick<AskRequest, "task" | "system" | "prompt">) => Promise<AskReply>;
 type Notes = ReadonlyMap<string, PlannedNote>;
@@ -86,11 +86,8 @@ async function combine(groups: Piece[][], round: number, o: Parameters<typeof wr
 }
 
 /** The report as the user sees it, with its coverage. */
-export function finish(
-  { text, remarks }: Written,
-  o: { notes: NoteResult[]; unsure: string[]; droppedQuotes: number; byWords: boolean },
-): string {
-  return [text, "---", ...coverage(o), ...remarks].join("\n\n");
+export function finish({ text, remarks }: Written, report: Report, byWords: boolean): string {
+  return [text, "---", ...coverage(report, byWords), ...remarks].join("\n\n");
 }
 
 function sourcesOf({ findings, notes, question }: { findings: Finding[]; notes: Notes; question: string }): Sources {
@@ -130,22 +127,29 @@ function remarksOn(left: string[], unmatched: number): string[] {
   return remarks;
 }
 
-function coverage(o: { notes: NoteResult[]; unsure: string[]; droppedQuotes: number; byWords: boolean }): string[] {
-  const failed = o.notes.filter((n) => n.status === "failed");
+function coverage({ notes, leftOut = 0, unsure = [], unchecked, droppedQuotes }: Report, byWords: boolean): string[] {
+  const failed = notes.filter((n) => n.status === "failed");
   const lines = [
-    `Read ${o.notes.length - failed.length} of ${count(o.notes.length, "note")}.${failed.length ? ` ${failed.length} could not be read.` : ""}`,
+    `Read ${notes.length - failed.length} of ${count(notes.length, "note")}.${failed.length ? ` ${failed.length} could not be read.` : ""}`,
   ];
   if (failed.length) lines.push(failed.map((n) => `- ${pathText(n.path)}: ${n.error}`).join("\n"));
-  if (o.unsure.length)
+  if (leftOut)
     lines.push(
-      `${count(o.unsure.length, "note")} couldn't be opened, so it isn't known whether ${o.unsure.length === 1 ? "it belongs" : "they belong"} here: ${o.unsure.map((p) => pathText(p)).join(", ")}`,
+      leftOut === 1
+        ? "1 note is in a folder you left out since, so it was taken out."
+        : `${leftOut} notes are in a folder you left out since, so they were taken out.`,
     );
-  if (o.byWords) lines.push("Notes added since the first run were looked for by their words only, not by meaning.");
-  if (o.droppedQuotes)
+  if (unchecked) lines.push(unchecked);
+  if (unsure.length)
     lines.push(
-      o.droppedQuotes === 1
+      `${count(unsure.length, "note")} couldn't be opened, so it isn't known whether ${unsure.length === 1 ? "it belongs" : "they belong"} here: ${unsure.map((p) => pathText(p)).join(", ")}`,
+    );
+  if (byWords) lines.push("Notes added since the first run were looked for by their words only, not by meaning.");
+  if (droppedQuotes)
+    lines.push(
+      droppedQuotes === 1
         ? "1 quote wasn't in the note it was said to come from, so it was left out."
-        : `${o.droppedQuotes} quotes weren't in the notes they were said to come from, so they were left out.`,
+        : `${droppedQuotes} quotes weren't in the notes they were said to come from, so they were left out.`,
     );
   return lines;
 }

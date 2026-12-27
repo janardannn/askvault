@@ -58,6 +58,7 @@ const part = z.looseObject({ type: text }).refine((p) => kindOf(p.type).safePars
 const metadata = z.looseObject({
   createdAt: text.nullish(),
   model: text.nullish(),
+  vaultId: text.nullish(),
   usage: z.looseObject({ input: number, output: number, cost: number.nullish() }).nullish(),
   filters: filters.nullish(),
 });
@@ -117,9 +118,12 @@ const report = z.looseObject({
       status: z.enum(["waiting", "read", "failed"]),
       error: text.optional(),
       findings: z.array(z.looseObject({ path: text, claim: text, quote: text, line: number })),
+      dropped: number.optional(),
     }),
   ),
   unsure: z.array(text).optional(),
+  unchecked: text.optional(),
+  leftOut: number.optional(),
   droppedQuotes: number,
   markdown: text,
   estimatedCost: number.nullable(),

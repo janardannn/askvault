@@ -6,6 +6,7 @@ import type { Engine } from "../engine/protocol";
 import { deleteReport, getReport, listReports, updateReport } from "../reports";
 import { openRouterAsk, type Ask } from "./ask";
 import { exportMarkdown } from "./export";
+import { hasNotesOf } from "./same-vault";
 import { isLocked, lockReport } from "./lock";
 import { allowedBy, checkAgreed, lookAhead, type Start } from "./next";
 import { estimate, planRun } from "./plan";
@@ -30,6 +31,8 @@ export function createAnalysis(
     getApiKey: () => string;
     getModel: () => string;
     allowTraining: () => boolean;
+    /** Folders whose notes and quotes must not be sent. */
+    getLeftOut: () => string[];
   },
   {
     ask = openRouterAsk(deps),
@@ -49,7 +52,7 @@ export function createAnalysis(
   // ---- running ----
 
   function launch({ report, progress, known }: Start, allowed: Allowance | null, release: () => void): Run {
-    const run = new Run(report, progress, { engine, ask, wait, onChange: emit });
+    const run = new Run(report, progress, { engine, ask, wait, getLeftOut: deps.getLeftOut, onChange: emit });
     run.known = known;
     if (allowed) run.allow(allowed);
     const entry: Live = { run, again: false, done: Promise.resolve() };
@@ -71,15 +74,17 @@ export function createAnalysis(
     return run;
   }
 
-  /** Reports made on another device carry another id for the same vault, so there the name has to do. */
+  /** Reports made on another device carry another id for the same vault, so there the name has to do. After a move or a new name here, the notes decide. */
   async function checkVault(report: Report): Promise<void> {
     if (report.vaultId === deps.vaultId) return;
-    const vaults = await transact<{ id: string }[] | undefined>([HANDLES_STORE], "readonly", (tx) =>
-      tx.objectStore(HANDLES_STORE).get("vaults"),
-    );
-    const fromHere = vaults?.some((v) => v.id === report.vaultId);
-    if (fromHere || report.vaultLabel !== deps.vaultLabel)
-      throw new Error(`This report is about the vault "${report.vaultLabel}". Open that vault to continue.`);
+    if (report.vaultLabel === deps.vaultLabel) {
+      const vaults = await transact<{ id: string }[] | undefined>([HANDLES_STORE], "readonly", (tx) =>
+        tx.objectStore(HANDLES_STORE).get("vaults"),
+      );
+      if (!vaults?.some((v) => v.id === report.vaultId)) return;
+    }
+    if (!(await hasNotesOf(engine, report, deps.getLeftOut())))
+      throw new Error(`This report is about the vault "${report.vaultLabel}". Open that vault to continue, or start a new analysis here.`);
   }
 
   const isGoing = ({ run, again }: Live) => again || (run.report.state === "running" && !run.stop);
@@ -142,6 +147,7 @@ export function createAnalysis(
         state: "running",
         notes: paths.map(unread),
         unsure: plan.unsure,
+        unchecked: plan.unchecked,
         droppedQuotes: 0,
         markdown: "",
         estimatedCost: plan.estimatedCost,
@@ -211,7 +217,7 @@ export function createAnalysis(
           launch(
             {
               known: outlook.known,
-              report: { ...outlook.report, model: outlook.next.model, vaultId: deps.vaultId },
+              report: { ...outlook.report, model: outlook.next.model, vaultId: deps.vaultId, vaultLabel: deps.vaultLabel },
               progress: { ...outlook.progress, modelRefused: false },
             },
             allowedBy(agreed),
@@ -231,6 +237,7 @@ export function createAnalysis(
       return reports.filter((r) => r !== null);
     },
     get,
+    isHere: (report) => checkVault(report).then(() => true, () => false),
 
     async rename(id, title) {
       const next = title.trim();

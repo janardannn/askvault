@@ -3,7 +3,7 @@
 import { createAnalysis } from "./analysis";
 import { createEngine } from "./engine/client";
 import type { Secrets } from "./secrets";
-import { getSettings } from "./settings";
+import { excludedIn, getSettings } from "./settings";
 import { createStorage } from "./storage";
 import type { Workspace } from "./workspace";
 
@@ -25,6 +25,7 @@ export async function createWorkspace(opts: {
       getApiKey: () => opts.getSecrets().openrouter,
       getModel: opts.getModel,
       allowTraining: () => getSettings().allowTraining,
+      getLeftOut: () => excludedIn(getSettings(), opts.vaultId),
     }),
     storage: createStorage({ vault: opts.handle, getSecrets: opts.getSecrets }),
   };

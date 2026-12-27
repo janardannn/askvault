@@ -21,6 +21,14 @@ export function vaultTools(engine: Engine, getFilters: () => Filters) {
     const filters = narrow(getFilters(), asked);
     return filters ? work(filters) : none;
   };
+  /** The note a path means, once it is known to be inside the user's limits. Nothing else is said about one that isn't. */
+  const permitted = async (path: string): Promise<{ real: string; allowed: Set<string> | null }> => {
+    const allowed = await allowedPaths(engine, getFilters());
+    if (!allowed || allowed.has(path)) return { real: path, allowed };
+    const real = await engine.readNote(path).then((n) => n.path, () => null);
+    if (!real || !allowed.has(real)) throw outside(path);
+    return { real, allowed };
+  };
 
   return {
     search_notes: tool({
@@ -67,21 +75,14 @@ export function vaultTools(engine: Engine, getFilters: () => Filters) {
         heading: z.string().optional().describe("Read only this heading and what is below it."),
         page: z.number().optional().describe("Which page, starting at 1."),
       }),
-      execute: async ({ path, heading, page }): Promise<NotePage> => {
-        const note = await engine.readNote(path, { heading, page });
-        const allowed = await allowedPaths(engine, getFilters());
-        if (allowed && !allowed.has(note.path)) throw outside(note.path);
-        return note;
-      },
+      execute: async ({ path, heading, page }): Promise<NotePage> => engine.readNote((await permitted(path)).real, { heading, page }),
     }),
     related_notes: tool({
       description: "Notes this one links to, notes that link to it, and similar notes.",
       inputSchema: z.object({ path: z.string().describe("The path exactly as another tool returned it.") }),
       execute: async ({ path }): Promise<RelatedNote[]> => {
-        const allowed = await allowedPaths(engine, getFilters());
-        if (!allowed) return engine.related(path, 15);
-        const real = (await engine.readNote(path)).path;
-        if (!allowed.has(real)) throw outside(real);
+        const { real, allowed } = await permitted(path);
+        if (!allowed) return engine.related(real, 15);
         return (await engine.related(real, 50)).filter((n) => allowed.has(n.path)).slice(0, 15);
       },
     }),
@@ -91,7 +92,7 @@ export function vaultTools(engine: Engine, getFilters: () => Filters) {
 const clamp = (n: number | undefined, usual: number, most: number) => Math.min(most, Math.max(1, Math.floor(n ?? usual)));
 
 const outside = (path: string) =>
-  new EngineError(`The user limited this chat to other notes, so "${path}" can't be used. Tell them if they need it.`);
+  new EngineError(`There is no note "${path}" among those the user limited this chat to. Tell them if they need it.`);
 
 /** The user's limits and the model's own, both at once. Null when no note could match. */
 function narrow(user: Filters, asked: Filters): Filters | null {

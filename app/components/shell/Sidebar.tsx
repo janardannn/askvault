@@ -11,7 +11,7 @@ import type { Library } from "@/lib/use-library";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Found } from "../chat/ToolSteps";
-import { isAbout, ReportState } from "../thorough/ReportState";
+import { ReportState } from "../thorough/ReportState";
 import { ConfirmButton, Empty, Loading } from "../ui/controls";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Icon } from "../ui/Icon";
@@ -144,7 +144,6 @@ function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: Sto
 
 function ReportRow({ report, library, activeReport }: SidebarProps & { report: Report }) {
   const { openReport } = useActions();
-  const { vaultId } = useWorkspace();
   const { label } = useVault();
   const remove = () => void library.removeReport(report.id);
   return (
@@ -156,7 +155,7 @@ function ReportRow({ report, library, activeReport }: SidebarProps & { report: R
         meta={
           <>
             <ReportState report={report} /> {ago(report.createdAt)}
-            {!isAbout(report, vaultId, label) && `, ${report.vaultLabel}`}
+            {report.vaultLabel !== label && `, ${report.vaultLabel}`}
           </>
         }
         active={report.id === activeReport}

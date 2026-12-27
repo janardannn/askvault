@@ -34,12 +34,12 @@ export function countSections(db: Db, hashes: string[]): number {
 }
 
 export function textFor(db: Db, hash: string): string | null {
-  const row = rows<[string, string, number, number]>(
+  const row = rows<[string, string, string, number, number]>(
     db,
-    "select s.heading, n.text, s.from_char, s.to_char from section s join note n on n.id = s.note where s.hash = ? limit 1",
+    "select n.title, s.heading, n.text, s.from_char, s.to_char from section s join note n on n.id = s.note where s.hash = ? limit 1",
     [hash],
   )[0];
-  return row ? embedInput(row[0], row[1].slice(row[2], row[3])) : null;
+  return row ? embedInput(row[0], row[1], row[2].slice(row[3], row[4])) : null;
 }
 
 export function saveVectors(db: Db, model: string, vectors: [string, Int8Array][]): void {

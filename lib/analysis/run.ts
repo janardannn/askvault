@@ -5,11 +5,14 @@ import { markRefused } from "../catalog";
 import { nextEdit, writeState } from "../db";
 import { isPrivacyRefusal } from "../errors";
 import { putReport } from "../reports";
-import { problemWith, type Ask, type AskReply, type AskRequest } from "./ask";
+import { isLeftOut } from "../vault-browser";
+import { problemWith, Unfinished, type Ask, type AskReply, type AskRequest } from "./ask";
 import { finish, piecesOf, writeText, type Written } from "./compose";
 import type { Piece } from "./condense";
+import { reasonFor, vaultProblem } from "./folder";
+import { takeOut, withNotes } from "./notes";
 import { priceOf, roomFor, tokensOf, type Condensed } from "./plan";
-import { findIn, hashOf, readWhole, reasonFor, vaultProblem, type Partly } from "./read";
+import { findIn, hashOf, readWhole, type Partly } from "./read";
 import { inTurns } from "./turns";
 import type { Finding, NoteResult, PlannedNote, Report } from "./types";
 
@@ -50,6 +53,7 @@ export const freshProgress = (): Progress => ({
   written: null,
 });
 
+const isWaiting = (note: NoteResult) => note.status === "waiting";
 export const unread = (path: string): NoteResult => ({ path, hash: "", status: "waiting", findings: [] });
 
 /** Tells whether the text was written from these findings. */
@@ -66,10 +70,14 @@ export interface Stop {
 /** Thrown to leave a note as it was because the run is stopping. */
 class Stopped extends Error {}
 
+/** Thrown when what was about to be sent is from a folder the user has left out by now. */
+class LeftOut extends Error {}
+
 export interface RunDeps {
   engine: Engine;
   ask: Ask;
   wait: (ms: number) => Promise<void>;
+  getLeftOut: () => string[];
   onChange: (report: Report) => void;
 }
 
@@ -168,21 +176,36 @@ export class Run {
 
   // ---- asking ----
 
-  private call = async (request: Pick<AskRequest, "task" | "system" | "prompt">): Promise<AskReply> => {
+  /** Asks about text from these notes. */
+  private callFor = (paths: string[]) => async (request: Pick<AskRequest, "task" | "system" | "prompt">): Promise<AskReply> => {
     const { model } = this.report;
     const full: AskRequest = { ...request, model, maxTokens: roomFor(model).answer, signal: this.cutting.signal };
     for (let tries = 1; ; ) {
       if (this.cooling) await this.cooling;
       if (!this.progress.limit) this.halt({ state: "over-budget" });
       if (this.stop) throw new Stopped();
+      const folders = this.deps.getLeftOut();
+      if (paths.some((p) => isLeftOut(p, folders))) throw new LeftOut();
       try {
         const reply = await this.deps.ask(full);
         this.waits = 0;
         this.spend(full, reply);
         return reply;
-      } catch (err) {
+      } catch (failure) {
         if (this.cutting.signal.aborted) throw new Stopped();
+        const unfinished = failure instanceof Unfinished;
+        const err = unfinished ? failure.cause : failure;
         const problem = problemWith(err, model);
+        if (unfinished) {
+          this.spend(full, failure.reply);
+          if (request.task !== "read") {
+            // these are the dearest requests, so only the user can have one sent again
+            this.progress = { ...this.progress, limit: null };
+            this.halt({ state: "paused", error: problem.message });
+            throw new Stopped();
+          }
+          await this.save();
+        }
         if (problem.kind === "note") throw new Error(problem.message);
         if (problem.kind === "flaky") {
           if (++tries > TRIES) throw new Error(problem.message);
@@ -215,12 +238,10 @@ export class Run {
 
   // ---- the work ----
 
-  /** Null when the run is stopping and the note is still to be read. */
-  private async readNote({ path }: NoteResult): Promise<{ result: NoteResult; dropped: number } | null> {
-    const failed = (err: unknown) => ({
-      result: { path, hash: "", status: "failed" as const, error: reasonFor(err), findings: [] },
-      dropped: 0,
-    });
+  /** Null when the note stays as it was, because the run is stopping or the note is left out. */
+  private async readNote({ path }: NoteResult): Promise<NoteResult | null> {
+    if (isLeftOut(path, this.deps.getLeftOut())) return null;
+    const failed = (err: unknown): NoteResult => ({ path, hash: "", status: "failed", error: reasonFor(err), findings: [] });
     let text: string;
     try {
       text = await this.orStop(readWhole(this.deps.engine, path));
@@ -241,11 +262,11 @@ export class Run {
           this.progress = { ...this.progress, partly: { ...this.progress.partly, [path]: partly } };
           return this.save();
         },
-        call: this.call,
+        call: this.callFor([path]),
       });
-      return { result: { path, hash, status: "read", findings }, dropped };
+      return { path, hash, status: "read", findings, dropped };
     } catch (err) {
-      return err instanceof Stopped ? null : failed(err);
+      return err instanceof Stopped || err instanceof LeftOut ? null : failed(err);
     }
   }
 
@@ -257,20 +278,18 @@ export class Run {
   }
 
   private readNotes(): Promise<void> {
-    return inTurns(this.report.notes.filter((n) => n.status === "waiting"), async (note) => {
+    return inTurns(this.report.notes.filter(isWaiting), async (note) => {
       const done = this.stop ? null : await this.readNote(note);
       if (!done) return;
       const { [note.path]: _, ...partly } = this.progress.partly;
       this.progress = { ...this.progress, partly };
-      await this.save({
-        notes: this.report.notes.map((n) => (n.path === done.result.path ? done.result : n)),
-        droppedQuotes: this.report.droppedQuotes + done.dropped,
-      }).catch((err) => this.halt({ state: "failed", error: reasonFor(err) }));
+      const notes = this.report.notes.map((n) => (n.path === done.path ? done : n));
+      await this.save(withNotes(this.report, notes)).catch((err) => this.halt({ state: "failed", error: reasonFor(err) }));
     });
   }
 
   private async writeReport(): Promise<void> {
-    const { notes, question, droppedQuotes, unsure = [], model } = this.report;
+    const { notes, question, model } = this.report;
     if (!notes.some((n) => n.status === "read"))
       return void (await this.save({
         state: "failed",
@@ -287,19 +306,34 @@ export class Run {
         texts[place] = text;
         return this.save();
       };
-      written = { of, ...(await writeText({ question, findings, notes: this.known, model, condensed: texts, keep, call: this.call })) };
+      const call = this.callFor(notes.map((n) => n.path));
+      written = { of, ...(await writeText({ question, findings, notes: this.known, model, condensed: texts, keep, call })) };
     }
     this.progress = { ...this.progress, written, condensed: null };
-    await this.save({ state: "done", markdown: finish(written, { notes, unsure, droppedQuotes, byWords: this.progress.byWords }) });
+    await this.save({ state: "done", markdown: finish(written, this.report, this.progress.byWords) });
+  }
+
+  /** False when a folder is left out or taken back meanwhile, so that there is more to do. */
+  private async finished(): Promise<boolean> {
+    ({ report: this.report, progress: this.progress } = takeOut(this.report, this.progress, this.deps.getLeftOut()));
+    if (this.report.notes.some(isWaiting)) return false;
+    try {
+      await this.writeReport();
+      return true;
+    } catch (err) {
+      if (err instanceof LeftOut) return false;
+      throw err;
+    }
   }
 
   /** Resolves with the reason if the run stopped before it was finished. */
   async work(): Promise<Stop | null> {
     try {
       await this.save({ state: "running", error: undefined });
-      await this.readNotes();
-      if (this.stop) return this.stop;
-      await this.writeReport();
+      do {
+        await this.readNotes();
+        if (this.stop) return this.stop;
+      } while (!(await this.finished()));
       return null;
     } catch (err) {
       if (!(err instanceof Stopped) && !(await this.vaultLost(err)))

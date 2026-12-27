@@ -127,7 +127,7 @@ function addNotes(db: Db, notes: Read[]): void {
       const names = [...new Set([note.title, file, ...note.aliases])].join(" \n ");
       const folder = n.path.split("/").slice(0, -1).join(" ");
       for (const s of note.sections) {
-        const input = embedInput(s.heading, s.text);
+        const input = embedInput(note.title, s.heading, s.text);
         const section = insert(add.section, [
           id, s.heading, s.startLine, s.endLine, s.from, s.to, input ? hashText(input) : null, countTokens(input),
         ]);
@@ -153,10 +153,15 @@ export function localDate(ms: number): string {
 // pasted images and the like: no meaning in them, and they would cost real money
 const ENCODED = /[A-Za-z0-9+/=]{200,}/g;
 
-/** What an embedding model gets to see of a section. The filename is left out so renaming costs nothing. */
-export function embedInput(heading: string, text: string): string {
+/**
+ * What an embedding model gets to see of a section. "We chose the second option"
+ * means little without the note's name. Its folder is left out, so that moving
+ * a folder doesn't send everything in it again.
+ */
+export function embedInput(title: string, heading: string, text: string): string {
   const words = text.replace(ENCODED, "").trim();
-  return words && [heading, words].filter(Boolean).join("\n\n");
+  const named = heading === title || heading.startsWith(`${title} > `);
+  return words && [named ? "" : title, heading, words].filter(Boolean).join("\n\n");
 }
 
 /** A 106-bit content hash (two rounds of cyrb53). Fast, and only used to spot identical text. */

@@ -2,13 +2,14 @@
 import { IDBFactory } from "fake-indexeddb";
 import { expect, vi } from "vitest";
 import { createAnalysis } from "@/lib/analysis";
-import type { Ask, AskReply, AskRequest } from "@/lib/analysis/ask";
+import { Unfinished, type Ask, type AskReply, type AskRequest } from "@/lib/analysis/ask";
 import { isLocked } from "@/lib/analysis/lock";
 import { priceOf, tokensOf } from "@/lib/analysis/plan";
 import type { Analysis, NextStep, Report, Scope } from "@/lib/analysis/types";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import type { Engine, Filters, IndexStatus, NoteMeta } from "@/lib/engine/protocol";
 import { getReport } from "@/lib/reports";
+import { isLeftOut } from "@/lib/vault-browser";
 import { freeModel, stubOpenRouter } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -30,12 +31,14 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     syncs: 0, // each may send changed notes out, when search by meaning is on
     searches: [] as { query: string; mode?: string; limit?: number }[],
     broken: new Set<string>(),
+    leftOut: [] as string[], // folders, as chosen in Settings
     state: "idle" as IndexStatus["state"],
+    checkedAt: 1,
     pageLines: 40,
     engine: null as unknown as Engine,
   };
   const status = (): IndexStatus => ({
-    state: fake.state, notes: notes.size, sections: notes.size, embedded: 0, failed: [...fake.broken], updatedAt: 1,
+    state: fake.state, notes: notes.size, sections: notes.size, embedded: 0, failed: [...fake.broken], updatedAt: fake.checkedAt,
     message: fake.state === "blocked" ? "askvault is open in another tab." : undefined,
   });
   const guard = () => {
@@ -44,6 +47,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
   const matching = (f: Filters) =>
     [...notes].filter(
       ([p, n]) =>
+        !isLeftOut(p, fake.leftOut) &&
         (!f.folder || p.startsWith(`${f.folder}/`)) &&
         (f.tags ?? []).every((t) => n.tags?.includes(t)) &&
         (!f.after || (n.date ?? "2026-01-01") >= f.after) &&
@@ -85,6 +89,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     },
     async readNote(path, opts = {}) {
       guard();
+      if (isLeftOut(path, fake.leftOut)) throw new Error(`"${path}" is in a folder that is left out of askvault.`);
       if (fake.broken.has(path)) throw new Error("The file couldn't be opened.");
       const note = notes.get(path);
       if (!note) throw Object.assign(new Error("No such note"), { name: "NotFoundError" });
@@ -143,6 +148,11 @@ export function scriptedModel(answer: (req: AskRequest, nth: number) => AskReply
 
 export const httpError = (status: number, message: string, headers: Record<string, string> = {}) =>
   Object.assign(new Error(message), { statusCode: status, responseBody: JSON.stringify({ error: { message, code: status } }), responseHeaders: headers });
+
+/** An answer that was given up on, or whose connection broke, after this much of it. */
+export const gaveUp = (text = "") => unfinished(text, new DOMException("Nothing arrived for too long.", "TimeoutError"));
+export const brokeOff = (text = "") => unfinished(text, new TypeError("network error"));
+const unfinished = (text: string, cause: Error) => new Unfinished({ text, input: 0, output: tokensOf(text), cost: null, truncated: false }, cause);
 
 /** Bills a reply at the price on the list, for the text that was really sent. */
 export const atListPrice = (req: AskRequest, answer: AskReply): AskReply => {
@@ -220,6 +230,7 @@ export function open(
     {
       engine: fake.engine, vaultId: over.vaultId ?? "v1", vaultLabel: over.vaultLabel ?? "Garden", getApiKey: () => "key-for-tests",
       getModel: over.model ?? (() => "a/free:free"), allowTraining: () => false,
+      getLeftOut: () => fake.leftOut,
     },
     { ask, wait: async (ms) => void waits.push(ms) },
   );

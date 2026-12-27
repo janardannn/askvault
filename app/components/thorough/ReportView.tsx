@@ -7,7 +7,6 @@ import type { NextRun, NextStep, Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
 import { useActions } from "@/lib/use-actions";
 import type { Library } from "@/lib/use-library";
-import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Markdown } from "../chat/Markdown";
 import { LocateContext } from "../chat/NoteLinks";
@@ -16,10 +15,27 @@ import { ConfirmButton, CopyButton, Empty } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { Agree } from "./Agree";
-import { isAbout } from "./ReportState";
 import { Coverage, Progress } from "./RunStatus";
 
 type Tab = "report" | "findings" | "notes";
+
+/** Null while that is being worked out, which takes a look at the notes when the report has another vault's id. */
+function useIsHere(report: Report): boolean | null {
+  const { analysis, vaultId } = useWorkspace();
+  const [found, setFound] = useState<{ id: string; here: boolean } | null>(null);
+  const known = report.vaultId === vaultId;
+  const latest = useRef(report);
+  latest.current = report;
+  useEffect(() => {
+    if (known) return;
+    let live = true;
+    void analysis.isHere(latest.current).then((here) => live && setFound({ id: report.id, here }));
+    return () => {
+      live = false;
+    };
+  }, [analysis, known, report.id]);
+  return known || (found?.id === report.id ? found.here : null);
+}
 
 export function ReportView({ report, library }: { report: Report; library: Library }) {
   const workspace = useWorkspace();
@@ -28,8 +44,7 @@ export function ReportView({ report, library }: { report: Report; library: Libra
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const tab = chosen ?? (report.markdown ? "report" : "findings");
-  const { label } = useVault();
-  const here = isAbout(report, workspace.vaultId, label);
+  const here = useIsHere(report);
   const findings = report.notes.reduce((n, x) => n + x.findings.length, 0);
   const locate = useMemo(() => {
     const lines = new Map<string, number>();
@@ -104,7 +119,7 @@ export function ReportView({ report, library }: { report: Report; library: Libra
               </ConfirmButton>
             </div>
             {report.state === "done" && here && <p className="side-note">Running it again only reads notes that have changed since. You see what it costs first.</p>}
-            {!here && <p className="side-note">This report is about another vault, {report.vaultLabel}. Open that vault to follow its links or run it again.</p>}
+            {here === false && <p className="side-note">This report is about another vault, {report.vaultLabel}. Open that vault to follow its links or run it again.</p>}
           </header>
 
           <ResultLine result={result} />

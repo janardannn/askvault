@@ -63,6 +63,8 @@ export class EngineCore {
     } catch (err) {
       this.mustBeOpen();
       this.indexFailed(err);
+      // what was just left out may still be in the index
+      this.embedding?.stop.abort();
       throw err;
     } finally {
       this.report();
@@ -198,7 +200,7 @@ export class EngineCore {
     const known = this.queries.get(key);
     if (known) return known;
     try {
-      const [vector] = await embedBatch(cfg, [text], { tries: 1, timeout: QUERY_TIMEOUT });
+      const [vector] = await embedBatch(cfg, () => [text], { tries: 1, timeout: QUERY_TIMEOUT });
       if (this.queries.size >= QUERIES_KEPT) this.queries.delete(this.queries.keys().next().value!);
       this.queries.set(key, vector);
       return this.config.embedding?.model === cfg.model ? vector : null;

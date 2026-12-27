@@ -123,7 +123,7 @@ test("search by meaning stays off until a clear yes, given for this vault only",
   const { engine, body, bodies } = await show("Search", { vaultId: "this-vault", companies: COMPANIES });
   await press("Search by meaning", body);
   const consent = await until(() => $(".consent-facts"));
-  await until(() => consent.textContent!.includes("Every note is sent once to Azure or OpenAI"));
+  await until(() => consent.textContent!.includes("Every note is sent once, with its name, to Azure or OpenAI"));
   expect(consent.textContent).toMatch(/\d+ notes, about [\d,]+ tokens/);
   expect(consent.textContent).toMatch(/costs (about \$|under)/);
   expect(getSettings().meaning.enabled).toBe(false);
@@ -162,7 +162,7 @@ test("each model says what it would still send, not what the last one would", as
   });
   await press("Search by meaning", body);
   const facts = await until(() => $(".consent-facts"));
-  await until(() => facts.textContent!.includes("Every note is sent once to DeepInfra or Parasail"));
+  await until(() => facts.textContent!.includes("Every note is sent once, with its name, to DeepInfra or Parasail"));
   await press(/Text Embedding 3 Small/, body);
   await until(() => $(".consent-facts")?.textContent?.includes("already prepared"));
   expect($(".consent-facts")!.textContent).not.toContain("Every note is sent");
@@ -186,6 +186,30 @@ test("the price waits until every note has been read once", async () => {
   finish();
   await engine.engine.sync();
   await until(() => control(/^Yes, send my notes/, body));
+});
+
+test("a folder that can't be read is explained where the price would be, with a way out", async () => {
+  const onAllow = vi.fn(async () => true);
+  const onChangeVault = vi.fn(async () => {});
+  const { engine, body } = await show("Search", {
+    companies: COMPANIES,
+    props: { onAllow, onChangeVault },
+    prepare: ({ workspace }) => {
+      workspace.engine.estimateEmbedding = async () => ({ sections: 0, tokens: 0, ready: false });
+    },
+  });
+  engine.setStatus({ state: "error", problem: "folder", message: "The vault folder can't be found. It may have been moved." });
+  await press("Search by meaning", body);
+  const notice = await until(() => $(".consent .notice-bad"));
+  expect(notice.textContent).toContain("The vault folder can't be found.");
+  expect(body.textContent).not.toContain("Still reading your notes");
+  expect($<HTMLButtonElement>(".consent > .set-actions .primary-sm")!.disabled).toBe(true);
+  await press("Choose the folder again", notice);
+  expect(onChangeVault).toHaveBeenCalledOnce();
+  const syncs = engine.named("sync").length;
+  await press("Try again", notice);
+  await until(() => engine.named("sync").length > syncs);
+  expect(onAllow).toHaveBeenCalledOnce();
 });
 
 test("a yes given for another vault, or before the companies were named, doesn't count", async () => {

@@ -2,7 +2,9 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { planRun } from "@/lib/analysis/plan";
 import type { Scope } from "@/lib/analysis/types";
-import { atListPrice, careful, findings, freshStart, go, notesEngine, open, reply, run, scriptedModel, settled } from "./analysis-fakes";
+import { getReport, putReport } from "@/lib/reports";
+import { atListPrice, careful, everything, findings, freshStart, go, notesEngine, open, pathIn, reply, run, scriptedModel, settled } from "./analysis-fakes";
+import { engineFor } from "./engine-fakes";
 
 beforeEach(async () => {
   await freshStart({ id: "a/free:free" }, { id: "a/cheap", prompt: "0.0000001", completion: "0.0000004" }, { id: "a/small", context: 8000 });
@@ -104,6 +106,124 @@ test("a rerun says when new notes were only looked for by their words", async ()
   fake.write("b.md", "Decision: pricing goes down");
   await go(analysis, id, "rerun");
   expect((await settled(analysis, id)).markdown).toContain("Notes added since the first run were looked for by their words only, not by meaning.");
+});
+
+// ---- a folder that couldn't be checked --------------------------------------
+
+const CHECKED = new Date(2026, 11, 27, 14, 5).getTime();
+const UNCHECKED = "Your folder couldn't be checked just now, so notes added or changed since 27 Dec 2026, 14:05 may be missing.";
+
+test("a folder that can't be checked is named in the plan, the report and its coverage, until it can be again", async () => {
+  const fake = notesEngine({ "a.md": "Decision: pricing goes up", "b.md": "Decision: pricing goes down" });
+  Object.assign(fake, { state: "error", checkedAt: CHECKED });
+  const model = scriptedModel();
+  const analysis = open(fake, model.ask);
+  const plan = await analysis.plan("Q?", everything);
+  expect(plan.unchecked).toBe(UNCHECKED);
+  const { id } = await settled(analysis, await analysis.start(plan));
+  const first = (await getReport(id))!;
+  expect(first.unchecked).toBe(UNCHECKED);
+  expect(first.markdown).toContain(`Read 2 of 2 notes.\n\n${UNCHECKED}`);
+
+  model.requests.length = 0;
+  await go(analysis, id, "rerun"); // still not
+  expect(await analysis.get(id)).toEqual(first);
+  fake.state = "idle";
+  await go(analysis, id, "rerun");
+  const after = await settled(analysis, id);
+  expect(after).toMatchObject({ state: "done", unchecked: undefined, cost: first.cost });
+  expect(after.markdown).toBe(first.markdown.replace(`\n\n${UNCHECKED}`, ""));
+  expect(model.requests).toHaveLength(0); // the text was fine
+});
+
+test("a rerun says so when the folder can't be checked any more", async () => {
+  const fake = notesEngine({ "a.md": "Decision: pricing goes up" });
+  const analysis = open(fake, scriptedModel().ask);
+  const { id, unchecked } = await run(analysis);
+  expect(unchecked).toBeUndefined();
+  Object.assign(fake, { state: "error", checkedAt: CHECKED });
+  await go(analysis, id, "rerun");
+  const report = await settled(analysis, id);
+  expect(report).toMatchObject({ state: "done", unchecked: UNCHECKED });
+  expect(report.markdown).toContain(UNCHECKED);
+
+  // it was never a question of what the report covers, so this doesn't change it
+  fake.state = "idle";
+  fake.broken.add("a.md");
+  await go(analysis, id, "retry");
+  expect((await settled(analysis, id)).unchecked).toBe(UNCHECKED);
+});
+
+test("an error that is only about search by meaning is no reason to doubt the notes", async () => {
+  const fake = notesEngine({ "a.md": "Decision: pricing goes up" });
+  const { sync } = fake.engine;
+  fake.engine.sync = async () => (Object.assign(fake, { state: "error", checkedAt: Date.now() }), sync());
+  const report = await run(open(fake, scriptedModel().ask));
+  expect(report.unchecked).toBeUndefined();
+  expect(report.markdown).not.toContain("couldn't be checked");
+});
+
+test("with the real engine, a folder that can't be listed is noticed", async () => {
+  const { engine, vault } = await engineFor({ "Work/a.md": "Decision: pricing goes up" });
+  const scope: Scope = { kind: "filters", filters: {} };
+  expect((await planRun(engine as never, "Q?", scope, "a/cheap")).unchecked).toBeUndefined();
+  vault.write("Work/new.md", "Decision: pricing goes down");
+  vault.revoked = true;
+  await new Promise((r) => setTimeout(r, 5)); // or the last check could be as recent as this one
+  const plan = await planRun(engine as never, "Q?", scope, "a/cheap");
+  expect(plan.notes.map((n) => n.path)).toEqual(["Work/a.md"]);
+  expect(plan.unchecked).toMatch(/^Your folder couldn't be checked just now, so notes added or changed since \d+ \w+ \d{4}, \d\d:\d\d may be missing\.$/);
+  vault.revoked = false;
+  expect((await planRun(engine as never, "Q?", scope, "a/cheap")).unchecked).toBeUndefined();
+});
+
+// ---- counting made-up quotes ------------------------------------------------
+
+/** Finds the decision in each note, and makes up a quote for some. */
+const inventive = (from: (path: string) => boolean) =>
+  scriptedModel((req) => {
+    if (req.task !== "read") return careful(req);
+    const { findings: real } = JSON.parse(careful(req).text);
+    return reply(findings(...real, ...(from(pathIn(req)) ? [{ claim: "Made up", quote: "nobody ever wrote this" }] : [])));
+  });
+
+test("made-up quotes are counted for this version of the report, however often it is run again", async () => {
+  const fake = notesEngine({ "a.md": "Decision: pricing goes up", "b.md": "Decision: pricing goes down" });
+  let inventing = true;
+  const analysis = open(fake, inventive(() => inventing).ask);
+  const first = await run(analysis);
+  expect(first.notes.map((n) => n.dropped)).toEqual([1, 1]);
+  expect(first.droppedQuotes).toBe(2);
+  for (const day of ["Monday", "Tuesday", "Friday"]) {
+    fake.write("a.md", `Decision: pricing goes up on ${day}`);
+    await go(analysis, first.id, "rerun");
+    const again = await settled(analysis, first.id);
+    expect(again.droppedQuotes).toBe(2);
+    expect(again.markdown).toContain("2 quotes weren't in the notes");
+  }
+  inventing = false;
+  fake.write("a.md", "Decision: pricing goes up at last");
+  await go(analysis, first.id, "rerun");
+  expect((await settled(analysis, first.id)).markdown).toContain("1 quote wasn't in the note");
+  fake.notes.delete("b.md");
+  await go(analysis, first.id, "rerun");
+  const last = await settled(analysis, first.id);
+  expect(last.droppedQuotes).toBe(0);
+  expect(last.markdown).not.toContain("quote was");
+});
+
+test("a report from before keeps the total it had, until every note has its own count", async () => {
+  const fake = notesEngine({ "a.md": "Decision: pricing goes up", "b.md": "Decision: pricing goes down" });
+  const analysis = open(fake, inventive((path) => path === "a.md").ask);
+  const { id } = await run(analysis);
+  const old = (await getReport(id))!;
+  await putReport({ ...old, droppedQuotes: 3, notes: old.notes.map(({ dropped: _, ...n }) => n) });
+  fake.write("c.md", "Decision: pricing stays");
+  await go(analysis, id, "rerun");
+  expect((await settled(analysis, id)).droppedQuotes).toBe(3);
+  for (const path of ["a.md", "b.md"]) fake.write(path, "Decision: pricing is anyone's guess");
+  await go(analysis, id, "rerun");
+  expect((await settled(analysis, id)).droppedQuotes).toBe(1);
 });
 
 // ---- answers that can't be trusted ------------------------------------------

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
-import { listDeletions } from "@/lib/db";
+import { HANDLES_STORE, listDeletions, transact } from "@/lib/db";
 import { getReport } from "@/lib/reports";
 import {
   careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply, run,
@@ -538,11 +538,44 @@ test("retrying reads only the notes that failed", async () => {
   expect(again.markdown).toContain("Read 6 of 6 notes.");
 });
 
-test("a report from another vault in this browser can't be continued here", async () => {
-  const fake = notesEngine(decisions(3));
+/** The vaults Chrome knows, as saved by lib/store.ts. */
+const knows = (...ids: string[]) => transact([HANDLES_STORE], "readwrite", (tx) => tx.objectStore(HANDLES_STORE).put(ids.map((id) => ({ id })), "vaults"));
+
+test("a report goes on after its vault was moved or renamed", async () => {
+  const fake = notesEngine(decisions(4));
   const first = await run(open(fake, scriptedModel().ask));
-  const elsewhere = open(fake, scriptedModel().ask, { vaultId: "v2", vaultLabel: "Work" });
-  await expect(go(elsewhere, first.id, "rerun")).rejects.toThrow(/Garden/);
+  fake.write("Log/001.md", "We decided to move to Bergen.");
+  const model = scriptedModel();
+  const moved = open(fake, model.ask, { vaultId: "v2", vaultLabel: "Garden 2027" });
+  expect(await moved.isHere(first)).toBe(true);
+  await go(moved, first.id, "rerun");
+  expect(await settled(moved, first.id)).toMatchObject({ state: "done", vaultId: "v2", vaultLabel: "Garden 2027" });
+  expect(model.of("read")).toHaveLength(1);
+});
+
+test("a report never goes on in some other vault, also when that has notes with the same names", async () => {
+  const fake = notesEngine(decisions(6));
+  const first = await run(open(fake, scriptedModel().ask));
+  await knows("v1", "v2");
+  const shopping = notesEngine({ "Shopping.md": "Milk." });
+  const diary = notesEngine(Object.fromEntries(Object.keys(decisions(6)).map((path, i) => [path, i ? `Dear diary ${i}` : decisions(6)[path]])));
+  for (const [other, vaultLabel] of [[shopping, "Work"], [shopping, "Garden"], [diary, "Work"], [diary, "Garden"]] as const) {
+    const model = scriptedModel();
+    const elsewhere = open(other, model.ask, { vaultId: "v2", vaultLabel });
+    expect(await elsewhere.isHere(first)).toBe(false);
+    await expect(go(elsewhere, first.id, "rerun")).rejects.toThrow(/about the vault "Garden".*Open that vault/);
+    expect(model.requests).toEqual([]);
+  }
+  expect(await getReport(first.id)).toEqual(first);
+});
+
+test("a report from another device goes by the name of its vault", async () => {
+  const fake = notesEngine(decisions(4));
+  const first = await run(open(fake, scriptedModel().ask));
+  await knows("v2"); // this browser never saw v1
+  for (const path of Object.keys(decisions(4))) fake.write(path, "All of it was written anew, and we decided to stay.");
+  expect(await open(fake, scriptedModel().ask, { vaultId: "v2" }).isHere(first)).toBe(true);
+  expect(await open(fake, scriptedModel().ask, { vaultId: "v2", vaultLabel: "Work" }).isHere(first)).toBe(false);
 });
 
 // ---- keeping reports --------------------------------------------------------

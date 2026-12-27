@@ -201,3 +201,12 @@ test("assistant preferences from another device are used and shown at once, and 
   await until(() => bodies.length);
   expect(JSON.stringify(bodies[0])).toContain("Always answer in Hindi");
 });
+
+test("opening an old chat goes back to asking, also after an analysis was begun", async () => {
+  await putChat({ ...chat, id: "a", title: "Berth prices", updatedAt: 5 });
+  await openApp();
+  await press("New analysis", $(".sidebar")!);
+  await until(() => $("textarea[aria-label='What do you want to find out?']"));
+  await press(/^Berth prices/, $(".sidebar")!);
+  await until(() => !$("textarea[aria-label='What do you want to find out?']"));
+});

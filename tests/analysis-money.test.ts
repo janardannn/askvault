@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AskRequest } from "@/lib/analysis/ask";
+import { openRouterAsk, type AskRequest } from "@/lib/analysis/ask";
 import type { NextRun } from "@/lib/analysis/types";
 import { getReport } from "@/lib/reports";
 import {
-  atListPrice, careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply,
-  run, scriptedModel, settled, type chromeLocks,
+  atListPrice, brokeOff, careful, decisions, everything, findings, freshStart, gaveUp, go, httpError, noteIn, notesEngine, open, pathIn,
+  readCount, reply, run, scriptedModel, settled, waits, when, type chromeLocks,
 } from "./analysis-fakes";
 
 const LEEWAY = 1.25;
@@ -211,4 +211,122 @@ test("a run that crosses the limit with its last request is finished, not stoppe
   expect(await run(open(notesEngine(decisions(3)), model.ask, { model: () => "a/dear" }))).toMatchObject({ state: "done" });
   const nothing = scriptedModel(() => ({ ...reply(findings()), cost: 1 }));
   expect(await run(open(notesEngine(decisions(1)), nothing.ask, { model: () => "a/dear" }))).toMatchObject({ state: "done" });
+});
+
+// ---- answers that never finish ----------------------------------------------
+
+const cents = (req: AskRequest, text = "") => atListPrice(req, reply(text)).cost!;
+const total = (costs: number[]) => costs.reduce((a, b) => a + b, 0);
+
+test("a report whose writing falls silent is paid for once, and going on asks first", async () => {
+  // 90 quiet seconds pass in a fifth of a second
+  const { setTimeout: real } = globalThis;
+  vi.stubGlobal("setTimeout", (work: () => void, ms = 0) => real(work, ms > 1000 ? ms / 450 : ms));
+  const sent: AskRequest[] = [];
+  let silent = true;
+  vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+    const { messages, max_tokens } = JSON.parse(init.body as string);
+    const [system, prompt] = messages.map((m: { content: string | { text: string }[] }) => (typeof m.content === "string" ? m.content : m.content[0].text));
+    const task = system.startsWith("You write") ? "write" : "read";
+    const req: AskRequest = { task, model: "a/dear", system, prompt, maxTokens: max_tokens, signal: init.signal! };
+    sent.push(req);
+    const { text, input, output, cost } = billed(req);
+    const line = (choice: object, usage?: object) => `data: ${JSON.stringify({ id: "x", choices: [{ index: 0, delta: {}, ...choice }], usage })}\n\n`;
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          const send = (s: string) => controller.enqueue(new TextEncoder().encode(s));
+          init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason));
+          if (task === "write" && silent) return send(line({ delta: { content: "It all began" } }));
+          send(line({ delta: { content: text } }) + line({ finish_reason: "stop" }, { prompt_tokens: input, completion_tokens: output, total_tokens: 1, cost }));
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const analysis = open(notesEngine(decisions(3)), openRouterAsk({ getApiKey: () => "k", allowTraining: () => false }), { model: () => "a/dear" });
+  const stopped = await run(analysis);
+  const writes = () => sent.filter((r) => r.task === "write");
+  expect(stopped).toMatchObject({ state: "paused", error: "a/dear took too long to answer." });
+  expect(writes()).toHaveLength(1);
+  const paid = total(sent.map((r) => (r.task === "read" ? billed(r).cost! : cents(r, "It all began"))));
+  expect(stopped.cost).toBeCloseTo(paid, 8);
+
+  const next = await analysis.preview(stopped.id, "resume");
+  expect(next).toMatchObject({ notes: 0, needsYes: true });
+  expect(next.estimatedCost).toBeGreaterThan(0);
+  await expect(analysis.proceed(stopped.id, { ...next, needsYes: false })).rejects.toThrow(/changed in the meantime/);
+  expect(writes()).toHaveLength(1);
+  silent = false;
+  await analysis.proceed(stopped.id, next);
+  const report = await settled(analysis, stopped.id);
+  expect(report).toMatchObject({ state: "done", error: undefined });
+  expect(report.cost).toBeCloseTo(paid + billed(writes()[1]).cost!, 8);
+});
+
+test.each([["given up on", gaveUp], ["broken off", brokeOff]])("condensing that was %s isn't repeated without a yes either", async (_, fail) => {
+  let broken = true;
+  const model = scriptedModel((req) => {
+    if (broken && req === model.of("combine")[1]) throw fail("- Some");
+    return billed(req);
+  });
+  const analysis = open(notesEngine(longNotes(320)), model.ask, { model: () => "a/128k" });
+  const stopped = await run(analysis);
+  expect(stopped.state).toBe("paused");
+  expect(stopped.error).toBeTruthy();
+  const unmarked = () => model.of("combine").map((r) => r.prompt.replace(/findings-\w+/g, ""));
+  expect(new Set(unmarked()).size).toBe(unmarked().length);
+  const lost = model.of("combine")[1];
+  const paid = total(model.requests.map((r) => (r === lost ? cents(r, "- Some") : billed(r).cost!)));
+  expect(stopped.cost).toBeCloseTo(paid, 8);
+  broken = false;
+  expect(await analysis.preview(stopped.id, "resume")).toMatchObject({ needsYes: true });
+  await go(analysis, stopped.id, "resume");
+  expect((await settled(analysis, stopped.id)).state).toBe("done");
+  expect(unmarked().filter((p) => p === lost.prompt.replace(/findings-\w+/g, ""))).toHaveLength(2);
+});
+
+test("notes whose reading breaks off are read again, and each time counts, up to the limit", async () => {
+  const bills: number[] = [];
+  let quiet = 2;
+  const model = scriptedModel((req) => {
+    if (pathIn(req) === "Log/001.md" && quiet-- > 0) {
+      bills.push(cents(req, "Hm"));
+      throw gaveUp("Hm");
+    }
+    const answer = billed(req);
+    bills.push(answer.cost!);
+    return answer;
+  });
+  const report = await run(open(notesEngine(longNotes(12)), model.ask, { model: () => "a/dear" }));
+  expect(report.state).toBe("done");
+  expect(readCount(report)).toBe(12);
+  expect(waits).toHaveLength(2);
+  expect(bills).toHaveLength(12 + 2 + 1);
+  expect(report.cost).toBeCloseTo(total(bills), 8);
+
+  const never = scriptedModel((req) => {
+    throw brokeOff("word ".repeat(req.maxTokens / 2));
+  });
+  const stopped = await run(open(notesEngine(longNotes(12)), never.ask, { model: () => "a/dear" }));
+  expect(stopped.state).toBe("over-budget");
+  expect(stopped.cost).toBeCloseTo(total(never.requests.map((r) => cents(r, "word ".repeat(r.maxTokens / 2)))), 8);
+});
+
+test("a report that falls silent after a pause counts too, and going on asks first", async () => {
+  let giveUp = () => {};
+  const model = scriptedModel((req) =>
+    req.task === "read" ? billed(req) : new Promise<never>((_, reject) => (giveUp = () => reject(gaveUp("It all")))),
+  );
+  const analysis = open(notesEngine(decisions(2)), model.ask, { model: () => "a/dear" });
+  const id = await analysis.start(await analysis.plan("Q?", everything));
+  await vi.waitFor(() => expect(model.of("write")).toHaveLength(1));
+  await analysis.pause(id);
+  const { cost } = await when(analysis, id, (r) => r.state === "paused");
+  expect((await analysis.preview(id, "resume")).needsYes).toBe(false);
+  giveUp();
+  const report = await settled(analysis, id);
+  expect(report.cost).toBeCloseTo(cost + cents(model.of("write")[0], "It all"), 8);
+  expect(await analysis.preview(id, "resume")).toMatchObject({ notes: 0, needsYes: true });
 });

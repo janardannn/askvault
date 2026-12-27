@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { convertToModelMessages } from "ai";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
@@ -9,7 +10,7 @@ import { sourcesOf } from "@/app/lib/sources";
 import { deriveTitle, type StoredChat } from "@/lib/chats";
 import type { Engine } from "@/lib/engine/protocol";
 import { vaultTools } from "@/lib/engine/tools";
-import { modernTools, repairHistory } from "@/lib/history";
+import { modernTools, repairHistory, withoutLeftOut } from "@/lib/history";
 import { checkChat, isSound } from "@/lib/storage/records";
 import { ActionsContext, type Actions } from "@/lib/use-actions";
 import { contextUsage } from "@/lib/usage";
@@ -118,7 +119,8 @@ async function use(c: StoredChat) {
   chatCost(c.messages);
   contextUsage(c.messages, c.model);
   deriveTitle(c.messages);
-  await modernTools(repairHistory(c.messages), vaultTools({} as Engine, () => ({})));
+  const sendable = await modernTools(repairHistory(c.messages), vaultTools({} as Engine, () => ({})));
+  withoutLeftOut(await convertToModelMessages(sendable), ["Work"]);
   return text;
 }
 
@@ -178,11 +180,22 @@ test("things that aren't chats are refused quietly", () => {
   for (const value of [null, undefined, 5, "chat", [], {}, { ...chat(), title: { a: 1 } }, { ...chat(), id: "../x" }, { ...chat(), events: [null] }]) expect(checkChat(value)).toBeNull();
 });
 
-test("a report's list of notes that couldn't be opened is checked too", () => {
+test("what a report says about its coverage is checked too", () => {
   const sound = (over: object) => isSound({ kind: "report", id: "r1", at: 100, data: report({ id: "r1", ...over }) });
   expect(sound({})).toBe(true);
   expect(sound({ unsure: ["a.md"] })).toBe(true);
   expect(sound({ unsure: undefined })).toBe(true);
   expect(sound({ unsure: "a.md" })).toBe(false);
   expect(sound({ unsure: [{ a: 1 }] })).toBe(false);
+  const noted = (dropped: unknown) => ({ notes: report().notes.map((n) => ({ ...n, dropped })) });
+  expect(sound({ unchecked: "Your folder couldn't be checked just now.", leftOut: 2, ...noted(3) })).toBe(true);
+  expect(sound({ unchecked: undefined, leftOut: undefined, ...noted(undefined) })).toBe(true);
+  for (const odd of [null, true, [], {}, ["a"]]) {
+    expect(sound({ unchecked: odd })).toBe(false);
+    expect(sound({ leftOut: odd })).toBe(false);
+    expect(sound(noted(odd))).toBe(false);
+  }
+  expect(sound({ unchecked: 1 })).toBe(false);
+  expect(sound({ leftOut: "2" })).toBe(false);
+  expect(sound(noted("2"))).toBe(false);
 });

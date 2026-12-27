@@ -5,6 +5,7 @@ import { fold, folderOf } from "../engine/filters";
 import type { Engine, Filters, SectionHit } from "../engine/protocol";
 import { explainError } from "../errors";
 import { condense, sizeOf, type Piece } from "./condense";
+import { checkFolder } from "./folder";
 import type { PlannedNote, RunPlan, Scope } from "./types";
 
 const FALLBACK_CONTEXT = 32_000;
@@ -151,8 +152,7 @@ export async function findNotes(engine: Engine, question: string, scope: Scope, 
 export async function planRun(engine: Engine, question: string, scope: Scope, model: string): Promise<RunPlan> {
   await ensureCatalog();
   if (model === AUTO_FREE) throw new Error(explainError(null, model));
-  // a folder that can't be checked still has its last index, and reading reports what is missing
-  await engine.sync().catch(() => {});
+  const unchecked = await checkFolder(engine);
   const found = await findNotes(engine, question, scope);
   const notes = [...found.notes, ...found.unlisted];
   return {
@@ -160,6 +160,7 @@ export async function planRun(engine: Engine, question: string, scope: Scope, mo
     scope,
     notes,
     unsure: found.unsure,
+    unchecked,
     model,
     tokens: notes.reduce((sum, n) => sum + n.tokens, 0),
     estimatedCost: estimate(notes, model, question).cost,

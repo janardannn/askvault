@@ -62,6 +62,7 @@ test("dates come from frontmatter, then the filename, and nonsense is ignored", 
 test("the title is the only H1, otherwise the filename", () => {
   expect(parseNote("x/Name.md", "intro\n# Real title #\ntext").title).toBe("Real title");
   expect(parseNote("x/Name.md", "## Sub\ntext").title).toBe("Name");
+  expect(parseNote("x/Name.md", "---\na: b\n---\n\n# Real title\n\n## Sub\ntext").title).toBe("Real title");
   expect(parseNote("x/2024-01-01.md", "# Tasks\na\n# Log\nb").title).toBe("2024-01-01");
 });
 

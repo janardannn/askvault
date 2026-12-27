@@ -3,9 +3,13 @@
 import { DirectChatTransport, type ChatTransport, type UIMessage } from "ai";
 import { createVaultAgent, type VaultAgentOptions } from "./agent";
 import type { MessageMeta } from "./engine/protocol";
-import { modernTools } from "./history";
+import { answerWithoutLeftOut, modernTools } from "./history";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
+  /** The vault that is open. An old chat may be about another one. */
+  vaultId: string;
+  /** Folders left out of any vault, for answers that aren't about this one. */
+  getLeftOutAnywhere: () => string[];
   /** Gets the original error, and returns the text to show. */
   onError: (err: unknown) => string;
 }
@@ -17,14 +21,17 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
     async sendMessages({ messages, abortSignal, ...rest }) {
       const turn = new DirectChatTransport({
         agent,
-        messageMetadata: stamp(opts.getModel()),
+        messageMetadata: stamp(opts.getModel(), opts.vaultId),
         onError: opts.onError,
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
       });
       // instructions come from askvault alone, never from a saved or imported chat
       const said = messages.filter((m) => m.role !== "system");
-      const sendable = (await modernTools(said, agent.tools)) as never[];
+      const isHere = (m: UIMessage) => (m.metadata as MessageMeta | undefined)?.vaultId === opts.vaultId;
+      const sendable = (await modernTools(said, agent.tools)).map((m) =>
+        isHere(m) ? m : answerWithoutLeftOut(m, opts.getLeftOutAnywhere()),
+      ) as never[];
       return turn.sendMessages({ ...rest, messages: sendable, abortSignal });
     },
     reconnectToStream: async () => null, // there is no server to reconnect to
@@ -32,10 +39,10 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 }
 
 /** Metadata for one answer. A turn can take many calls, so usage is a running total. */
-function stamp(model: string) {
+function stamp(model: string, vaultId: string) {
   const usage = { input: 0, output: 0, cost: null as number | null };
   return ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
-    if (part.type === "start") return { createdAt: new Date().toISOString(), model };
+    if (part.type === "start") return { createdAt: new Date().toISOString(), model, vaultId };
     if (part.type !== "finish-step") return undefined;
     usage.input += part.usage?.inputTokens ?? 0;
     usage.output += part.usage?.outputTokens ?? 0;

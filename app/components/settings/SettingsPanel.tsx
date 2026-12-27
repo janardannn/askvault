@@ -22,6 +22,7 @@ export interface SettingsProps {
   onSecrets: (s: Secrets) => void;
   modelPref: string;
   onModel: (m: string) => void;
+  onAllow: () => Promise<boolean>;
   onChangeVault: () => Promise<void>;
   usage: CtxUsage;
   /** Chats were added from a file. */
@@ -56,7 +57,7 @@ export function SettingsPanel(props: SettingsProps) {
         {section === "key" && <KeySection {...props} />}
         {section === "models" && <ModelsSection {...props} />}
         {section === "vault" && <VaultSection {...props} />}
-        {section === "search" && <SearchSection />}
+        {section === "search" && <SearchSection {...props} />}
         {section === "storage" && <StorageSection {...props} />}
         {section === "assistant" && <AssistantSection usage={props.usage} />}
         {section === "reset" && <ResetSection {...props} />}

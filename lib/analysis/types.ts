@@ -20,6 +20,8 @@ export interface RunPlan {
   notes: PlannedNote[]; // the user may remove some before starting
   /** Notes that couldn't be opened, so nobody knows whether they belong here. */
   unsure: string[];
+  /** Set when the folder couldn't be checked, so newer notes may be missing. Written for the user. */
+  unchecked?: string;
   model: string;
   tokens: number;
   estimatedCost: number | null; // US dollars; null when the price is unknown
@@ -38,6 +40,7 @@ export interface NoteResult {
   status: "waiting" | "read" | "failed";
   error?: string;
   findings: Finding[];
+  dropped?: number; // quotes the model made up for this note
 }
 
 export interface Report {
@@ -53,7 +56,11 @@ export interface Report {
   notes: NoteResult[];
   /** Notes that couldn't be opened, so nobody knows whether they belong here. */
   unsure?: string[];
-  droppedQuotes: number; // quotes the model made up
+  /** As in the plan, for the last time the notes were chosen. */
+  unchecked?: string;
+  /** How many notes were taken out because the user has left their folder out since. */
+  leftOut?: number;
+  droppedQuotes: number; // quotes the model made up, all notes together
   markdown: string; // empty until the report is written
   estimatedCost: number | null;
   cost: number;
@@ -91,6 +98,8 @@ export interface Analysis {
   proceed(id: string, agreed: NextRun): Promise<void>;
   list(): Promise<Report[]>; // newest first
   get(id: string): Promise<Report | null>;
+  /** Whether a report is about the open vault, also when that was moved or got another name since. */
+  isHere(report: Report): Promise<boolean>;
   rename(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;
   exportMarkdown(report: Report): string;

@@ -79,7 +79,7 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
           </div>
         )}
       </dl>
-      <Unsure paths={report.unsure} />
+      <Unsure of={report} />
       {state === "running" && <p className="side-note">You can leave this page. Closing the tab pauses the run.</p>}
     </section>
   );
@@ -88,8 +88,8 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
 /** What a finished report covers, and what it doesn't. */
 export function Coverage({ report, busy, onRetry }: { report: Report; busy: boolean; onRetry?: () => void }) {
   const failed = report.notes.filter((n) => n.status === "failed");
-  const { droppedQuotes, unsure } = report;
-  const partial = failed.length > 0 || !!unsure?.length;
+  const { droppedQuotes } = report;
+  const partial = failed.length > 0 || !!report.unsure?.length || !!report.unchecked || !!report.leftOut;
   return (
     <section className={`coverage ${partial ? "partial" : ""}`} aria-label="Coverage">
       <p>
@@ -119,7 +119,7 @@ export function Coverage({ report, busy, onRetry }: { report: Report; busy: bool
           </ul>
         </details>
       )}
-      <Unsure paths={unsure} />
+      <Unsure of={report} />
       {droppedQuotes > 0 && (
         <p className="side-note">
           {plural(droppedQuotes, "quote")} from the model {droppedQuotes === 1 ? "was" : "were"} left out, because {droppedQuotes === 1 ? "it doesn’t" : "they don’t"} appear word for

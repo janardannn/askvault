@@ -8,7 +8,7 @@ import { filtersOf, lastQuestion, saveTurn, type MetaEvt } from "./chats";
 import type { Filters, MessageMeta } from "./engine/protocol";
 import { explainError, isPrivacyRefusal, rawError, settingsFor } from "./errors";
 import { repairHistory } from "./history";
-import { getSettings } from "./settings";
+import { excludedAnywhere, excludedIn, getSettings } from "./settings";
 import { createVaultTransport } from "./transport";
 import { useCatalog } from "./use-catalog";
 import type { Workspace } from "./workspace";
@@ -77,6 +77,9 @@ export function useChatSession(opts: SessionOptions) {
         getFilters: () => asked.current,
         getExtra: () => live.current.extra,
         allowTraining: () => getSettings().allowTraining,
+        vaultId: workspace.vaultId,
+        getLeftOut: () => excludedIn(getSettings(), workspace.vaultId),
+        getLeftOutAnywhere: () => excludedAnywhere(getSettings()),
         onCompact: () => {
           if (eventsRef.current.at(-1)?.kind === "compact") return;
           const afterId = messagesRef.current.at(-1)?.id ?? null;
@@ -88,7 +91,7 @@ export function useChatSession(opts: SessionOptions) {
           return err instanceof Error ? err.message : String(err);
         },
       }),
-    [apiKey, workspace.engine, setEvents],
+    [apiKey, workspace, setEvents],
   );
 
   const persist = useCallback(

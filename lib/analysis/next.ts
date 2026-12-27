@@ -4,9 +4,12 @@ import { AUTO_FREE, ensureCatalog, findModel, getCatalogState, labelFor, resolve
 import { LOST_ACCESS } from "../engine/errors";
 import type { Engine } from "../engine/protocol";
 import { explainError } from "../errors";
+import { isLeftOut } from "../vault-browser";
 import { piecesOf } from "./compose";
+import { checkFolder, reasonFor, vaultProblem } from "./folder";
+import { takeOut, withNotes } from "./notes";
 import { estimate, findNotes, listAll, partSize } from "./plan";
-import { hashOf, readWhole, reasonFor, vaultProblem } from "./read";
+import { hashOf, readWhole } from "./read";
 import { keyForPieces, keyForText, LEEWAY, unread, type Allowance, type Progress } from "./run";
 import { inTurns } from "./turns";
 import type { NextRun, NextStep, NoteResult, PlannedNote, Report } from "./types";
@@ -14,6 +17,7 @@ import type { NextRun, NextStep, NoteResult, PlannedNote, Report } from "./types
 interface Deps {
   engine: Engine;
   getModel: () => string;
+  getLeftOut: () => string[];
 }
 
 /** What a run sets out with. */
@@ -33,15 +37,20 @@ interface Outlook extends Start {
  * once the user `agreed` does the engine check the folder first, because it also
  * sends out changed notes when search by meaning is on.
  */
-export async function lookAhead(deps: Deps, before: Report, progress: Progress, step: NextStep, agreed?: string): Promise<Outlook> {
+export async function lookAhead(deps: Deps, before: Report, saved: Progress, step: NextStep, agreed?: string): Promise<Outlook> {
   const { engine } = deps;
   await ensureCatalog();
-  if (agreed && step !== "resume") await engine.sync().catch(() => {});
+  const unchecked = agreed && step !== "resume" ? await checkFolder(engine) : before.unchecked;
   const known = new Map((await listAll(engine)).map((n) => [n.path, n]));
-  const report = await reportFor(engine, step, before, progress, known, agreed ? vaultProblem : problemSoFar);
+  const folders = deps.getLeftOut();
+  let planned = await reportFor(step, before, saved, { engine, known, folders, problemWith: agreed ? vaultProblem : problemSoFar });
+  // once the text itself isn't here any more, saying this would mean paying for a new one
+  if (step === "rerun" && unchecked !== before.unchecked && (planned !== before || saved.written)) planned = { ...planned, unchecked };
+  const idle = before.state === "done" && planned === before;
+  // a finished report that isn't run again stays as it is
+  const { report, progress } = idle ? { report: before, progress: saved } : takeOut(planned, saved, folders);
   const { question, notes } = report;
   const waiting = notes.filter((n) => n.status === "waiting");
-  const idle = before.state === "done" && report === before;
   const partly = waiting.flatMap((n) => progress.partly[n.path] ?? []);
   const findings = notes.flatMap((n) => n.findings);
   const written = progress.written?.of === (await keyForText(findings));
@@ -75,16 +84,17 @@ export async function lookAhead(deps: Deps, before: Report, progress: Progress, 
   };
 }
 
+/** How things are now, for comparing a report with. */
+interface Now {
+  engine: Engine;
+  known: Start["known"];
+  folders: string[]; // left out by the user
+  problemWith: typeof vaultProblem;
+}
+
 /** The report as the step would start on it, or the same one when nothing changes. */
-async function reportFor(
-  engine: Engine,
-  step: NextStep,
-  report: Report,
-  progress: Progress,
-  known: Start["known"],
-  problemWith: typeof vaultProblem,
-): Promise<Report> {
-  if (step === "rerun") return withChangedNotes(engine, report, progress, known, problemWith);
+async function reportFor(step: NextStep, report: Report, progress: Progress, now: Now): Promise<Report> {
+  if (step === "rerun") return withChangedNotes(report, progress, now);
   const failed = report.notes.filter((n) => n.status === "failed");
   // when not a single note could be read, trying again means reading them
   const again = step === "retry" || (report.state === "failed" && failed.length === report.notes.length);
@@ -92,16 +102,11 @@ async function reportFor(
   return { ...report, notes: report.notes.map((n) => (n.status === "failed" ? unread(n.path) : n)) };
 }
 
-async function withChangedNotes(
-  engine: Engine,
-  report: Report,
-  { leftOut }: Progress,
-  known: Start["known"],
-  problemWith: typeof vaultProblem,
-): Promise<Report> {
+async function withChangedNotes(report: Report, { leftOut }: Progress, { engine, known, folders, problemWith }: Now): Promise<Report> {
+  const isWanted = (path: string) => !leftOut.includes(path) && !isLeftOut(path, folders);
   const before = new Map(report.notes.map((n) => [n.path, n]));
   const found = await findNotes(engine, report.question, report.scope, new Set(before.keys()));
-  const wanted = [...found.notes, ...found.unlisted].filter((n) => !leftOut.includes(n.path));
+  const wanted = [...found.notes, ...found.unlisted].filter((n) => isWanted(n.path));
   // in the order the report had, since a new order alone is no reason to write it again
   const place = new Map(report.notes.map((n, i) => [n.path, i]));
   wanted.sort((a, b) => (place.get(a.path) ?? place.size) - (place.get(b.path) ?? place.size));
@@ -112,12 +117,13 @@ async function withChangedNotes(
     const same = last?.status === "read" && known.has(path) && (await stillSays(engine, path, last.hash, problemWith));
     notes[i] = same ? last : unread(path);
   });
-  const unsure = found.unsure.filter((p) => !leftOut.includes(p));
+  const unsure = found.unsure.filter(isWanted);
   const changed =
     notes.length !== before.size ||
     notes.some((n) => n.status === "waiting") ||
     unsure.join("\n") !== (report.unsure ?? []).join("\n");
-  return changed ? { ...report, notes, unsure } : report;
+  const gone = report.notes.filter((n) => isLeftOut(n.path, folders)).length;
+  return changed ? { ...withNotes(report, notes), unsure, leftOut: gone || undefined } : report;
 }
 
 /** A note that can't be read counts as changed, so that reading it reports why. */

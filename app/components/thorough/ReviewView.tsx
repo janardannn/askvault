@@ -103,7 +103,7 @@ export function ReviewView({
             <FilterButton filters={filters} onChange={setFilters} />
           </div>
           <FilterChips filters={filters} onChange={setFilters} />
-          <Unsure paths={plan?.unsure} />
+          <Unsure of={plan} />
 
           {error ? (
             <Empty title="This can’t be planned right now">
@@ -146,8 +146,8 @@ function Recipient({ model, cost }: { model: string; cost: number | null }) {
   const origin = useModelOrigin(model);
   return (
     <span>
-      These notes go in full to {origin}.
-      {cost === null && " Its price isn’t known, so there is no estimate in dollars. The run stops and asks if it uses 25% more tokens than expected."}
+      These notes go in full to {origin}
+      {cost === null && " The price of this model isn’t known, so there is no estimate in dollars. The run stops and asks if it uses 25% more tokens than expected."}
       {!!cost && " The run stops and asks if it goes 25% over."}
     </span>
   );

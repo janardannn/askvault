@@ -8,10 +8,13 @@ import { excludedIn, meaningIsOn, saveSettings, useSettings } from "@/lib/settin
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
+import { EngineNotice } from "../shell/EngineNotice";
 import { Loading, Toggle } from "../ui/controls";
 import { ResultLine, Row } from "./parts";
 
-export function SearchSection() {
+type FolderSteps = React.ComponentProps<typeof EngineNotice>;
+
+export function SearchSection({ onAllow, onChangeVault }: FolderSteps) {
   const { vaultId } = useWorkspace();
   const { status, label } = useVault();
   const settings = useSettings();
@@ -65,7 +68,7 @@ export function SearchSection() {
         </Row>
       )}
       {on && status?.state === "error" && <ResultLine result={{ ok: false, text: status.message ?? "Preparing search by meaning stopped. Search by words still works." }} />}
-      {asking && <Consent on={on} onDone={() => setAsking(false)} />}
+      {asking && <Consent on={on} onDone={() => setAsking(false)} onAllow={onAllow} onChangeVault={onChangeVault} />}
     </>
   );
 }
@@ -96,7 +99,7 @@ function useSizes(excluded: string[]) {
 }
 
 /** Nothing is sent until the person has seen who gets the notes, how many, and the price. */
-function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
+function Consent({ on, onDone, ...folder }: { on: boolean; onDone: () => void } & FolderSteps) {
   const { vaultId } = useWorkspace();
   const { notes, label, status } = useVault();
   const { openSettings } = useActions();
@@ -145,6 +148,8 @@ function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
         <ResultLine result={{ ok: false, text: "The size of your vault couldn't be worked out, so there is no price to show. Check the index under Vault, then try again." }} />
       ) : !size ? (
         <Loading label="Working out the size and price" />
+      ) : !ready && status?.state === "error" ? (
+        <EngineNotice {...folder} />
       ) : !ready ? (
         <Loading label="Still reading your notes. The size and price appear once every note has been read." />
       ) : null}
@@ -166,9 +171,9 @@ function Consent({ on, onDone }: { on: boolean; onDone: () => void }) {
                 ? `Your notes are already prepared with this model, so nothing is sent to ${names} now.`
                 : some
                   ? `${plural(size.sections, "section")} of your notes that this model hasn’t prepared yet, about ${count(size.tokens)} tokens, are sent once to ${names}, through OpenRouter.`
-                  : `Every note is sent once to ${names}, through OpenRouter: ${plural(notes?.length ?? 0, "note")}, about ${count(size.tokens)} tokens.`}
+                  : `Every note is sent once, with its name, to ${names}, through OpenRouter: ${plural(notes?.length ?? 0, "note")}, about ${count(size.tokens)} tokens.`}
             </strong>{" "}
-            After that, only notes you add or change are sent, and each question you ask.
+            After that, only notes you add, change or rename are sent, and each question you ask.
           </li>
           <li>No other company gets them. If OpenRouter adds one for this model, askvault doesn’t use it until you agree.</li>
           {size.tokens > 0 && <li>It costs {typeof cost === "number" ? roughly(cost) : "an unknown amount"} on your OpenRouter key.</li>}

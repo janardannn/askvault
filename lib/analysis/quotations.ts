@@ -26,12 +26,26 @@ const WORD = /[\p{L}\p{N}]/u;
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 
 const SAID = "wrote|writes?|written|said|says?|stated?|states|noted|quoted?|told|asked|replied|answered|added|concluded|admitted|promised|warned";
-const SAID_BEFORE = new RegExp(String.raw`\b(?:${SAID})\b(?:\s+that|,|[^.!?\n]{0,60}[:,])?[\s*_(]*$`, "i");
+const SAID_IT = "wrote|writes?|said|says?|noted|quoted?|replied|concluded"; // "asked", "told" and "added" often take a name or a list
+const IN_WORDS = String.raw`in\s+(?:your|my|our|his|her|their)\s+(?:own\s+)?words`;
+const SAID_BEFORE = new RegExp(String.raw`(?:\b(?:${SAID})\b(?:\s+that|,|[^.!?\n]{0,60}[:,])?|\b${IN_WORDS}[:,]?)[\s*_(]*$`, "i");
 const SAID_AFTER = new RegExp(String.raw`^[\s*_,]*(?:you|i|we|he|she|they)\s+(?:${SAID})\b`, "i");
 const CITED = new RegExp(String.raw`^[\s*_.,;:!?)]*${CITATION}`, "i");
 const CITATIONS = new RegExp(CITATION, "gi");
+// "What you wrote to Sam:" announces a summary
+const WROTE_TO = String.raw`(?<!\b(?:what|that|which|letters?|notes?|messages?|e?mails?)\s+(?:you|i|we)\s+)(?:wrote|said)\s+to\b[^.!?\n]{0,60}?`;
+// italics and bold are common, so they count as a quotation only right after "You wrote:" or "You wrote in March:"
+const EMPHASISED = new RegExp(
+  String.raw`(\b(?:(?:${SAID})(?:\s+(?:in|on|at|last|back|once|earlier|later)\b[^.!?\n]{0,60}?)?|${WROTE_TO}|${IN_WORDS})(?:\s*${CITATION})?\s*:[*_]*\s+)(\*{1,3}|_{1,3})(?![\s*_])([\s\S]{1,2000}?)(?<![\s*_])\2(?![*_])`,
+  "gi",
+);
+// inside a sentence, only a whole phrase of four words or more that starts with a capital and has a citation right after it
+const EMPHASISED_INSIDE = new RegExp(
+  String.raw`(\b(?:${SAID_IT})(?:\s+that)?\s+)(\*{1,3}|_{1,3})(?=\p{Lu})([^\n]{1,2000}?)(?<![\s*_])\2(?![*_])(?=[.,;]?\s*${CITATION})`,
+  "gu",
+);
 const CITED_PART = new RegExp(String.raw`(\s*${CITATION})`, "i");
-const WORK = /\b(?:book|novel|article|essay|paper|film|movie|song|album|podcast|poem|play|series|talk|course|titled|entitled)[\s*_(:]*$/i;
+const WORK = /\b(?:book|novel|article|essay|paper|film|movie|song|album|podcast|poem|play|series|talk|course|titled|entitled|reading|watching)[\s*_(:]*$/i;
 const SMALL_WORD = /^(?:a|an|and|as|at|but|by|for|from|in|into|is|nor|of|on|or|over|the|to|vs|with)$/i;
 
 const MARKS = Object.keys(CLOSED_BY).join("");
@@ -67,12 +81,23 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
     const said = SAID_BEFORE.test(before) || SAID_AFTER.test(after);
     const cited = CITED.test(after);
     const long = lengthOf(words) > 2;
-    if (!said && (WORK.test(before) || isTitleCase(words))) return whole;
-    if (!said && !cited && (!long || sources.question.toLowerCase().includes(words.toLowerCase()))) return whole;
+    const asked = sources.question.toLowerCase().includes(words.toLowerCase());
+    if (!said && (WORK.test(before) || (isTitleCase(words) && (!cited || asked)))) return whole;
+    if (!said && !cited && (!long || asked)) return whole;
     if (said || (long && (cited || !/^\p{Ll}/u.test(words)))) return leaveOut();
     unmatched++;
     return inner.replace(/\\$/, "");
   }
+
+  /** "You wrote:" may also stand in the paragraph before. */
+  const checkEmphasis = (block: string, before: string) => {
+    const check = (whole: string, lead: string, mark: string, inner: string) =>
+      lengthOf(wordsOf(inner)) > 2 ? lead + judge(mark + inner + mark, inner, lead, "") : whole;
+    // a title or a few names
+    const isName = (words: string) => lengthOf(words) <= 3 || isTitleCase(words);
+    const checkInside = (whole: string, lead: string, mark: string, inner: string) => (isName(wordsOf(inner)) ? whole : check(whole, lead, mark, inner));
+    return (before + block).replace(EMPHASISED, check).replace(EMPHASISED_INSIDE, checkInside).slice(before.length);
+  };
 
   function checkMarks(block: string): string {
     const code = [...block.matchAll(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g)].map((m) => [m.index, m.index + m[0].length]);
@@ -132,7 +157,13 @@ export function checkQuotations(text: string, sources: Sources): { text: string;
   }
 
   const plain = text.replace(/&([a-z]+|#\d+);/gi, (entity, name: string) => ENTITIES[name.toLowerCase()] ?? entity);
-  const checked = blocksOf(plain).map(({ kind, text }) => (kind === "code" ? text : kind === "quote" ? checkBlockQuote(text) : checkMarks(text)));
+  let before = "";
+  const checked = blocksOf(plain).map(({ kind, text }) => {
+    if (kind === "text" && !text.trim()) return text;
+    const done = kind === "code" ? text : kind === "quote" ? checkBlockQuote(text) : checkMarks(checkEmphasis(text, before));
+    before = kind === "text" ? `${done}\n\n` : "";
+    return done;
+  });
   return { text: checked.join("\n"), unmatched };
 }
 

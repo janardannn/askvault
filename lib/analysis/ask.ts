@@ -1,9 +1,10 @@
 /** The one place thorough mode talks to a model, and what each kind of failure means for a run. */
 
-import { generateText } from "ai";
+import { streamText } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { labelFor } from "../catalog";
 import { isPrivacyRefusal } from "../errors";
+import { tokensOf } from "./plan";
 
 export interface AskRequest {
   task: "read" | "combine" | "write";
@@ -22,33 +23,108 @@ export interface AskReply {
   truncated: boolean;
 }
 
+/** Rejects with `Unfinished` when a request fails after it was sent. */
 export type Ask = (request: AskRequest) => Promise<AskReply>;
 
-const TIMEOUT = 180_000;
+/** An answer that broke or was given up on. What arrived until then may have to be paid for. */
+export class Unfinished extends Error {
+  constructor(
+    readonly reply: AskReply,
+    override readonly cause: unknown,
+  ) {
+    super("The answer never finished.");
+  }
+}
+
+// a slow model may take as long as it likes, as long as it keeps going
+const LONGEST_SILENCE = 90_000;
+// OpenRouter says every few seconds that a model is still at it, also when it thinks without showing it
+const LONGEST_WITHOUT_WORDS = 10 * 60_000;
 
 export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: () => boolean }): Ask {
   return async ({ model, system, prompt, maxTokens, signal }) => {
-    const openrouter = createOpenRouter({ apiKey: deps.getApiKey(), appName: "askvault" });
-    const result = await generateText({
-      model: openrouter(model, {
-        provider: { data_collection: deps.allowTraining() ? "allow" : "deny" },
-        usage: { include: true },
-      }),
-      system,
-      prompt,
-      maxOutputTokens: maxTokens,
-      maxRetries: 0, // a run decides itself when to wait and when to stop
-      abortSignal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
+    let answered = false;
+    const openrouter = createOpenRouter({
+      apiKey: deps.getApiKey(),
+      appName: "askvault",
+      fetch: async (...args) => {
+        const response = await fetch(...args);
+        answered = response.ok;
+        const passing = new TransformStream<Uint8Array, Uint8Array>({
+          transform(piece, controller) {
+            heard();
+            controller.enqueue(piece);
+          },
+        });
+        return new Response(response.body?.pipeThrough(passing), response);
+      },
     });
-    const reported = (result.providerMetadata?.openrouter?.usage as { cost?: unknown } | undefined)?.cost;
-    return {
-      text: result.text,
-      input: result.usage.inputTokens ?? 0,
-      output: result.usage.outputTokens ?? 0,
-      cost: typeof reported === "number" ? reported : null,
-      truncated: result.finishReason === "length",
+    const stop = new AbortController();
+    const abortSignal = AbortSignal.any([signal, stop.signal]);
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    let wordless: ReturnType<typeof setTimeout> | undefined;
+    const giveUp = () => stop.abort(new DOMException("Nothing arrived for too long.", "TimeoutError"));
+    const heard = () => {
+      clearTimeout(silence);
+      if (!stop.signal.aborted) silence = setTimeout(giveUp, LONGEST_SILENCE);
     };
+    const read = () => {
+      clearTimeout(wordless);
+      wordless = setTimeout(giveUp, LONGEST_WITHOUT_WORDS);
+    };
+    const reply: AskReply = { text: "", input: 0, output: 0, cost: null, truncated: false };
+    let thoughts = "";
+    let finished = false;
+    const arrived = () => ({ ...reply, output: reply.output || tokensOf(reply.text + thoughts) });
+    try {
+      heard();
+      read();
+      const { fullStream } = streamText({
+        model: openrouter(model, {
+          provider: { data_collection: deps.allowTraining() ? "allow" : "deny" },
+          usage: { include: true },
+        }),
+        system,
+        prompt,
+        maxOutputTokens: maxTokens,
+        maxRetries: 0, // a run decides itself when to wait and when to stop
+        abortSignal,
+        onError: () => {}, // errors come through the stream as well
+      });
+      for await (const part of fullStream) {
+        if (part.type === "error") throw part.error;
+        if (part.type === "text-delta" || part.type === "reasoning-delta") read();
+        if (part.type === "text-delta") reply.text += part.text;
+        if (part.type === "reasoning-delta") thoughts += part.text;
+        if (part.type !== "finish-step") continue;
+        const reported = (part.providerMetadata?.openrouter?.usage as { cost?: unknown } | undefined)?.cost;
+        reply.input = part.usage.inputTokens ?? 0;
+        reply.output = part.usage.outputTokens ?? 0;
+        reply.cost = typeof reported === "number" ? reported : null;
+        reply.truncated = part.finishReason === "length";
+        // without a reason to stop, the connection only ended
+        finished = !!part.rawFinishReason && part.rawFinishReason !== "error";
+      }
+      if (!finished) throw asError({ message: "The answer broke off." });
+    } catch (err) {
+      const cause = abortSignal.aborted ? abortSignal.reason : asError(err);
+      // refused, or never got through, so there is nothing to pay for
+      if (!answered && !abortSignal.aborted) throw cause;
+      throw new Unfinished(arrived(), cause);
+    } finally {
+      stop.abort(); // nobody should go on writing an answer that isn't read any more
+      clearTimeout(silence);
+      clearTimeout(wordless);
+    }
+    return arrived();
   };
+}
+
+/** What goes wrong in the middle of an answer arrives as plain data, often without a status. */
+function asError(err: unknown): Error {
+  if (err instanceof Error) return err;
+  const { message, code } = (err ?? {}) as { message?: string; code?: unknown };
+  return Object.assign(new Error(message), { statusCode: typeof code === "number" ? code : 502 });
 }
 
 export interface Problem {

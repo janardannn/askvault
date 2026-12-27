@@ -87,6 +87,52 @@ test.each([
   expect(check(text)).toEqual({ text, unmatched: 0 });
 });
 
+test.each([
+  ["You wrote: *I will fire Dana on Monday* [1].", `You wrote: ${LEFT_OUT} [1].`],
+  ["You wrote: **I will *really* fire Dana** [1].", `You wrote: ${LEFT_OUT} [1].`],
+  ["**You wrote:** _I will fire Dana on Monday_ [1]", `**You wrote:** ${LEFT_OUT} [1]`],
+  ["You wrote in March [2]: *I will fire Dana on Monday*.", `You wrote in March [2]: ${LEFT_OUT}.`],
+  ["In your own words: ***I will fire Dana on Monday*** [1]", `In your own words: ${LEFT_OUT} [1]`],
+  ["You wrote:\n\n*I will fire Dana on Monday* [1]", `You wrote:\n\n${LEFT_OUT} [1]`],
+  ["You wrote *I will fire Dana on Monday* [1].", `You wrote ${LEFT_OUT} [1].`],
+  ["Your note says that **Dana will be fired on Monday** [1].", `Your note says that ${LEFT_OUT} [1].`],
+  ["You wrote to Sam: *I will fire Dana on Monday* [1].", `You wrote to Sam: ${LEFT_OUT} [1].`],
+  ['In your words: "I Will Fire Dana On Monday" [1]', `In your words: ${LEFT_OUT} [1]`],
+  ['In your words: "I Will Fire Dana On Monday"', `In your words: ${LEFT_OUT}`],
+  ['The note reads "Fire Dana On Monday" [1]', `The note reads ${LEFT_OUT} [1]`],
+])("neither italics nor capitals hide a quotation nobody wrote: %s", (text, expected) => {
+  expect(check(text)).toEqual({ text: expected, unmatched: 1 });
+});
+
+test.each([
+  "You wrote: *Dana is doing really well this quarter* [1]. In your words: **We chose Postgres over MySQL** [2].",
+  "You wrote: *How we price things* [2], and: *never again* [1].",
+  "You wrote **three long essays** about it [1], and it was *a very long year* for you [1].",
+  "You wrote **three long essays** [1], and you said that *Dana is doing really well this quarter* [1].",
+  "You wrote *How we price things* [2] in May.",
+  "You wrote *The Old Man and the Sea* [2] on your reading list.",
+  "You asked **Anna, Ben and Carla** [2] for help, and told **Dr. Maria Lopez Garcia** [2] first.",
+  "You noted that **Berlin, Paris and Rome** [1] were too expensive, and that **GDP per capita** [1] matters.",
+  "In May you added to your goals: **Run a marathon and learn Spanish** [1].",
+  "You added **Dark mode, offline sync and export** [2] in March.",
+  "What you said to the team:\n\n**Two changes matter most.** First, hiring stops [1].",
+  "The last letters you wrote to Sam: **The first one from March** [1] is angry.",
+  "You added three rules for the team: **no meetings on Fridays** came first [1].",
+  "What you said about pricing:\n\n**Prices go up in May.** That was the first step [1].",
+  "What you said:\n\n- **Prices go up in May** [1]: a first step.\n- **Hiring is paused until June** [2]",
+  "```\nYou wrote: *I will fire Dana on Monday*\n```",
+  'You finished "The Left Hand of Darkness" and the novel "The Dispossessed Of Anarres" [2].',
+])("emphasis, headings in lists and titles are left alone: %s", (text) => {
+  expect(check(text)).toEqual({ text, unmatched: 0 });
+});
+
+test("a title from the user's own question may be cited", () => {
+  const question = 'What did I think of "The Left Hand of Darkness"?';
+  const text = 'You loved "The Left Hand of Darkness" [2].';
+  expect(checkQuotations(text, { find: () => null, names: [], question })).toEqual({ text, unmatched: 0 });
+  expect(check(text).unmatched).toBe(1);
+});
+
 test("one or two words count once they are said to be the user's", () => {
   expect(check('You wrote "absolutely not" about it [1].')).toEqual({ text: `You wrote ${LEFT_OUT} about it [1].`, unmatched: 1 });
   expect(check('You said in March: "never again" [1].').unmatched).toBe(1);

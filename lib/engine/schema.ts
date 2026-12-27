@@ -5,7 +5,7 @@ import type { Database } from "@sqlite.org/sqlite-wasm";
 export type Db = Database;
 
 /** Raise this whenever a table or the way notes are split changes. */
-const VERSION = 1;
+const VERSION = 2;
 
 const TABLES = `
 create table meta(key text primary key, value) without rowid;

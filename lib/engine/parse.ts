@@ -229,7 +229,7 @@ function readBlocks(lines: Line[], bodyStart: number): Block[] {
       const trail = stack.map((h) => h.text).filter(Boolean);
       const h1 = (m[1].length === 1 && trail.at(-1)) || null;
       // frontmatter alone above the first heading belongs with that heading
-      if (blocks.length === 1 && block.empty) {
+      if (blocks.length === 1 && block.empty && !block.trail.length) {
         Object.assign(block, { h1, trail, headings: trail });
       } else {
         block = { h1, trail, headings: trail, start: i, end: i, tokens: 0, empty: true };
