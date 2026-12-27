@@ -1,17 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { startCatalog } from "@/lib/catalog";
+import { saveSecrets, unlockSecrets, WrongPassphrase, type Secrets } from "@/lib/secrets";
 import {
   DEFAULT_MODEL,
-  clearAll,
-  clearVaultHandle,
+  clearKey,
   ensureReadPermission,
   loadKeyBlob,
   loadModel,
   loadVaultHandle,
   loadVaultLabel,
-  saveKeyBlob,
+  removeEverything,
   saveModel,
   saveVaultHandle,
   saveVaultLabel,
@@ -25,7 +25,7 @@ type Phase = "loading" | "unsupported" | "setup" | "locked" | "pickFolder" | "re
 
 export default function Page() {
   const [phase, setPhase] = useState<Phase>("loading");
-  const [apiKey, setApiKey] = useState("");
+  const [secrets, setSecrets] = useState<Secrets | null>(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
   const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [vaultLabel, setVaultLabel] = useState<string | null>(null);
@@ -74,6 +74,8 @@ export default function Page() {
     setPhase(loadKeyBlob() ? "locked" : "setup");
   }, []);
 
+  useEffect(() => startCatalog(), []);
+
   const pickFolder = useCallback(async () => {
     const picker = window.showDirectoryPicker;
     if (!picker) return null;
@@ -95,10 +97,10 @@ export default function Page() {
     try {
       const dir = await pickFolder();
       if (!dir) return;
-      const blob = await encryptSecret(formKey.trim(), formPass);
-      saveKeyBlob(blob);
+      const fresh: Secrets = { openrouter: formKey.trim() };
+      await saveSecrets(fresh, formPass);
       saveModel(formModel.trim() || DEFAULT_MODEL);
-      setApiKey(formKey.trim());
+      setSecrets(fresh);
       setModel(formModel.trim() || DEFAULT_MODEL);
       setHandle(dir);
       setFormKey("");
@@ -115,13 +117,11 @@ export default function Page() {
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const blob = loadKeyBlob();
-    if (!blob) return setPhase("setup");
+    if (!loadKeyBlob()) return setPhase("setup");
 
     setBusy(true);
     try {
-      const key = await decryptSecret(blob, unlockPass);
-      setApiKey(key);
+      setSecrets(await unlockSecrets(unlockPass));
       setUnlockPass("");
 
       const stored = await loadVaultHandle();
@@ -131,8 +131,10 @@ export default function Page() {
       } else {
         setPhase("pickFolder");
       }
-    } catch {
-      setError("Wrong passphrase.");
+    } catch (err) {
+      if (err instanceof WrongPassphrase) return setError(err.message);
+      // the key is unlocked; only the folder couldn't be reopened
+      setPhase("pickFolder");
     } finally {
       setBusy(false);
     }
@@ -156,7 +158,7 @@ export default function Page() {
   }
 
   function lock() {
-    setApiKey("");
+    setSecrets(null);
     setHandle(null);
     setUnlockPass("");
     setPhase("locked");
@@ -172,25 +174,34 @@ export default function Page() {
     }
   }
 
-  async function forget() {
-    clearAll();
-    await clearVaultHandle();
-    setApiKey("");
+  /** Only the key goes. Chats, reports, settings and the vault choice stay. */
+  function removeKey() {
+    clearKey();
+    setSecrets(null);
     setHandle(null);
-    setVaultLabel(null);
-    setFormModel(DEFAULT_MODEL);
+    setUnlockPass("");
+    setError(null);
+    setFormModel(loadModel());
     setPhase("setup");
   }
 
-  if (phase === "ready" && handle) {
+  async function removeAll() {
+    await removeEverything();
+    window.location.reload();
+  }
+
+  if (phase === "ready" && handle && secrets) {
     return (
       <Chat
-        apiKey={apiKey}
+        secrets={secrets}
+        onSecrets={setSecrets}
         model={model}
         handle={handle}
         vaultLabel={vaultLabel ?? handle.name}
         onLock={lock}
         onChangeVault={changeVault}
+        onRemoveKey={removeKey}
+        onRemoveAll={removeAll}
       />
     );
   }
@@ -281,8 +292,8 @@ export default function Page() {
             <button className="primary" type="submit" disabled={busy}>
               {busy ? "Unlocking…" : "Unlock"}
             </button>
-            <button type="button" className="ghost" onClick={forget}>
-              Forget my key & start over
+            <button type="button" className="ghost" onClick={removeKey}>
+              Remove my key and enter it again
             </button>
           </form>
         )}

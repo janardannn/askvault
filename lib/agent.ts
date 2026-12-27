@@ -4,17 +4,21 @@
  * and the tools read the local vault via the directory handle. No server is
  * involved, so note contents only ever reach OpenRouter — never us.
  *
- * The model is read dynamically via `getModel()` so switching models mid-chat
- * applies to the next turn without resetting the conversation. Before each
- * model call, `prepareCall` compacts the message history to fit the model's
- * context window.
+ * The model is read dynamically via `getModel()`, so switching models mid-chat
+ * applies to the next turn without resetting the conversation. History is
+ * trimmed to the model's context window before each call and each step.
  */
 
 import { ToolLoopAgent, stepCountIs, tool } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { z } from "zod";
 import { listNotesWithMeta, readNote, searchVault } from "./vault-browser";
-import { budgetFor, compactModelMessages, getContextLength } from "./context";
+import {
+  budgetFor,
+  compactModelMessages,
+  fitToBudget,
+  getContextLength,
+} from "./context";
 
 const INSTRUCTIONS = `You are askvault, an assistant that helps the user FIND notes in their Obsidian vault.
 
@@ -30,37 +34,55 @@ Rules:
 - Only the last-edited date is available, not an OS creation date. For a note created and never edited, last-edited ≈ creation; creation recorded inside a note can be found by reading it.
 - Be concise. Present matches as a short list with a one-line reason each. If nothing matches, say so plainly.`;
 
-export function createVaultAgent(
-  apiKey: string,
-  getModel: () => string,
-  root: FileSystemDirectoryHandle,
-  onCompact?: () => void,
-  getExtra?: () => string,
-) {
-  const openrouter = createOpenRouter({ apiKey, appName: "askvault" });
+const COMPACTED =
+  "Earlier messages in this conversation were left out to fit your context window. If the user refers to something you can't see, say so.";
+
+export interface VaultAgentOptions {
+  apiKey: string;
+  getModel: () => string;
+  root: FileSystemDirectoryHandle;
+  /** Earlier messages were left out of what the model sees. */
+  onCompact?: () => void;
+  /** The user's own preferences, read live so edits apply on the next turn. */
+  getExtra?: () => string;
+  /** False (the default) refuses providers that may train on the notes. */
+  allowTraining?: () => boolean;
+}
+
+export function createVaultAgent(opts: VaultAgentOptions) {
+  const { root } = opts;
+  const openrouter = createOpenRouter({ apiKey: opts.apiKey, appName: "askvault" });
+  const model = () =>
+    openrouter(opts.getModel(), {
+      provider: { data_collection: opts.allowTraining?.() ? "allow" : "deny" },
+    });
+  const budget = async () => budgetFor(await getContextLength(opts.getModel()));
 
   return new ToolLoopAgent({
-    model: openrouter(getModel()),
+    model: model(),
     instructions: INSTRUCTIONS,
     stopWhen: stepCountIs(8),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    prepareCall: async ({ options, ...settings }: any) => {
-      const model = getModel();
-      const ctx = await getContextLength(model);
-      const budget = budgetFor(ctx);
-      // user's extra behavior preferences (presets + free-form) — read live so
-      // panel edits apply on the next turn; added ON TOP of the locked base.
-      const extra = getExtra?.().trim();
-      if (!Array.isArray(settings.messages)) {
-        return { ...settings, model: openrouter(model) };
+    prepareCall: async ({ options: _options, ...settings }: any) => {
+      // the chat transport sends the history as `prompt`, not `messages`
+      const key = Array.isArray(settings.prompt) ? "prompt" : "messages";
+      const extra = opts.getExtra?.().trim();
+      const instructions = [INSTRUCTIONS, extra].filter(Boolean);
+      const call = { ...settings, model: model() };
+      if (Array.isArray(settings[key])) {
+        const fitted = compactModelMessages(settings[key], await budget());
+        call[key] = fitted.messages;
+        if (fitted.dropped > 0) {
+          instructions.push(COMPACTED);
+          opts.onCompact?.();
+        }
       }
-      const compacted = compactModelMessages(settings.messages, budget);
-      if (compacted.length < settings.messages.length) onCompact?.();
-      const messages = extra
-        ? [{ role: "system", content: extra }, ...compacted]
-        : compacted;
-      return { ...settings, model: openrouter(model), messages };
+      return { ...call, instructions: instructions.join("\n\n") };
     },
+    // tool results pile up inside one turn, so check again before every step
+    prepareStep: async ({ messages }) => ({
+      messages: fitToBudget(messages, await budget()).messages,
+    }),
     tools: {
       search_vault: tool({
         description:

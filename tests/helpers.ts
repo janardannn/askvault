@@ -1,0 +1,52 @@
+/** Shared fakes for interface tests: browser bits jsdom lacks, and a fake OpenRouter. */
+import { vi } from "vitest";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export function stubBrowser() {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  window.matchMedia = (globalThis as any).matchMedia;
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => {};
+  HTMLCanvasElement.prototype.getContext = (() => null) as any;
+}
+
+export const freeModel = (id: string, name: string, extra: object = {}) => ({
+  id, name, context_length: 128_000, pricing: { prompt: "0", completion: "0" },
+  architecture: { output_modalities: ["text"] }, expiration_date: null, ...extra,
+});
+
+export function sse(text: string): Response {
+  const chunks = [
+    { id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: text } }] },
+    { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ];
+  return new Response(
+    chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+/** Routes catalogue and uptime calls, and hands chat calls to `chat`. */
+export function stubOpenRouter(models: object[], chat: (body: any) => Response | Promise<Response>) {
+  const bodies: any[] = [];
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    const u = String(url?.url ?? url);
+    if (u.includes("/endpoints"))
+      return Response.json({ data: { endpoints: [{ uptime_last_1d: 100, uptime_last_30m: 100 }] } });
+    if (u.includes("/models")) return Response.json({ data: models });
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return chat(body);
+  });
+  return bodies;
+}
+
+export async function until<T>(check: () => T | null | undefined | false, ms = 4000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = check();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timed out waiting: " + check);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}

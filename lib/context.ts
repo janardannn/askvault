@@ -1,20 +1,15 @@
 /**
- * Our own context-window management. OpenRouter/the model keep no state — we
- * resend the whole history each turn — so as a conversation grows we must keep
- * it inside the model's context window ourselves.
- *
- * Strategy: look up the selected model's real context length, then before each
- * model call compact the history (drop oldest whole turns, keeping tool
- * call/result pairs intact) so it fits the budget. The on-screen transcript
- * stays complete; only what we *send* to the model is trimmed.
+ * Keeps what we send inside the model's context window. OpenRouter holds no
+ * state, so the whole history is resent each turn and has to be trimmed here.
+ * The on-screen chat always stays complete.
  */
+
+import { ensureCatalog, findModel } from "./catalog";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const ctxCache: Record<string, number> = {};
-const priceCache: Record<string, { inCost: number; outCost: number }> = {};
-let loaded = false;
-let loading: Promise<void> | null = null;
+const FALLBACK_CONTEXT = 32_000;
+const TRIMMED = "[Result removed to save space. Call the tool again if you need it.]";
 
 /** ~4 chars per token is a good cross-model estimate. */
 export function estimateTokens(text: string): number {
@@ -26,55 +21,17 @@ function msgTokens(m: any): number {
     typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "");
   return estimateTokens(content) + 4; // small per-message overhead
 }
+const sizeOf = (ms: any[]) => ms.reduce((a, m) => a + msgTokens(m), 0);
 
-/** Fetch the OpenRouter model catalog once (public endpoint, no key needed). */
-function ensureCatalog(): Promise<void> {
-  if (loaded) return Promise.resolve();
-  if (loading) return loading;
-  loading = (async () => {
-    try {
-      const res = await fetch("https://openrouter.ai/api/v1/models");
-      const data = (await res.json())?.data as any[];
-      for (const m of data ?? []) {
-        if (!m?.id) continue;
-        if (m.context_length) ctxCache[m.id] = m.context_length;
-        const inCost = parseFloat(m?.pricing?.prompt) * 1_000_000;
-        const outCost = parseFloat(m?.pricing?.completion) * 1_000_000;
-        if (!Number.isNaN(inCost)) {
-          priceCache[m.id] = {
-            inCost,
-            outCost: Number.isNaN(outCost) ? 0 : outCost,
-          };
-        }
-      }
-      loaded = true;
-    } catch {
-      // offline / blocked — callers fall back to safe defaults
-    }
-  })();
-  return loading;
-}
-
-/** Cached context length for a model (fallback 32000). */
+/** Context length for a model (fallback 32000). */
 export async function getContextLength(modelId: string): Promise<number> {
   await ensureCatalog();
-  return ctxCache[modelId] ?? 32000;
+  return cachedContextLength(modelId);
 }
 
-/** Synchronous best-effort context length from the cache (fallback 32000).
- *  Kicks off the catalog fetch in the background so later reads are accurate —
- *  used by the live context ring, which can't await on every keystroke/token. */
+/** Best-effort context length without waiting, for the live context ring. */
 export function cachedContextLength(modelId: string): number {
-  if (!loaded && !loading) void ensureCatalog();
-  return ctxCache[modelId] ?? 32000;
-}
-
-/** Live $/1M pricing for any model id, or null if unknown. */
-export async function getModelPricing(
-  modelId: string,
-): Promise<{ inCost: number; outCost: number } | null> {
-  await ensureCatalog();
-  return priceCache[modelId] ?? null;
+  return findModel(modelId)?.context ?? FALLBACK_CONTEXT;
 }
 
 /** Leave room for tools + the response. */
@@ -83,54 +40,55 @@ export function budgetFor(contextLength: number): number {
 }
 
 /**
- * Compact a ModelMessage[] to fit `budget` tokens by dropping the oldest whole
- * turns (a "turn" starts at a user message), keeping system messages and the
- * most recent turns. Whole-turn granularity preserves tool-call/result pairing.
+ * Drop the oldest whole turns (a turn starts at a user message) until the rest
+ * fits. Whole turns keep every tool call next to its result. The latest turn is
+ * always kept.
  */
-export function compactModelMessages(messages: any[], budget: number): any[] {
-  if (!Array.isArray(messages) || messages.length === 0) return messages;
+export function compactModelMessages(
+  messages: any[],
+  budget: number,
+): { messages: any[]; dropped: number } {
+  if (!Array.isArray(messages) || sizeOf(messages) <= budget)
+    return { messages, dropped: 0 };
 
-  const system = messages.filter((m) => m.role === "system");
-  const rest = messages.filter((m) => m.role !== "system");
-
-  const total =
-    system.reduce((a, m) => a + msgTokens(m), 0) +
-    rest.reduce((a, m) => a + msgTokens(m), 0);
-  if (total <= budget) return messages;
-
-  // group rest into turns starting at each user message
   const turns: any[][] = [];
-  let cur: any[] = [];
-  for (const m of rest) {
-    if (m.role === "user" && cur.length) {
-      turns.push(cur);
-      cur = [];
-    }
-    cur.push(m);
+  for (const m of messages) {
+    if (m.role === "user" || turns.length === 0) turns.push([]);
+    turns[turns.length - 1].push(m);
   }
-  if (cur.length) turns.push(cur);
-
-  // keep most-recent turns that fit
-  const sysTokens = system.reduce((a, m) => a + msgTokens(m), 0);
-  let used = sysTokens;
   const kept: any[][] = [];
+  let used = 0;
   for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i].reduce((a, m) => a + msgTokens(m), 0);
-    if (used + t > budget && kept.length > 0) break;
+    const size = sizeOf(turns[i]);
+    if (kept.length > 0 && used + size > budget) break;
     kept.unshift(turns[i]);
-    used += t;
+    used += size;
   }
+  const out = kept.flat();
+  return { messages: out, dropped: messages.length - out.length };
+}
 
-  const compacted = turns.length > kept.length;
-  const note = compacted
-    ? [
-        {
-          role: "system",
-          content:
-            "[Earlier messages in this conversation were compacted to fit the model's context window.]",
-        },
-      ]
-    : [];
+/**
+ * Same, then clear older tool results if one long turn is still too big. The
+ * newest result always stays, since the model is about to use it.
+ */
+export function fitToBudget(
+  messages: any[],
+  budget: number,
+): { messages: any[]; dropped: number } {
+  const { messages: kept, dropped } = compactModelMessages(messages, budget);
+  if (sizeOf(kept) <= budget) return { messages: kept, dropped };
 
-  return [...system, ...note, ...kept.flat()];
+  const out = [...kept];
+  const tools = out.flatMap((m, i) => (m.role === "tool" ? [i] : [])).slice(0, -1);
+  for (const i of tools) {
+    if (sizeOf(out) <= budget) break;
+    out[i] = {
+      ...out[i],
+      content: out[i].content.map((p: any) =>
+        p.type === "tool-result" ? { ...p, output: { type: "text", value: TRIMMED } } : p,
+      ),
+    };
+  }
+  return { messages: out, dropped };
 }

@@ -16,6 +16,12 @@ export function Markdown({ children }: { children: string }) {
           a: ({ ...props }) => (
             <a {...props} target="_blank" rel="noopener noreferrer" />
           ),
+          // never load remote images: a note could hide one that leaks text
+          img: ({ src, alt }) => (
+            <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noopener noreferrer">
+              Image{alt ? `: ${alt}` : ""}
+            </a>
+          ),
           p: ({ children }) => <p>{linkifyChildren(children, idx)}</p>,
           li: ({ children }) => <li>{linkifyChildren(children, idx)}</li>,
           strong: ({ children }) => <strong>{linkifyChildren(children, idx)}</strong>,

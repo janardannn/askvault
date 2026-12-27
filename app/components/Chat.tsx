@@ -4,25 +4,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DirectChatTransport, type UIMessage } from "ai";
 import { createVaultAgent } from "@/lib/agent";
-import { labelFor, providerIconSrc } from "@/lib/models";
+import { AUTO_FREE, labelFor, markRefused, resolveModel } from "@/lib/catalog";
+import { explainError, isPrivacyRefusal, rawError } from "@/lib/errors";
+import { repairHistory } from "@/lib/history";
 import { saveModel } from "@/lib/store";
+import { useCatalog } from "@/lib/use-catalog";
 import { newChatId, saveTurn, type StoredChat, type MetaEvt } from "@/lib/chats";
-import { listNotes, type NoteContent, type SearchHit } from "@/lib/vault-browser";
-import {
-  buildNoteIndex,
-  NoteLink,
-  NoteLinksProvider,
-  type NoteIndex,
-} from "./NoteLinks";
+import { listNotes } from "@/lib/vault-browser";
+import { buildNoteIndex, NoteLinksProvider, type NoteIndex } from "./NoteLinks";
 import { ConstellationField } from "./ConstellationField";
-import { Markdown } from "./Markdown";
+import { Avatar, interleave } from "./Messages";
+import { ModelNotice } from "./ModelNotice";
 import { ModelSwitcher } from "./ModelSwitcher";
 import { HistoryPanel } from "./HistoryPanel";
 import { AboutPanel } from "./AboutPanel";
 import { MigratePanel } from "./MigratePanel";
-import { AgentPanel } from "./AgentPanel";
+import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
 import { ContextRing } from "./ContextRing";
 import { Gem } from "./Gem";
+import type { Secrets } from "@/lib/secrets";
+import { getSettings } from "@/lib/settings";
 import { contextUsage, type CtxUsage } from "@/lib/usage";
 import { getContextLength } from "@/lib/context";
 import {
@@ -38,26 +39,31 @@ const EXAMPLES = [
   "Summarize what I wrote about onboarding",
 ];
 
-const TOOL_META: Record<string, { icon: string; verb: string }> = {
-  "tool-search_vault": { icon: "✦", verb: "Searching" },
-  "tool-list_notes": { icon: "❖", verb: "Listing notes" },
-  "tool-read_note": { icon: "◆", verb: "Reading" },
-};
-
-
 export function Chat(props: {
-  apiKey: string;
+  secrets: Secrets;
+  onSecrets: (s: Secrets) => void;
   model: string;
   handle: FileSystemDirectoryHandle;
   vaultLabel: string;
   onLock: () => void;
   onChangeVault: () => void;
+  onRemoveKey: () => void;
+  onRemoveAll: () => Promise<void>;
 }) {
-  const [model, setModel] = useState(props.model);
+  // the saved choice: a fixed model id, or "Best free"
+  const [pref, setPref] = useState(props.model);
+  const { best, notice } = useCatalog();
+  // a chat keeps the free model it started with unless that model has a problem
+  const [startedWith, setStartedWith] = useState<string | null>(null);
+  const forced = notice && notice.reason !== "better";
+  const model =
+    pref === AUTO_FREE
+      ? ((!forced && startedWith) || best.current || AUTO_FREE)
+      : resolveModel(pref);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [migrateOpen, setMigrateOpen] = useState(false);
-  const [agentOpen, setAgentOpen] = useState(false);
+  const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [agentConfig, setAgentConfig] = useState<AgentConfig>(() => ({
     presets: [],
     custom: "",
@@ -76,7 +82,8 @@ export function Chat(props: {
   }>(() => ({ id: newChatId(), initial: [], events: [] }));
 
   function changeModel(next: string) {
-    setModel(next);
+    setPref(next);
+    setStartedWith(null);
     saveModel(next);
   }
   function updateAgentConfig(next: AgentConfig) {
@@ -84,11 +91,11 @@ export function Chat(props: {
     saveAgentConfig(next);
   }
   function newChat() {
+    setStartedWith(null);
     setActive({ id: newChatId(), initial: [], events: [] });
   }
   function openChat(chat: StoredChat) {
-    setModel(chat.model);
-    saveModel(chat.model);
+    setStartedWith(null);
     setActive({ id: chat.id, initial: chat.messages, events: chat.events ?? [] });
     setHistoryOpen(false);
   }
@@ -130,7 +137,7 @@ export function Chat(props: {
               <path d="M12 8v4l3 2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
-          <ContextRing usage={usage} onClick={() => setAgentOpen(true)} />
+          <ContextRing usage={usage} onClick={() => setSettings("assistant")} />
           <button
             className="icon-btn"
             title="Import / export chats"
@@ -154,7 +161,7 @@ export function Chat(props: {
           </button>
         </div>
         <div className="topbar-right">
-          <ModelSwitcher value={model} onChange={changeModel} />
+          <ModelSwitcher value={pref} onChange={changeModel} />
           <button
             className="vault-pill"
             title={`${props.vaultLabel} · read-only — click to change vault`}
@@ -164,6 +171,24 @@ export function Chat(props: {
             <span className="vault-name">{props.vaultLabel}</span>
             <svg width="11" height="11" viewBox="0 0 24 24" className="chev" aria-hidden>
               <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.5" />
+            </svg>
+          </button>
+          <button
+            className="icon-btn"
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => setSettings("key")}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden>
+              <path
+                d="M4 7h10m4 0h2M4 17h2m4 0h10"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" strokeWidth="2" />
+              <circle cx="8" cy="17" r="2.3" fill="none" stroke="currentColor" strokeWidth="2" />
             </svg>
           </button>
           <button className="ghost-sm" onClick={props.onLock}>
@@ -177,8 +202,11 @@ export function Chat(props: {
         chatId={active.id}
         initialMessages={active.initial}
         initialEvents={active.events}
-        apiKey={props.apiKey}
+        apiKey={props.secrets.openrouter}
         model={model}
+        pref={pref}
+        onChangeModel={changeModel}
+        onStarted={setStartedWith}
         handle={props.handle}
         vaultLabel={props.vaultLabel}
         extra={extra}
@@ -199,12 +227,22 @@ export function Chat(props: {
 
       {aboutOpen && <AboutPanel onClose={() => setAboutOpen(false)} />}
       {migrateOpen && <MigratePanel onClose={() => setMigrateOpen(false)} />}
-      {agentOpen && (
-        <AgentPanel
+      {settings && (
+        <SettingsPanel
+          section={settings}
+          onSection={setSettings}
+          onClose={() => setSettings(null)}
+          secrets={props.secrets}
+          onSecrets={props.onSecrets}
+          modelPref={pref}
+          onModel={changeModel}
+          vaultLabel={props.vaultLabel}
+          onChangeVault={props.onChangeVault}
+          agentConfig={agentConfig}
+          onAgentConfig={updateAgentConfig}
           usage={usage}
-          config={agentConfig}
-          onChange={updateAgentConfig}
-          onClose={() => setAgentOpen(false)}
+          onRemoveKey={props.onRemoveKey}
+          onRemoveAll={props.onRemoveAll}
         />
       )}
     </main>
@@ -217,6 +255,9 @@ function ChatSession({
   initialEvents,
   apiKey,
   model,
+  pref,
+  onChangeModel,
+  onStarted,
   handle,
   vaultLabel,
   extra,
@@ -227,6 +268,9 @@ function ChatSession({
   initialEvents: MetaEvt[];
   apiKey: string;
   model: string;
+  pref: string;
+  onChangeModel: (model: string) => void;
+  onStarted: (model: string) => void;
   handle: FileSystemDirectoryHandle;
   vaultLabel: string;
   extra: string;
@@ -247,7 +291,7 @@ function ChatSession({
   const eventsRef = useRef<MetaEvt[]>(initialEvents);
   eventsRef.current = events;
   // the model under which the last message was actually SENT
-  const lastUsedModelRef = useRef(model);
+  const lastUsedModelRef = useRef(lastModelOf(initialMessages) ?? model);
 
   const onCompact = useCallback(() => {
     setEvents((prev) => {
@@ -257,77 +301,91 @@ function ChatSession({
     });
   }, []);
 
+  const causeRef = useRef<unknown>(null);
   const transport = useMemo(
     () =>
       new DirectChatTransport({
-        agent: createVaultAgent(
+        agent: createVaultAgent({
           apiKey,
-          () => modelRef.current,
-          handle,
+          getModel: () => modelRef.current,
+          root: handle,
           onCompact,
-          () => extraRef.current,
-        ),
+          getExtra: () => extraRef.current,
+          allowTraining: () => getSettings().allowTraining,
+        }),
         // stamp each assistant message with the model + a timestamp
         messageMetadata: () => ({
           model: modelRef.current,
           createdAt: new Date().toISOString(),
         }),
+        // the SDK passes on only a generic message, so keep the real error
+        onError: (err) => {
+          causeRef.current = err;
+          return err instanceof Error ? err.message : String(err);
+        },
       }),
     [apiKey, handle, onCompact],
   );
 
-  const { messages, sendMessage, status, setMessages } = useChat({
-    id: chatId,
-    // stored messages are generic UIMessage[]; useChat infers a tool-specialized
-    // message type from the agent, so cast at this boundary. Sanitize so a
-    // previously-saved empty-parts stub can't poison the first send.
-    messages: sanitizeHistory(initialMessages) as never,
-    transport,
-    onFinish: ({ messages }) =>
+  const persist = useCallback(
+    (msgs: UIMessage[], evts: MetaEvt[]) =>
       saveTurn({
         id: chatId,
-        messages: messages as UIMessage[],
+        messages: msgs,
         model: modelRef.current,
         vaultLabel: vaultRef.current,
-        events: eventsRef.current,
+        events: evts,
       }),
-    onError: (err) => {
-      // the SDK swallows caught errors — log the raw one so the stack is visible
-      console.error("[askvault] send error:", err);
-      // CRITICAL: a failed turn leaves a poisoned message in history (empty
-      // assistant stub or a dangling tool-call). The transport re-validates the
-      // WHOLE history on every send, so that poison makes all future sends throw
-      // client-side (no network call) until a new chat. Strip it so resends work.
-      const cleaned = sanitizeHistory(messagesRef.current as UIMessage[]);
-      messagesRef.current = cleaned;
-      setMessages(cleaned as never);
+    [chatId],
+  );
 
-      const afterId = cleaned[cleaned.length - 1]?.id ?? null;
-      const last = eventsRef.current[eventsRef.current.length - 1];
-      if (last?.kind === "error" && last.afterId === afterId) return; // don't stack
+  const { messages, sendMessage, regenerate, stop, status, setMessages } = useChat({
+    id: chatId,
+    // stored messages are generic UIMessage[]; useChat infers a tool-specialized
+    // message type from the agent, so cast at this boundary
+    messages: repairHistory(initialMessages) as never,
+    transport,
+    onFinish: ({ messages, isError }) => {
+      if (isError) return; // onError has already saved this turn, with its error
+      const clean = repairHistory(messages as UIMessage[]);
+      if (clean !== messages) setMessages(clean as never);
+      void persist(clean, eventsRef.current);
+    },
+    onError: (reported) => {
+      const err = causeRef.current ?? reported;
+      causeRef.current = null;
+      // the SDK swallows caught errors, so log the raw one for the stack
+      console.error("[askvault] send error:", err);
+      const clean = repairHistory(messagesRef.current);
+      messagesRef.current = clean;
+      setMessages(clean as never);
+
+      const failed = modelRef.current;
+      const refusal = isPrivacyRefusal(err);
+      if (refusal && pref === AUTO_FREE) void markRefused(failed);
+
       const next: MetaEvt[] = [
         ...eventsRef.current,
         {
           id: `e${Date.now()}`,
           kind: "error",
-          reason: explainError(err, modelRef.current),
+          reason: explainError(err, failed),
           detail: rawError(err),
-          model: modelRef.current,
-          afterId,
+          model: failed,
+          afterId: clean[clean.length - 1]?.id ?? null,
         },
       ];
+      eventsRef.current = next;
       setEvents(next);
-      // persist the failed turn (cleaned) so the user's message + error aren't lost
-      saveTurn({
-        id: chatId,
-        messages: cleaned,
-        model: modelRef.current,
-        vaultLabel: vaultRef.current,
-        events: next,
-      });
+      void persist(clean, next);
     },
   });
   messagesRef.current = messages;
+
+  // save the question as soon as it is sent, so closing the tab can't lose it
+  useEffect(() => {
+    if (status === "submitted") void persist(repairHistory(messagesRef.current), eventsRef.current);
+  }, [status, persist]);
 
   // live context-usage for the navbar ring. recompute on each message/model
   // change; `ctxReady` bumps once the model catalog resolves so the window size
@@ -393,8 +451,18 @@ function ChatSession({
       ]);
     }
     lastUsedModelRef.current = model;
+    onStarted(model);
     sendMessage({ text, metadata: { createdAt: new Date().toISOString() } } as never);
     setInput("");
+  }
+
+  function retry() {
+    const kept = eventsRef.current.slice(0, -1); // the error being retried
+    eventsRef.current = kept;
+    setEvents(kept);
+    stickRef.current = true;
+    lastUsedModelRef.current = model;
+    void regenerate();
   }
 
   const empty = messages.length === 0;
@@ -430,7 +498,7 @@ function ChatSession({
           </div>
         )}
 
-        {interleave(messages, events)}
+        {interleave(messages, events, busy ? undefined : retry)}
 
         {busy &&
           (() => {
@@ -460,6 +528,8 @@ function ChatSession({
         <div ref={endRef} />
       </section>
 
+      <ModelNotice pref={pref} onChange={onChangeModel} />
+
       <form
         className="composer glass"
         onSubmit={(e) => {
@@ -474,367 +544,29 @@ function ChatSession({
           onChange={(e) => setInput(e.currentTarget.value)}
           autoFocus
         />
-        <button type="submit" className="send" disabled={busy || !input.trim()}>
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
-            <path d="M3 11l18-8-8 18-2-7-8-3z" fill="currentColor" />
-          </svg>
-        </button>
+        {busy ? (
+          <button type="button" className="send" onClick={() => void stop()} title="Stop" aria-label="Stop">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+              <rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor" />
+            </svg>
+          </button>
+        ) : (
+          <button type="submit" className="send" disabled={!input.trim()} title="Send" aria-label="Send">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+              <path d="M3 11l18-8-8 18-2-7-8-3z" fill="currentColor" />
+            </svg>
+          </button>
+        )}
       </form>
     </NoteLinksProvider>
   );
 }
 
-function Avatar() {
-  return (
-    <div className="avatar">
-      <Gem size={18} />
-    </div>
-  );
-}
-
-/**
- * Remove any message with no parts. A failed turn leaves an empty assistant
- * stub (`{ parts: [] }`) ANYWHERE in the history, and validateUIMessages rejects
- * every message with zero parts ("Message must contain at least one part") on
- * EVERY subsequent send — throwing before the network call, until a new chat.
- * So we must drop empty-parts messages (not just trailing ones).
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function sanitizeHistory(msgs: any[]): any[] {
-  const clean = (msgs ?? []).filter(
-    (m) => Array.isArray(m?.parts) && m.parts.length > 0,
-  );
-  return clean.length === (msgs?.length ?? 0) ? msgs : clean;
-}
-
-/** The full raw error (for the "show details" expander — copyable, console-like). */
-function rawError(err: unknown): string {
-  /* eslint-disable @typescript-eslint/no-explicit-any */
-  const e = err as any;
-  if (!e) return "Unknown error";
-  const segs: string[] = [];
-  if (e.name || e.message) segs.push(`${e.name ?? "Error"}: ${e.message ?? ""}`.trim());
-  const body = e.responseBody ?? e.cause?.responseBody ?? e.data;
-  if (body)
-    segs.push(
-      "Response: " + (typeof body === "string" ? body : JSON.stringify(body, null, 2)),
-    );
-  if (e.stack) segs.push(String(e.stack));
-  return segs.join("\n\n") || String(err);
-  /* eslint-enable @typescript-eslint/no-explicit-any */
-}
-
-/** Turn a raw model/transport error into a clean, human reason. */
-function explainError(err: unknown, model: string): string {
-  /* eslint-disable @typescript-eslint/no-explicit-any */
-  const e = err as any;
-  const status: number | undefined =
-    e?.statusCode ?? e?.status ?? e?.cause?.statusCode ?? e?.data?.error?.code;
-  let providerMsg = "";
-  try {
-    const body = e?.responseBody ?? e?.data ?? e?.cause?.responseBody;
-    const parsed = typeof body === "string" ? JSON.parse(body) : body;
-    providerMsg = parsed?.error?.message ?? parsed?.message ?? "";
-  } catch {
-    /* not JSON */
+/** The model that wrote the last answer in a saved chat. */
+function lastModelOf(messages: UIMessage[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const meta = messages[i].metadata as { model?: string } | undefined;
+    if (meta?.model) return meta.model;
   }
-  const isFree = model.endsWith(":free");
-  const raw = `${status ?? ""} ${providerMsg} ${e?.message ?? String(err ?? "")}`.toLowerCase();
-
-  if (status === 401 || /\b401\b|unauthor|invalid api key|no auth|user not found/.test(raw))
-    return `Your OpenRouter key was rejected — it may have been rotated or revoked. Lock and re-enter your current key.`;
-  if (status === 402 || /\b402\b|insufficient|credit|payment|requires more/.test(raw))
-    return `Out of OpenRouter credits for ${model}. Add credits at openrouter.ai/credits${isFree ? "" : " (or pick a free model)"}.`;
-  if (status === 429 || /\b429\b|rate.?limit|too many/.test(raw))
-    return isFree
-      ? `Free models are rate-limited right now — switch to a cheap paid model (e.g. DeepSeek V4 Flash) or wait a bit.`
-      : `Rate-limited by OpenRouter — wait a moment, then retry.`;
-  if (status === 404 || /\b404\b|no endpoints|no allowed providers|not found/.test(raw))
-    return `${model} isn't available right now. Try another model.`;
-  if (/failed to fetch|load failed|network|connection|timeout|cors/.test(raw))
-    return `Couldn't reach OpenRouter — network/CORS issue. Check your connection and try again.`;
-  if (providerMsg) return `${model}: ${providerMsg}`;
-  if (status) return `${model} failed (HTTP ${status}). Try again, or switch models.`;
-  return `Couldn't get a response from ${model}. Try again, or switch models.`;
-  /* eslint-enable @typescript-eslint/no-explicit-any */
-}
-
-/** Short visible clock for a message, e.g. "12:40 AM". */
-function fmtClock(iso?: string): string | undefined {
-  if (!iso) return undefined;
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return undefined;
-  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-/** Render messages with UI-only markers/errors interleaved at their anchor points. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function interleave(messages: any[], events: MetaEvt[]) {
-  const out: React.ReactNode[] = [];
-  const render = (e: MetaEvt) =>
-    e.kind === "error" ? (
-      <ErrorRow key={e.id} reason={e.reason ?? ""} detail={e.detail} />
-    ) : (
-      <MetaEvent key={e.id} evt={e} />
-    );
-  const emit = (evts: MetaEvt[]) => evts.forEach((e) => out.push(render(e)));
-
-  emit(events.filter((e) => e.afterId === null));
-  for (const message of messages) {
-    out.push(
-      message.role === "user" ? (
-        <UserRow key={message.id} message={message} />
-      ) : (
-        <AssistantRow key={message.id} message={message} />
-      ),
-    );
-    emit(events.filter((e) => e.afterId === message.id));
-  }
-  return out;
-}
-
-function MetaEvent({ evt }: { evt: MetaEvt }) {
-  const text =
-    evt.kind === "model"
-      ? `switched to ${evt.label}`
-      : "compacted earlier context to fit the model";
-  return (
-    <div className="meta-event">
-      <span className="meta-line" />
-      <span className="meta-text">✦ {text}</span>
-      <span className="meta-line" />
-    </div>
-  );
-}
-
-function ErrorRow({ reason, detail }: { reason: string; detail?: string }) {
-  const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(detail ?? "");
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    } catch {
-      /* ignore */
-    }
-  }
-  return (
-    <div className="row row-assistant">
-      <Avatar />
-      <div className="msg-body msg-body-error">
-        <div className="msg-meta">
-          <span className="msg-who">askvault</span>
-        </div>
-        <div className="error-line">{reason}</div>
-        {detail && (
-          <div className="error-detail">
-            <button className="error-toggle" onClick={() => setOpen((o) => !o)}>
-              <svg
-                className={`error-chev ${open ? "open" : ""}`}
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                aria-hidden
-              >
-                <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              {open ? "hide details" : "show details"}
-            </button>
-            {open && (
-              <div className="error-raw">
-                <button className="error-copy" onClick={copy} title="Copy raw error">
-                  {copied ? "copied" : "copy"}
-                </button>
-                <pre>{detail}</pre>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Full date + time for the hover tooltip, e.g. "Jun 3, 2026, 12:40 AM". */
-function fmtTime(iso?: string): string | undefined {
-  if (!iso) return undefined;
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return undefined;
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-function UserRow({ message }: { message: any }) {
-  const text = message.parts
-    .map((p: any) => (p.type === "text" ? p.text : ""))
-    .join("");
-  const iso = message.metadata?.createdAt;
-  return (
-    <div className="row row-user">
-      <div className="u-wrap">
-        <div className="bubble-user">{text}</div>
-        {fmtClock(iso) && (
-          <time className="msg-time" data-full={fmtTime(iso)}>
-            {fmtClock(iso)}
-          </time>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function AssistantRow({ message }: { message: any }) {
-  const [copied, setCopied] = useState(false);
-  const text = message.parts
-    .filter((p: any) => p.type === "text")
-    .map((p: any) => p.text)
-    .join("\n\n")
-    .trim();
-  const hasContent =
-    text.length > 0 ||
-    message.parts.some(
-      (p: any) => typeof p.type === "string" && p.type.startsWith("tool-"),
-    );
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    } catch {
-      /* ignore */
-    }
-  }
-
-  // an errored turn can leave an empty assistant stub (just the model badge) — skip it
-  if (!hasContent) return null;
-
-  return (
-    <div className="row row-assistant">
-      <Avatar />
-      <div className="msg-body">
-        <div className="msg-meta">
-          <span className="msg-who">askvault</span>
-          {message.metadata?.model &&
-            (() => {
-              const icon = providerIconSrc(message.metadata.model);
-              return (
-                <span className="msg-model" title={message.metadata.model}>
-                  {icon ? (
-                    <span
-                      className="msg-model-logo"
-                      style={{
-                        WebkitMaskImage: `url(${icon})`,
-                        maskImage: `url(${icon})`,
-                      }}
-                    />
-                  ) : (
-                    <span className="msg-model-dot" />
-                  )}
-                  {labelFor(message.metadata.model)}
-                </span>
-              );
-            })()}
-          {fmtClock(message.metadata?.createdAt) && (
-            <time className="msg-time" data-full={fmtTime(message.metadata.createdAt)}>
-              {fmtClock(message.metadata.createdAt)}
-            </time>
-          )}
-          {text && (
-            <button className="copy-btn" onClick={copy} title="Copy">
-              {copied ? "copied" : "copy"}
-            </button>
-          )}
-        </div>
-        {message.parts.map((part: any, i: number) => {
-          if (part.type === "text" && part.text) {
-            return <Markdown key={i}>{part.text}</Markdown>;
-          }
-          if (typeof part.type === "string" && part.type.startsWith("tool-")) {
-            return <ToolPart key={i} part={part} />;
-          }
-          return null;
-        })}
-      </div>
-    </div>
-  );
-}
-
-function ToolPart({ part }: { part: any }) {
-  const meta = TOOL_META[part.type] ?? { icon: "◆", verb: part.type };
-  const running =
-    part.state === "input-streaming" || part.state === "input-available";
-  const query = part.input?.query as string | undefined;
-  const notePath = part.input?.path as string | undefined;
-
-  return (
-    <div className="tool">
-      <div className={`tool-head ${running ? "running" : ""}`}>
-        <span className="tool-icon">{meta.icon}</span>
-        <span>
-          {meta.verb}
-          {query ? (
-            ` “${query}”`
-          ) : notePath ? (
-            <>
-              {" "}
-              <NoteLink path={notePath} />
-            </>
-          ) : (
-            ""
-          )}
-          {running ? "…" : ""}
-        </span>
-      </div>
-
-      {part.state === "output-available" &&
-        part.type === "tool-search_vault" && (
-          <SearchResults hits={part.output as SearchHit[]} />
-        )}
-      {part.state === "output-available" && part.type === "tool-list_notes" && (
-        <div className="tool-note">
-          {(part.output as string[]).length} notes in the vault
-        </div>
-      )}
-      {part.state === "output-available" && part.type === "tool-read_note" && (
-        <div className="tool-note">
-          read <NoteLink path={(part.output as NoteContent).path} />
-          {(part.output as NoteContent).truncated ? " · truncated" : ""}
-        </div>
-      )}
-      {part.state === "output-error" && (
-        <div className="tool-note err">couldn’t complete: {part.errorText}</div>
-      )}
-    </div>
-  );
-}
-
-function SearchResults({ hits }: { hits: SearchHit[] }) {
-  if (!hits?.length) return <div className="tool-note">no matches found</div>;
-  return (
-    <div className="hits stagger">
-      {hits.map((hit, i) => (
-        <div
-          key={hit.path}
-          className="hit"
-          style={{ "--i": i } as React.CSSProperties}
-        >
-          <div className="hit-path">
-            <span className="file-ico">◆</span>
-            <NoteLink path={hit.path} />
-          </div>
-          {hit.matches[0] && (
-            <pre className="hit-snippet">{hit.matches[0].text}</pre>
-          )}
-        </div>
-      ))}
-    </div>
-  );
+  return null;
 }

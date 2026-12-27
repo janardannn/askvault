@@ -8,7 +8,7 @@ import {
   setChatPinned,
   type StoredChat,
 } from "@/lib/chats";
-import { labelFor } from "@/lib/models";
+import { labelFor } from "@/lib/catalog";
 
 /** Relative time, then exact date+time once it's older than a day. */
 function relTime(ts: number): string {
@@ -42,6 +42,7 @@ export function HistoryPanel({
   const [chats, setChats] = useState<StoredChat[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   useEffect(() => {
     listChats().then(setChats);
@@ -54,6 +55,8 @@ export function HistoryPanel({
 
   async function remove(e: React.MouseEvent, id: string) {
     e.stopPropagation();
+    if (confirmId !== id) return setConfirmId(id); // ask once before deleting
+    setConfirmId(null);
     await deleteChat(id);
     setChats((c) => (c ?? []).filter((x) => x.id !== id));
   }
@@ -164,7 +167,13 @@ export function HistoryPanel({
                     <path d="M4 20h4l10-10-4-4L4 16v4zM14 6l4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
-                <button className="hi-act hi-del" title="Delete" onClick={(e) => remove(e, chat.id)}>
+                <button
+                  className={`hi-act hi-del ${confirmId === chat.id ? "confirm" : ""}`}
+                  title={confirmId === chat.id ? "Click again to delete for good" : "Delete"}
+                  onClick={(e) => remove(e, chat.id)}
+                  onBlur={() => setConfirmId(null)}
+                >
+                  {confirmId === chat.id && <span>Delete?</span>}
                   <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden>
                     <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>

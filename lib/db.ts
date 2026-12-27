@@ -1,6 +1,6 @@
 /** Single IndexedDB connection for the app (handles + chats stores). */
 
-const DB_NAME = "askvault";
+export const DB_NAME = "askvault";
 const DB_VERSION = 2;
 
 export const HANDLES_STORE = "handles";
