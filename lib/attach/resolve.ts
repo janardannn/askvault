@@ -5,9 +5,10 @@ import type { NoteIndex } from "@/app/lib/note-index";
 import { seenIn } from "@/app/lib/seen-text";
 import type { Report } from "../analysis/types";
 import type { StoredChat } from "../chats";
-import { countTokens } from "../engine/parse";
+import { countTokens, fitting } from "../engine/parse";
 import type { Engine, MessageMeta } from "../engine/protocol";
 import { namesFolder } from "../history";
+import { reportsIn, withReports } from "../thorough";
 import { isLeftOut } from "../vault-browser";
 import type { VaultFiles } from "../vault-files";
 import { isPdf, readPdf, readTextFile } from "./documents";
@@ -124,8 +125,8 @@ async function wholesOf(link: Link, from: ReadFrom, signal?: AbortSignal): Promi
     case "chat": {
       const chat = await from.getChat(link.id);
       if (!chat) throw new Error(`The chat "${link.title}" is gone. It was deleted, here or on another device.`);
-      const whole = transcript(chat);
-      return [{ ...whole, piece: placed(whole.piece as AttachedRecord, isChatHere(chat, from.vaultId), from) }];
+      const { elsewhere, ...whole } = await transcript(chat, from);
+      return [{ ...whole, piece: placed(whole.piece as AttachedRecord, !elsewhere && isChatHere(chat, from.vaultId), from) }];
     }
     case "report": {
       const report = await from.getReport(link.id);
@@ -170,18 +171,24 @@ function refuseLeftOut({ kind, title, text, paths = [] }: AttachedRecord, leftOu
     throw new Error(`The ${kind} "${title}" is about notes in a folder you have left out, so it can't be sent.`);
 }
 
-/** What was asked and answered, without what the tools returned. */
-function transcript(chat: StoredChat): Whole {
+/** What was asked and answered, reports included, without what the tools returned. */
+async function transcript(chat: StoredChat, from: ReadFrom): Promise<Whole & { elsewhere: boolean }> {
   // imports weren't always checked
-  const messages = chat.messages.filter((m) => m?.parts?.every?.((p) => typeof p?.type === "string"));
+  const sound = chat.messages.filter((m) => m?.parts?.every?.((p) => typeof p?.type === "string"));
+  const reports = new Map(await Promise.all(reportsIn(sound).map(async (id) => [id, await from.getReport(id)] as const)));
+  const messages = withReports(sound, (id) => reports.get(id), { vaultId: from.vaultId ?? "", room: Infinity });
   const turns = messages.flatMap((m) => {
     const said = m.parts.flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : [])).join("\n\n");
     return said && m.role !== "system" ? [`${m.role === "user" ? "Question" : "Answer"}: ${said}`] : [];
   });
   if (!turns.length) throw new Error(`There is nothing in the chat "${chat.title}" yet.`);
   const text = turns.join("\n\n");
-  const paths = [...new Set(messages.flatMap((m) => seenIn(m).paths))].filter((path) => text.includes(path));
-  return { piece: record("chat", chat, text, paths), turns };
+  // a report doesn't name every note it quotes, and says itself which those are
+  const quoted = new Set(messages.filter((m, i) => m !== sound[i]).flatMap((m) => seenIn(m).paths));
+  const paths = [...new Set(messages.flatMap((m) => seenIn(m).paths))].filter((path) => quoted.has(path) || text.includes(path));
+  // a report can be from another vault than its question
+  const elsewhere = messages.some((m) => m.parts.some((p) => p.type === "text" && p.providerMetadata?.askvault?.elsewhere));
+  return { piece: record("chat", chat, text, paths), turns, elsewhere };
 }
 
 type Once = <T>(work: () => Promise<T>) => Promise<T>;
@@ -309,14 +316,7 @@ function newestOf(turns: string[], room: number): string {
 
 /** As much as fits, up to the end of a line, or of a word when the line is very long. */
 function startOf(text: string, room: number): string {
-  // a token is at most four characters
-  let end = Math.min(text.length, room * 4);
-  if (countTokens(text.slice(0, end)) > room)
-    for (let low = 0; low < end; ) {
-      const middle = Math.ceil((low + end) / 2);
-      if (countTokens(text.slice(0, middle)) <= room) low = middle;
-      else end = middle - 1;
-    }
+  const end = fitting(text, room);
   if (end === text.length) return text;
   const start = text.slice(0, end + 1);
   const at = [start.lastIndexOf("\n"), start.lastIndexOf(" ")].find((i) => i > end / 4);

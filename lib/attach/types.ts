@@ -130,6 +130,10 @@ export interface QuestionMeta {
   filters?: Filters;
   only?: boolean;
   format?: AnswerFormat;
+  /** Asked in Thorough, so the next message holds the plan or the report. */
+  thorough?: boolean;
+  /** What was linked to a thorough question. Other questions keep the pieces themselves. */
+  links?: Linked[];
   /** Whose notes are attached. */
   vaultId?: string;
 }

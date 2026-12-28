@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { Scope } from "./analysis/types";
 import type { AnswerFormat, Link, Linked } from "./attach/types";
 import type { Filters } from "./engine/protocol";
 
@@ -19,17 +18,22 @@ export interface NoteTarget {
 /** What any part of the workspace can ask the rest to do. */
 export interface Actions {
   newChat: () => void;
-  newAnalysis: () => void;
+  /** Switches the message box to Thorough. */
+  goThorough: () => void;
   openChat: (id: string) => void;
+  /** Opens the chat a report belongs to, at the report. */
   openReport: (id: string) => void;
+  /** Shows a report over the whole window, or the chat again. */
+  readWide: (report: string | null) => void;
+  /** Opens the list of notes for the plan in this message, in the side panel. */
+  chooseNotes: (message: string | null) => void;
   openNote: (note: NoteTarget) => void;
   /** Puts the text in the message box, ready to edit and send. */
   draft: (text: string, opts?: { mode?: Mode; filters?: Filters; links?: Linked[] }) => void;
   /** Adds links to the message box, and leaves what is typed there. */
   attach: (...links: Link[]) => void;
   /** Puts an earlier question back in the message box. Sending it replaces that question and everything after it. */
-  edit: (question: { id: string; text: string; links: Linked[]; only?: boolean; format?: AnswerFormat; filters: Filters }) => void;
-  review: (question: string, scope: Scope) => void;
+  edit: (question: { id: string; text: string; links: Linked[]; only?: boolean; format?: AnswerFormat; filters: Filters; mode?: Mode }) => void;
   setFilters: (filters: Filters) => void;
   toggleTag: (tag: string) => void;
   openSettings: (section: SettingsSection) => void;

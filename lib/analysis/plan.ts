@@ -4,6 +4,7 @@ import { AUTO_FREE, ensureCatalog, findModel } from "../catalog";
 import { fold, folderOf } from "../engine/filters";
 import type { Engine, Filters } from "../engine/protocol";
 import { explainError } from "../errors";
+import { isLeftOut } from "../vault-browser";
 import { condense, sizeOf, type Piece } from "./condense";
 import { checkFolder } from "./folder";
 import type { PlannedNote, RunPlan, Scope } from "./types";
@@ -153,17 +154,17 @@ export async function findNotes(engine: Engine, question: string, scope: Scope, 
   return { notes, maybe, unlisted: unopened.filter(belongs).map(unlisted), unsure: unopened.filter((p) => !belongs(p)) };
 }
 
-export async function planRun(engine: Engine, question: string, scope: Scope, model: string): Promise<RunPlan> {
+export async function planRun(engine: Engine, question: string, scope: Scope, model: string, leftOut: string[] = []): Promise<RunPlan> {
   await ensureCatalog();
   if (model === AUTO_FREE) throw new Error(explainError(null, model));
   const unchecked = await checkFolder(engine);
   const found = await findNotes(engine, question, scope);
-  const notes = [...found.notes, ...found.unlisted];
+  const notes = [...found.notes, ...found.unlisted].filter((n) => !isLeftOut(n.path, leftOut));
   return {
     question,
     scope,
     notes,
-    maybe: found.maybe,
+    maybe: found.maybe.filter((n) => !isLeftOut(n.path, leftOut)),
     unsure: found.unsure,
     unchecked,
     model,

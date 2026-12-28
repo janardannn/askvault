@@ -549,18 +549,18 @@ test("what is typed and linked survives switching, and Thorough reads the linked
   await link("Decisions in [[harbour app", "Harbour app");
   await link("and #sleep and @boat", "Boat.jpg");
   await press("Thorough", composer());
-  const scope = () => composer().querySelector<HTMLInputElement>(".composer-scope input:checked")!.closest("label")!.textContent;
   await until(() => $(".composer-scope"));
   expect(box().value).toBe("Decisions in [[Harbour app]] and #sleep and @Boat.jpg ");
   expect(chips()).toEqual(["Harbour app", "#sleep", "Boat.jpg"]);
-  expect(scope()).toBe("Notes I linked");
   expect(composer().textContent).toContain("pictures, files, chats and reports you linked aren’t used");
   await press("Ask", composer());
   await until(() => !$(".composer-scope"));
   expect(chips()).toHaveLength(3);
   await press("Thorough", composer());
   await until(() => $(".composer-scope"));
-  await press("Review notes", composer());
+  await press("Find the notes to read", composer());
+  await until(() => $(".plan-title")?.textContent === "10 notes you linked");
+  await press("Choose notes");
   await until(() => $(".plan-list li"));
   const paths = $$(".plan-list li input").map((i) => i.getAttribute("aria-label"));
   expect(paths).toContain(`Read ${HARBOUR}`);
@@ -569,12 +569,12 @@ test("what is typed and linked survives switching, and Thorough reads the linked
   expect(analysis.started).toHaveLength(0);
 });
 
-test("links without any notes in them can't be reviewed", async () => {
+test("links without any notes in them can't be read in Thorough", async () => {
   await open();
   await link("What happened @today", "Today");
   await press("Thorough", composer());
   await until(() => $(".composer-scope"));
-  await press("Review notes", composer());
+  await press("Find the notes to read", composer());
   await until(() => problems()[0]?.startsWith("What you linked has no notes in it."));
-  expect($(".plan-list")).toBeNull();
+  expect($(".thorough-answer")).toBeNull();
 });

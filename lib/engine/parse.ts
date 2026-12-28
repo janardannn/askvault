@@ -51,6 +51,19 @@ export function countTokens(text: string): number {
   return Math.ceil((text.length - wide) / 4 + wide);
 }
 
+/** How many characters from the start of a text fit into this many tokens. */
+export function fitting(text: string, room: number): number {
+  // a token is at most four characters
+  let end = Math.min(text.length, room * 4);
+  if (countTokens(text.slice(0, end)) > room)
+    for (let low = 0; low < end; ) {
+      const middle = Math.ceil((low + end) / 2);
+      if (countTokens(text.slice(0, middle)) <= room) low = middle;
+      else end = middle - 1;
+    }
+  return end;
+}
+
 /** Stored text uses plain line ends, so line numbers match any editor. */
 export function cleanText(raw: string): string {
   return raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").normalize("NFC");

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { hasFilters } from "@/app/lib/filters";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { coversNotes, linkName, type Choice, type Sign } from "@/app/lib/link-menu";
 import { filesIn, linksFromFiles } from "@/lib/attach/dropped";
 import { keyOf, notesFor, tokenFor, tokensIn } from "@/lib/attach/links";
+import type { Scope } from "@/lib/analysis/types";
 import type { AnswerFormat, Attached, Linked, Outgoing } from "@/lib/attach/types";
 import { findModel, labelFor } from "@/lib/catalog";
 import type { Filters } from "@/lib/engine/protocol";
@@ -28,8 +28,6 @@ import { useNoteIndex } from "./NoteLinks";
 import { SendSize } from "./SendPreview";
 import { TokenLayer } from "./TokenLayer";
 import { addLinks, linksNow, useQuestion, type Unsent } from "./use-question";
-
-export type ScopeKind = "relevant" | "filters" | "linked";
 
 /** What became of a question whose links are read first: that goes on, or it ended without sending while another chat was in front. */
 export type Sending = "reading" | "failed" | null;
@@ -66,8 +64,9 @@ export function Composer({
   onUnsent,
   onSending,
   onSend,
-  onReview,
+  onThorough,
   onStop,
+  calm = false,
 }: {
   mode: Mode;
   onMode: (m: Mode) => void;
@@ -88,9 +87,11 @@ export function Composer({
   onUnsent?: (now: Unsent | null) => void;
   onSending?: (now: Sending) => void;
   onSend: (question: Outgoing) => void;
-  /** `paths` are the linked notes, for the scope "linked". */
-  onReview: (text: string, scope: ScopeKind, paths: string[]) => void;
+  /** A question for Thorough. Nothing is read before the person has seen the notes and the price. */
+  onThorough: (question: { text: string; scope: Scope; links?: Linked[]; replaces?: string }) => void;
   onStop: () => void;
+  /** Drawn anew without the person having asked for it, so the caret isn't taken from anywhere else. */
+  calm?: boolean;
 }) {
   const { engine } = useWorkspace();
   const { facets } = useVault();
@@ -102,7 +103,7 @@ export function Composer({
   const thorough = mode === "thorough";
 
   const { question, links, change, clear, back } = useQuestion({
-    draft, idx, facets, filters, unsent, onUnsent,
+    draft, idx, facets, filters, mode, active, unsent, onUnsent,
     onDraft: (d) => {
       cancel();
       setRefused([]);
@@ -112,13 +113,17 @@ export function Composer({
       if (d.text !== undefined) requestAnimationFrame(() => el?.setSelectionRange(el.value.length, el.value.length));
     },
   });
+  useLayoutEffect(() => {
+    if (!calm || !document.activeElement || document.activeElement === document.body) box.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it appears
+  }, []);
   const { text, only, prompt, format, replaces } = question;
   const linked = useLinked(thorough ? NONE : links, model);
 
   // ---- what is said under the box, and while sending
   const [problem, setProblem] = useState<string | null>(null);
   const [refused, setRefused] = useState<string[]>([]); // about files that can't be used
-  const [reads, setReads] = useState<"send" | "review" | null>(null); // what the links are being read for
+  const [reads, setReads] = useState<"send" | "plan" | null>(null); // what the links are being read for
   const reading = reads !== null;
   const run = useRef(0); // changes when what is being read isn't wanted any more
   const latest = useRef({ busy, active });
@@ -141,7 +146,7 @@ export function Composer({
     if (!latest.current.active) setMissed(true);
   }
   /** Reads what is linked, unless it is stopped meanwhile. Problems are shown, and everything stays in the box. */
-  async function read<T>(what: "send" | "review", work: () => Promise<T>, then: (result: T) => void) {
+  async function read<T>(what: "send" | "plan", work: () => Promise<T>, then: (result: T) => void) {
     const mine = ++run.current;
     setReads(what);
     setProblem(null);
@@ -262,13 +267,13 @@ export function Composer({
   // ---- sending
   function submit({ withoutPictures = false } = {}) {
     const value = text.trim();
-    if (!value || reading || (busy && !thorough)) return;
+    if (!value || reading || busy) return;
     menu.close();
     if (blanks.length) {
       select(box.current!, blanks[0]);
       return setProblem(`Fill in “${blanks[0].name}” first, or delete it.`);
     }
-    if (thorough) return review(value);
+    if (thorough) return plan(value);
     const send = (attached?: Attached[]) => {
       if (latest.current.busy) return;
       onSend({
@@ -278,9 +283,7 @@ export function Composer({
         ...(format && { format }),
         ...(replaces && { replaces }),
       });
-      clear();
-      setProblem(null);
-      setRefused([]);
+      empty();
     };
     if (!links.length) return send();
     void read("send", linked.prepare, (attached) => {
@@ -291,20 +294,28 @@ export function Composer({
     });
   }
 
-  // ---- Thorough mode
-  const [choice, setChoice] = useState<{ scope: ScopeKind; withNotes: boolean } | null>(null);
-  const withNotes = links.some((l) => coversNotes(l.link));
-  // linking the first note, or removing the last, starts from the usual choice again
-  const scope = choice?.withNotes === withNotes ? choice.scope : withNotes ? "linked" : "relevant";
+  function empty() {
+    clear();
+    setProblem(null);
+    setRefused([]);
+  }
 
-  function review(value: string) {
-    if (scope !== "linked") return onReview(value, scope, []); // the text stays, in case they come back
+  // ---- Thorough mode
+  /** Reads the notes that were linked, or else the ones that look relevant. The list in the side panel has every other choice. */
+  function plan(value: string) {
+    const ask = (scope: Scope, notes?: Linked[]) => {
+      if (latest.current.busy) return;
+      onThorough({ text: value, scope, ...(notes && { links: notes }), ...(replaces && { replaces }) });
+      empty();
+    };
+    const notes = links.filter((l) => coversNotes(l.link));
+    if (!notes.length) return ask({ kind: "relevant", filters });
     void read(
-      "review",
-      () => notesFor(links, engine, idx),
+      "plan",
+      () => notesFor(notes, engine, idx),
       (paths) => {
-        if (paths.length) onReview(value, "linked", paths);
-        else setProblem("What you linked has no notes in it. Link something else, or choose other notes to read.");
+        if (paths.length) ask({ kind: "notes", paths }, notes);
+        else setProblem("What you linked has no notes in it. Link something else, or remove it.");
       },
     );
   }
@@ -343,7 +354,7 @@ export function Composer({
   return (
     <form
       className={`composer ${thorough ? "thorough" : ""} ${dropping ? "dropping" : ""}`}
-      aria-label={thorough ? "New analysis" : "Message"}
+      aria-label={thorough ? "Message in Thorough" : "Message"}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -353,7 +364,7 @@ export function Composer({
       {replaces && (
         <div className="composer-editing">
           <Icon name="pencil" size={14} />
-          <span>{thorough ? "From an earlier question. This makes a new report, and your chat stays as it is." : "Editing an earlier question. Sending it replaces everything after it."}</span>
+          <span>Editing an earlier question. Sending it replaces everything after it.</span>
           <button
             type="button"
             className="text-btn"
@@ -361,7 +372,10 @@ export function Composer({
               cancel();
               setProblem(null);
               const was = back();
-              if (was) onFilters(was);
+              if (was) {
+                onFilters(was.filters);
+                onMode(was.mode);
+              }
               box.current?.focus();
             }}
           >
@@ -385,7 +399,6 @@ export function Composer({
           ref={box}
           value={text}
           rows={1}
-          autoFocus
           readOnly={reading}
           role="combobox"
           aria-expanded={!!menu.menu}
@@ -444,17 +457,7 @@ export function Composer({
       )}
       {thorough && (
         <div className="composer-scope">
-          <Segmented
-            label="Notes to read"
-            value={scope}
-            onChange={(s) => setChoice({ scope: s, withNotes })}
-            options={[
-              ...(withNotes ? [{ id: "linked" as const, label: "Notes I linked", hint: "Every note you linked, and every note in the folders, tags and dates you linked" }] : []),
-              { id: "relevant", label: "Notes that look relevant", hint: "Notes that are about your question. You see the list first" },
-              { id: "filters", label: hasFilters(filters) ? "All notes in the filter" : "All notes", hint: "Every note, limited only by the filters above" },
-            ]}
-          />
-          <span className="composer-note">You’ll see the notes and the cost before anything is sent.</span>
+          <span className="composer-note">Reads every chosen note in full. You see the notes and the cost before anything is sent.</span>
           {unused && <span className="composer-note">Thorough reads notes only, so the pictures, files, chats and reports you linked aren’t used.</span>}
         </div>
       )}
@@ -511,17 +514,10 @@ export function Composer({
             </button>
           )
         )}
-        {thorough ? (
-          <button type="submit" className="primary-sm send-wide" disabled={!text.trim() || reading}>
-            Review notes
+        {!busy && !reading && (
+          <button type="submit" className="send" disabled={!text.trim()} aria-label={thorough ? "Find the notes to read" : "Send"} title={thorough ? "Find the notes to read" : "Send"}>
+            <Icon name="send" size={18} />
           </button>
-        ) : (
-          !busy &&
-          !reading && (
-            <button type="submit" className="send" disabled={!text.trim()} aria-label="Send" title="Send">
-              <Icon name="send" size={18} />
-            </button>
-          )
         )}
       </div>
       {dropping && (

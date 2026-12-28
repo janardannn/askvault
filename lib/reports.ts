@@ -1,7 +1,8 @@
 /** Finished and unfinished analysis reports, kept beside chats in IndexedDB. */
 
 import type { Report } from "./analysis/types";
-import { announceChange, deleteItem, nextEdit, putItem, REPORTS_STORE, transact } from "./db";
+import { announceChange, deleteItem, DELETIONS_STORE, nextEdit, putItem, REPORTS_STORE, transact, type Deletion } from "./db";
+import { toRecord } from "./storage/records";
 
 /** Newest first. */
 export async function listReports(): Promise<Report[]> {
@@ -52,4 +53,30 @@ export async function updateReport(
   });
   if (changed) announceChange();
   return result;
+}
+
+/** Adds reports from an export file, merging by id. The newer of two versions stays, and so does one that is being written. */
+export async function importReports(list: unknown): Promise<{ added: number; damaged: number }> {
+  if (!Array.isArray(list)) throw new Error("There are no reports in this file.");
+  const sound = list.filter((r) => toRecord("report", (r as Partial<Report> | null)?.id ?? "", r)) as Report[];
+  let added = 0;
+  await transact([REPORTS_STORE, DELETIONS_STORE], "readwrite", (tx) => {
+    const reports = tx.objectStore(REPORTS_STORE);
+    const deletions = tx.objectStore(DELETIONS_STORE);
+    for (const report of sound) {
+      const now: IDBRequest<Report | undefined> = reports.get(report.id);
+      const gone: IDBRequest<Deletion | undefined> = deletions.get(["report", report.id]);
+      // requests finish in order, so both are known by now
+      gone.onsuccess = () => {
+        if (now.result && (now.result.state === "running" || now.result.updatedAt >= report.updatedAt)) return;
+        // importing a report that was deleted since is a request to have it back
+        const isBack = gone.result && gone.result.at >= report.updatedAt;
+        reports.put(isBack ? { ...report, updatedAt: nextEdit(gone.result!.at) } : report);
+        if (gone.result) deletions.delete(["report", report.id]);
+        added++;
+      };
+    }
+  });
+  if (added) announceChange();
+  return { added, damaged: list.length - sound.length };
 }

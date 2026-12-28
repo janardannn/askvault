@@ -1,9 +1,11 @@
 /** What the assistant can say about the app, its model and the chat. */
+import type { UIMessage } from "ai";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { aboutChat, chosenBy, introduce, type AboutSource } from "@/lib/about-app";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { freeModel, sse, stubOpenRouter } from "./helpers";
+import { report } from "./storage-samples";
 
 const STEADY = "maker/steady";
 beforeEach(async () => {
@@ -68,4 +70,14 @@ test("folders that were left out are counted, never named", () => {
   const about = aboutChat(source({ settings: { ...DEFAULT_SETTINGS, excluded: { v: ["Private/Therapy"] } } }));
   expect(about.notes.foldersLeftOut).toBe(1);
   expect(JSON.stringify(about)).not.toContain("Therapy");
+});
+
+test("a report counts with its model and its cost, and its tokens aren't said to be none", () => {
+  const messages = [{ id: "a", role: "assistant" as const, parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, report: "r1" } }] }] as unknown as UIMessage[];
+  const about = aboutChat(source({ model: STEADY, messages, findReport: () => report({ id: "r1", model: "a/reader", cost: 0.31 }) }));
+  expect(about.thisChat).toMatchObject({ answersSoFar: 0, reportsSoFar: 1, costInDollars: 0.31 });
+  expect(about.thisChat).toHaveProperty("tokensOfReports");
+  expect(about.model.alsoAnsweredHere).toHaveLength(1);
+  expect(about.whatIsSent.what).toContain("In Thorough, every note the user agreed to, in full");
+  expect(aboutChat(source({ messages, findReport: () => null })).thisChat.costInDollars).toBe("unknown");
 });

@@ -3,20 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cleanFilters } from "@/app/lib/filters";
 import { buildNoteIndex } from "@/app/lib/note-index";
-import type { Scope } from "@/lib/analysis/types";
 import { keyOf } from "@/lib/attach/links";
 import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
-import { getChat, setChatEffort, setChatModel } from "@/lib/chats";
+import { getChat, newChatId, setChatEffort, setChatModel, type StoredChat } from "@/lib/chats";
 import type { Secrets } from "@/lib/secrets";
 import type { EffortChoice } from "@/lib/effort";
+import { chatFor, onlyIn, reportsIn } from "@/lib/thorough";
 import { saveSettings, useSettings } from "@/lib/settings";
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useCatalog } from "@/lib/use-catalog";
-import { LIMITS, useLayout, useMedia } from "@/lib/use-layout";
+import { useLayout, useLimits, useMedia } from "@/lib/use-layout";
 import { useLibrary } from "@/lib/use-library";
+import { useReportNews } from "@/lib/use-report-news";
 import { useSessions } from "@/lib/use-sessions";
+import { ThoroughContext } from "@/lib/use-thorough";
 import { useVaultView, VaultContext } from "@/lib/use-vault";
 import { WorkspaceContext } from "@/lib/use-workspace";
 import type { Workspace } from "@/lib/workspace";
@@ -26,9 +28,6 @@ import type { Draft } from "../chat/Composer";
 import { NoteIndexContext } from "../chat/NoteLinks";
 import { ConstellationField } from "../ConstellationField";
 import { SettingsPanel } from "../settings/SettingsPanel";
-import { ReportView } from "../thorough/ReportView";
-import { ReviewView } from "../thorough/ReviewView";
-import { Empty, Loading } from "../ui/controls";
 import { Dialog } from "../ui/Dialog";
 import { Broken, ErrorBoundary } from "../ui/ErrorBoundary";
 import { Resizer } from "../ui/Resizer";
@@ -39,11 +38,10 @@ import { EngineNotice } from "./EngineNotice";
 import { LeftOutNotice } from "./LeftOutNotice";
 import { LiveRegion } from "./LiveRegion";
 import { NotSentNotice } from "./NotSentNotice";
+import { ReportNotice } from "./ReportNotice";
 import { SidePanel, type PanelTab } from "./SidePanel";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
-
-type View = { kind: "chat" } | { kind: "report"; id: string } | { kind: "review"; question: string; scope: Scope };
 
 /** The chats this is true for. The same set for as long as they are the same. */
 function useIds(infos: Record<string, ChatInfo>, is: (info: ChatInfo) => boolean): ReadonlySet<string> {
@@ -88,6 +86,7 @@ export function Shell(props: ShellProps) {
   const busy = useIds(infos, (i) => i.busy);
   const { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort } = useSessions(useIds(infos, (i) => i.busy || i.sending !== null));
   const drafts = useRef(new Map<string, KeptDraft>()).current;
+  const made = useRef(new Map<string, string>()).current; // the chats made for reports without one
   const { filters, pref: own, effort: ownEffort } = sessions.find((s) => s.id === active)!;
   const { effort: sharedEffort } = useSettings();
   const chatPref = own ?? pref;
@@ -95,30 +94,44 @@ export function Shell(props: ShellProps) {
   const info = infos[active] ?? emptyInfo(model);
   const library = useLibrary(workspace, (chat, said) => {
     const shown = infos[chat.id];
-    if (shown && said && !shown.busy && shown.sending !== "reading" && shown.lastId !== (chat.messages.at(-1)?.id ?? null)) reload(chat);
-    else if (shown) follow(chat);
+    if (!shown) return;
+    const last = chat.messages.at(-1);
+    if (said && !(last && shown.ids.includes(last.id)) && !shown.busy && shown.sending !== "reading") load(chat);
+    else follow(chat); // with the readings that were started elsewhere, which must not be started here again
   });
+  /** Draws an open chat anew from what is stored. */
+  const load = (chat: StoredChat) => {
+    if (chat.id === active) setGoTo(null); // or it would go back to a report that was opened before
+    reload(chat);
+  };
   const { chats, reports, saved } = library;
-  const onSaved = useCallback(() => void saved(), [saved]);
+  const onSaved = useCallback((own?: string) => void saved(own), [saved]);
 
   /** Changes the chat in front alone. The model for all chats isn't a choice of its own, so choosing it means following it. */
   const chooseForChat = (id: string) => {
     const next = id === pref ? null : id;
     setPref(next);
-    void setChatModel(active, next).then(saved);
+    void setChatModel(active, next).then(() => saved());
   };
 
   const chooseEffort = (next: EffortChoice | null) => {
     setEffort(next);
-    void setChatEffort(active, next).then(saved);
+    void setChatEffort(active, next).then(() => saved());
   };
 
   // ---- what is shown
-  const [view, setView] = useState<View>({ kind: "chat" });
   const [mode, setMode] = useState<Mode>("ask");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<NoteTarget | null>(null);
-  const [tab, setTab] = useState<PanelTab>("sources");
+  const [chosenTab, setTab] = useState<PanelTab>("sources");
+  const [toChoose, setToChoose] = useState<string | null>(null);
+  const choosing = toChoose && info.plans.includes(toChoose) ? toChoose : null; // until its reading starts, or another chat is in front
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const tab = chosenTab === "choose" && !choosing ? "sources" : chosenTab;
+  const [goTo, setGoTo] = useState<{ key: number; report: string } | null>(null);
+  /** A report over the whole window. The sidebar can still be called up. */
+  const [asWide, setAsWide] = useState<{ report: string; sidebar: boolean } | null>(null);
+  const wideReport = asWide && info.reports.includes(asWide.report) && reports?.some((r) => r.id === asWide.report && r.markdown) ? asWide : null;
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [overlay, setOverlay] = useState<"menu" | "about" | null>(null);
   const agentConfig = useAgentConfig();
@@ -126,15 +139,19 @@ export function Shell(props: ShellProps) {
 
   // ---- side panels
   const [layout, changeLayout] = useLayout();
+  const limits = useLimits();
+  // each keeps the width it was given, for when the window is larger again
+  const [sidebarWidth, panelWidth] = [Math.min(layout.sidebar, limits.sidebar.max), Math.min(layout.panel, limits.panel.max)];
   const wide = useMedia("(min-width: 900px)");
   const roomy = useMedia("(min-width: 1200px)");
   const [drawer, setDrawer] = useState<"sidebar" | "panel" | null>(null);
   const [asked, setAsked] = useState(false); // opened to show something, not as a lasting choice
-  const panelOpen = asked || (layout.panelOpen ?? (roomy && view.kind === "chat" && info.sources.length > 0));
+  const panelOpen = asked || (!wideReport && (layout.panelOpen ?? (roomy && info.sources.length > 0)));
   const showPanel = useCallback(() => (wide ? setAsked(true) : setDrawer("panel")), [wide]);
   const closePanel = () => {
     setDrawer(null);
     setAsked(false);
+    setToChoose(null);
     if (wide) changeLayout({ panelOpen: false });
   };
   const showSources = useCallback(() => {
@@ -145,30 +162,63 @@ export function Shell(props: ShellProps) {
   const reading = useIds(infos, (i) => i.sending === "reading");
   const unused = infos[active]?.started === false && !reading.has(active); // a chat that can't be shown says nothing about itself
   const actions = useMemo<Actions>(() => {
-    const show = (next: View) => {
-      setView(next);
+    const show = () => {
+      setAsWide(null);
       setDrawer(null);
+      setGoTo(null); // or a chat that is opened again would go back to that report
     };
-    const fresh = (next: Mode) => {
+    /** For a chat that isn't saved yet: the one that was made for this report before, unless the report was edited out of it. */
+    const idFor = (report: string) => {
+      const before = made.get(report);
+      const isGone = before && (chats?.some((c) => c.id === before) || (infos[before] && !infos[before].reports.includes(report)));
+      const id = before && !isGone ? before : newChatId();
+      made.set(report, id);
+      return id;
+    };
+    const fresh = () => {
       const left = unused ? undefined : [...drafts].find(([id, { fresh }]) => fresh && id !== active && !reading.has(id));
       if (left) startNew({ id: left[0], filters: left[1].filters, ...left[1].fresh! }); // with what was typed there
       else {
         if (!unused) startNew();
         setDraft({ key: Date.now(), text: "" });
       }
-      setMode(next);
-      show({ kind: "chat" });
+      setMode(left?.[1].mode ?? "ask");
+      show();
     };
     return {
-      newChat: () => fresh("ask"),
-      newAnalysis: () => fresh("thorough"),
+      newChat: fresh,
+      goThorough: () => {
+        setMode("thorough");
+        setDraft({ key: Date.now() }); // nothing new in the box, but the caret goes there
+        show();
+      },
       openChat: (id) => {
         const chat = chats?.find((c) => c.id === id);
         if (chat) open(chat, drafts.get(id)?.filters);
-        setMode("ask");
-        show({ kind: "chat" });
+        setMode(drafts.get(id)?.mode ?? "ask"); // an edit of a thorough question is still one
+        show();
       },
-      openReport: (id) => show({ kind: "report", id }),
+      openReport: (id) => {
+        const report = reports?.find((r) => r.id === id);
+        const chat = chats?.find((c) => reportsIn(c.messages).includes(id)) ?? (report && chatFor(report, idFor(id)));
+        if (!chat) return;
+        open(chat, drafts.get(chat.id)?.filters);
+        setMode(drafts.get(chat.id)?.mode ?? "ask");
+        show();
+        setGoTo({ key: Date.now(), report: id });
+      },
+      readWide: (report) => {
+        setAsWide(report ? { report, sidebar: false } : null);
+        setAsked(false);
+        setDrawer(null);
+      },
+      chooseNotes: (message) => {
+        setToChoose(message);
+        setTab(message ? "choose" : "sources");
+        if (!message) return setDrawer(null);
+        showPanel();
+        announce("The list of notes is open in the side panel");
+      },
       openNote: (target) => {
         setNote({ ...target });
         setTab("note");
@@ -180,19 +230,18 @@ export function Shell(props: ShellProps) {
         const limits = opts?.filters;
         if (limits) setFilters(() => cleanFilters(limits));
         setDraft({ key: Date.now(), text, links: opts?.links });
-        show({ kind: "chat" });
+        show();
       },
       attach: (...links) => {
         setDraft({ key: Date.now(), links: links.map((link) => ({ key: keyOf(link), link })) });
-        show({ kind: "chat" });
+        setDrawer(null);
       },
-      edit: ({ id, filters: limits, ...question }) => {
-        setMode("ask");
+      edit: ({ id, filters: limits, mode: next = "ask", ...question }) => {
+        setMode(next);
         setFilters(() => cleanFilters(limits));
         setDraft({ key: Date.now(), replaces: id, ...question });
-        show({ kind: "chat" });
+        show();
       },
-      review: (question, scope) => show({ kind: "review", question, scope }),
       setFilters: (f) => setFilters(() => cleanFilters(f)),
       toggleTag: (tag) =>
         setFilters((f) => cleanFilters({ ...f, tags: f.tags?.includes(tag) ? f.tags.filter((t) => t !== tag) : [...(f.tags ?? []), tag] })),
@@ -202,9 +251,14 @@ export function Shell(props: ShellProps) {
         setOverlay("about");
       },
     };
-  }, [chats, open, startNew, setFilters, active, unused, reading, drafts, showPanel]);
+  }, [chats, reports, infos, made, open, startNew, setFilters, active, unused, reading, drafts, showPanel]);
 
   const blocked = status?.state === "blocked";
+  const wasBlocked = useRef(false);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked) void saved().catch(() => {}); // another tab had the vault meanwhile
+    wasBlocked.current = blocked;
+  }, [blocked, saved]);
   const unsaved = useRef<(() => boolean) | null>(null); // in Settings, which the menu could close
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -216,36 +270,53 @@ export function Shell(props: ShellProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [blocked]);
 
-  // a chat or report that is deleted closes here too
-  const report = view.kind === "report" ? reports?.find((r) => r.id === view.id) : undefined;
-  const removeChat = library.removeChat;
+  const { removeChat, removeReport } = library;
+  const { analysis } = workspace;
   const shownLibrary = useMemo(
-    () => ({ ...library, removeChat: (id: string) => (drafts.delete(id), drop(id), removeChat(id)) }),
-    [library, drafts, drop, removeChat],
+    () => ({
+      ...library,
+      // a chat that is deleted closes here too. Its reports stay, but nothing more is spent on them unasked
+      removeChat: (id: string) => {
+        // an open chat knows of a reading that isn't in the list yet
+        const has = infos[id]?.reports ?? reportsIn(chats?.find((c) => c.id === id)?.messages ?? []);
+        for (const r of onlyIn(id, has, chats)) void analysis.pause(r).catch(() => {}); // also one that is only about to go on
+        drafts.delete(id);
+        drop(id);
+        return removeChat(id);
+      },
+    }),
+    [library, infos, chats, analysis, drafts, drop, removeChat],
   );
+  const [inView, setInView] = useState<readonly string[]>([]);
+  const onScreen = useCallback((report: string, is: boolean) => setInView((all) => (all.includes(report) === is ? all : is ? [...all, report] : all.filter((id) => id !== report))), []);
+  const news = useReportNews(reports, wideReport ? [wideReport.report] : info.reports.filter((id) => inView.includes(id)));
+  const sidebarOpen = wideReport ? wideReport.sidebar : layout.sidebarOpen;
+  const toggleSidebar = () => (wideReport ? setAsWide({ ...wideReport, sidebar: !wideReport.sidebar }) : changeLayout({ sidebarOpen: !layout.sidebarOpen }));
+  const sidebarShown = wide ? sidebarOpen : drawer === "sidebar";
+  const panelShown = wide ? panelOpen : drawer === "panel";
+  const isListed = panelShown && tab === "choose";
+  const stage = useMemo(() => ({ reports, choosing, slot, isListed, removeReport: (id: string) => void removeReport(id), onScreen }), [reports, choosing, slot, isListed, removeReport, onScreen]);
 
   const commands: Command[] = [
     { label: "New chat", icon: "plus", run: actions.newChat },
-    { label: "New analysis", icon: "report", hint: "Read every chosen note", run: actions.newAnalysis },
+    { label: "Ask in Thorough", icon: "report", hint: "Reads every chosen note in full, and writes a report", run: actions.goThorough },
     { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters(() => ({})) },
     { label: "Check for changed notes", icon: "retry", run: sync },
-    ...(wide ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
+    ...(wide && !wideReport ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
     { label: "Show sources", icon: "stack", hint: "Notes behind the answer", run: showSources },
-    { label: "Export or import chats", icon: "download", run: () => setSettings("storage") },
+    { label: "Export or import chats and reports", icon: "download", run: () => setSettings("storage") },
     { label: "About askvault", icon: "info", run: actions.openAbout },
     { label: "Lock", icon: "lock", run: props.onLock },
   ];
 
-  const sidebar = <Sidebar library={shownLibrary} activeChat={view.kind === "chat" ? active : null} frontChat={active} activeReport={report?.id ?? null} busy={busy} filters={filters} />;
-  const panel = <SidePanel tab={tab} onTab={setTab} sources={info.sources} busy={info.busy} note={note} onClose={closePanel} />;
+  const sidebar = <Sidebar library={shownLibrary} activeChat={active} activeReports={info.reports} busy={busy} filters={filters} />;
+  const panel = <SidePanel tab={tab} onTab={setTab} choosing={choosing !== null} onSlot={setSlot} sources={info.sources} busy={info.busy} note={note} onClose={closePanel} />;
   /** The stored copy has everything the damaged view had, so trying again never starts from less. */
   const retryChat = async (id: string, retry: () => void) => {
     const chat = await getChat(id).catch(() => null);
-    if (chat) reload(chat);
+    if (chat) load(chat);
     retry();
   };
-  const sidebarShown = wide ? layout.sidebarOpen : drawer === "sidebar";
-  const panelShown = wide ? panelOpen : drawer === "panel";
   const notSent = sessions.find((s) => s.id !== active && infos[s.id]?.sending === "failed");
 
   return (
@@ -253,8 +324,9 @@ export function Shell(props: ShellProps) {
       <VaultContext.Provider value={vault}>
         <NoteIndexContext.Provider value={noteIndex}>
           <ActionsContext.Provider value={actions}>
+          <ThoroughContext.Provider value={stage}>
             <div className="app" inert={blocked}>
-              <ConstellationField active={info.busy} density={0.6} quiet={info.started || view.kind !== "chat"} />
+              <ConstellationField active={info.busy} density={0.6} quiet={info.started} />
               <TopBar
                 info={info}
                 pref={chatPref}
@@ -266,11 +338,11 @@ export function Shell(props: ShellProps) {
                   onShare: () => {
                     onPref(chatPref);
                     setPref(null);
-                    void setChatModel(active, null).then(saved);
+                    void setChatModel(active, null).then(() => saved());
                   },
                 }}
                 effort={
-                  view.kind === "chat" && mode === "ask"
+                  mode === "ask"
                     ? {
                         model,
                         own: ownEffort,
@@ -284,19 +356,19 @@ export function Shell(props: ShellProps) {
                     : null // Thorough leaves it to the model
                 }
                 sidebarOpen={sidebarShown}
-                onSidebar={() => (wide ? changeLayout({ sidebarOpen: !layout.sidebarOpen }) : setDrawer("sidebar"))}
+                onSidebar={() => (wide ? toggleSidebar() : setDrawer("sidebar"))}
                 panelOpen={panelShown}
-                onPanel={() => (panelShown ? closePanel() : wide ? changeLayout({ panelOpen: true }) : setDrawer("panel"))}
+                onPanel={() => (panelShown ? closePanel() : wideReport ? showPanel() : wide ? changeLayout({ panelOpen: true }) : setDrawer("panel"))}
                 onMenu={() => setOverlay("menu")}
                 onLock={props.onLock}
               />
               <div className="columns">
-                {wide && layout.sidebarOpen && (
+                {wide && sidebarOpen && (
                   <>
-                    <aside className="sidebar" aria-label="Chats, reports and notes" style={{ width: layout.sidebar }}>
+                    <aside className="sidebar" aria-label="Chats, reports and notes" style={{ width: sidebarWidth }}>
                       {sidebar}
                     </aside>
-                    <Resizer label="Sidebar width" side="left" value={layout.sidebar} {...LIMITS.sidebar} onChange={(w) => changeLayout({ sidebar: w })} />
+                    <Resizer label="Sidebar width" side="left" value={sidebarWidth} {...limits.sidebar} onChange={(w) => changeLayout({ sidebar: w })} />
                   </>
                 )}
                 <main className="centre">
@@ -304,16 +376,18 @@ export function Shell(props: ShellProps) {
                     <ErrorBoundary
                       key={s.key}
                       fallback={(error, retry) => (
-                        <div className="view" hidden={view.kind !== "chat" || s.id !== active}>
+                        <div className="view" hidden={s.id !== active}>
                           <Broken what="chat" error={error} onRetry={() => void retryChat(s.id, retry)} onDelete={() => void shownLibrary.removeChat(s.id)} />
                         </div>
                       )}
                     >
                       <ChatView
                         id={s.id}
-                        hidden={view.kind !== "chat" || s.id !== active}
+                        hidden={s.id !== active}
                         initialMessages={s.messages}
                         initialEvents={s.events}
+                        stored={s.stored}
+                        again={s.again}
                         apiKey={secrets.openrouter}
                         pref={s.pref ?? pref}
                         own={s.pref}
@@ -328,14 +402,18 @@ export function Shell(props: ShellProps) {
                         note={panelShown && tab === "note" ? (note?.path ?? null) : null}
                         chats={chats ?? []}
                         reports={reports ?? []}
+                        goTo={s.id === active ? goTo : null}
+                        wide={s.id === active ? (wideReport?.report ?? null) : null}
                         notice={
                           <>
+                            {news && <ReportNotice report={news.report} here={info.reports.includes(news.report.id)} onDismiss={news.dismiss} />}
                             {notSent && (
                               <NotSentNotice
                                 title={chats?.find((c) => c.id === notSent.id)?.title}
                                 onOpen={() => {
                                   toFront(notSent.id);
-                                  setMode("ask");
+                                  setGoTo(null);
+                                  setMode(drafts.get(notSent.id)?.mode ?? "ask");
                                 }}
                               />
                             )}
@@ -349,47 +427,18 @@ export function Shell(props: ShellProps) {
                       />
                     </ErrorBoundary>
                   ))}
-                  {view.kind === "review" && (
-                    <ReviewView question={view.question} scope={view.scope} model={model} onBack={() => setView({ kind: "chat" })} />
-                  )}
-                  {view.kind === "report" &&
-                    (report ? (
-                      <ErrorBoundary
-                        key={report.id}
-                        watch={report}
-                        fallback={(error, retry) => (
-                          <div className="view">
-                            <Broken
-                              what="report"
-                              error={error}
-                              onRetry={retry}
-                              onDelete={() => {
-                                void library.removeReport(report.id);
-                                actions.newAnalysis();
-                              }}
-                            />
-                          </div>
-                        )}
-                      >
-                        <ReportView report={report} library={library} />
-                      </ErrorBoundary>
-                    ) : reports ? (
-                      <Empty title="This report is gone">It was deleted, here or on another device.</Empty>
-                    ) : (
-                      <Loading label="Opening the report" />
-                    ))}
                 </main>
                 {wide && panelOpen && (
                   <>
-                    <Resizer label="Side panel width" side="right" value={layout.panel} {...LIMITS.panel} onChange={(w) => changeLayout({ panel: w })} />
-                    <aside className="side-panel" aria-label="Sources and notes" style={{ width: layout.panel }}>
+                    <Resizer label="Side panel width" side="right" value={panelWidth} {...limits.panel} onChange={(w) => changeLayout({ panel: w })} />
+                    <aside className={`side-panel ${tab === "choose" ? "choosing" : ""}`} aria-label="Sources and notes" style={{ width: panelWidth }}>
                       {panel}
                     </aside>
                   </>
                 )}
               </div>
               {!wide && drawer && (
-                <Drawer side={drawer === "sidebar" ? "left" : "right"} label={drawer === "sidebar" ? "Chats, reports and notes" : "Sources and notes"} onClose={() => setDrawer(null)}>
+                <Drawer side={drawer === "sidebar" ? "left" : "right"} label={drawer === "sidebar" ? "Chats, reports and notes" : "Sources and notes"} onClose={drawer === "sidebar" ? () => setDrawer(null) : closePanel}>
                   {drawer === "sidebar" ? sidebar : panel}
                 </Drawer>
               )}
@@ -418,7 +467,7 @@ export function Shell(props: ShellProps) {
                   onAllow={props.onAllow}
                   onChangeVault={props.onChangeVault}
                   usage={info.usage}
-                  onSaved={saved}
+                  onSaved={() => saved()}
                   onRemoveKey={props.onRemoveKey}
                   onRemoveAll={props.onRemoveAll}
                 />
@@ -426,6 +475,7 @@ export function Shell(props: ShellProps) {
             </div>
             {blocked && <Blocked onLock={props.onLock} />}
             <LiveRegion />
+          </ThoroughContext.Provider>
           </ActionsContext.Provider>
         </NoteIndexContext.Provider>
       </VaultContext.Provider>

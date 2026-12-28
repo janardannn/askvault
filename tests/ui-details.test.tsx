@@ -141,9 +141,9 @@ test("how to leave the blanks of a prompt is said and shown", async () => {
 test("a list without a tick is announced as that", async () => {
   await open({ maybe: Object.keys(FAKE_NOTES) });
   const said = hear();
-  await press("New analysis", $(".sidebar")!);
+  await press("Thorough", composer());
   write("read my entry");
-  await press("Review notes");
+  await press("Find the notes to read");
   await until(() => said.some((s) => /It isn’t clear which notes you mean\. \d+ notes? listed, none ticked yet\./.test(s)));
 });
 
@@ -160,14 +160,15 @@ test("effort isn't offered where it has no effect, and an earlier question says 
   await press("Thorough", composer());
   await until(() => $(".composer-scope"));
   expect(effort()).toBeNull();
-  expect($(".composer-editing")!.textContent).toContain("your chat stays as it is");
+  expect($(".composer-editing")!.textContent).toContain("Sending it replaces everything after it.");
 });
 
 test("showing the weaker matches moves the focus to the first of them", async () => {
   await open({ maybe: ["Projects/Harbour app/Offline sync.md"] });
-  await press("New analysis", $(".sidebar")!);
+  await press("Thorough", composer());
   write("every decision about the harbour app");
-  await press("Review notes");
+  await press("Find the notes to read");
+  await press("Choose notes");
   const more = await until(() => control(/weaker match/));
   more.focus();
   more.click();
@@ -344,20 +345,21 @@ test("unticking after the advice", async () => {
 test("some ticked by hand, then another plan", async () => {
   await open({ maybe: Object.keys(FAKE_NOTES) });
   const said = hear();
-  await press("New analysis", $(".sidebar")!);
+  await press("Thorough", composer());
   write("read my entry");
-  await press("Review notes");
+  await press("Find the notes to read");
+  await press("Choose notes");
   await until(() => $(".plan-list input"));
   const first = $<HTMLInputElement>(".plan-list input")!;
   first.click();
-  await until(() => $(".review-sum strong")!.textContent!.startsWith("1 note"));
+  await until(() => $(".to-read-foot strong")!.textContent!.startsWith("1 note"));
   said.length = 0;
   // back to all notes and to relevant again
-  await press("All notes", $(".review")!);
-  await until(() => said.some((s) => /to review/.test(s)));
-  await press("Notes that look relevant", $(".review")!);
+  await press("All notes", $(".to-read")!);
+  await until(() => said.some((s) => /to read/.test(s)));
+  await press("Look relevant", $(".to-read")!);
   await until(() => said.some((s) => /isn’t clear/.test(s)));
-  await until(() => $(".review-sum strong"));
+  await until(() => $(".to-read-foot strong"));
   expect(said.at(-1)).not.toContain("none ticked yet");
 });
 

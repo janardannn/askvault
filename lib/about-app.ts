@@ -6,10 +6,13 @@
 
 import type { UIMessage } from "ai";
 import { chatCost } from "@/app/lib/cost";
+import { roomFor } from "./attach/send";
 import { AUTO_FREE, findModel, labelFor } from "./catalog";
+import { cachedContextLength } from "./context";
 import { EFFORT_NAMES, effortFor, type EffortChoice } from "./effort";
 import type { IndexStatus, MessageMeta } from "./engine/protocol";
 import { excludedIn, meaningIsOn, rerankIsOn, type Settings } from "./settings";
+import { thoroughIn, withReports, type FindReport } from "./thorough";
 import { contextUsage } from "./usage";
 
 /** For the instructions. The same for as long as the model is, or nothing sent before could be reused. */
@@ -38,6 +41,7 @@ export interface AboutSource {
   vaultId: string;
   status: IndexStatus;
   messages: UIMessage[];
+  findReport?: FindReport;
 }
 
 const CAN_DO = [
@@ -48,7 +52,7 @@ const CAN_DO = [
   "Choose how one answer is laid out: short, table, timeline, checklist or detailed.",
   "Edit an earlier question and send it again.",
   "Add pictures, PDFs and text files, by dropping, pasting or choosing them.",
-  "Thorough: reads every chosen note in full, checks every quote, and writes a report that can be saved.",
+  "Thorough: a switch on the message box. Shows which notes it would read and the cost, reads them in full once the user agrees, checks every quote, and writes a report as the answer in the chat.",
   "Filters for a folder, tags and dates, next to the message box.",
   "Search by meaning, and putting the best matches first, both off until the user agrees (Settings, Search).",
   "Leave out folders, which are then never read or sent (Settings, Vault).",
@@ -59,14 +63,15 @@ const CAN_DO = [
 ];
 
 /** Everything about_askvault returns. Made when it is asked for, so it is never out of date. */
-export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, messages }: AboutSource) {
+export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, messages, findReport = () => null }: AboutSource) {
   const known = findModel(model);
   const { reuse, steps, matches, space, length } = settings.chat;
   const level = effortFor(model, effort.asked);
   const [meaning, rerank] = [meaningIsOn(settings, vaultId), rerankIsOn(settings, vaultId)];
-  const spent = chatCost(messages);
-  const context = contextUsage(messages, model, space);
-  const before = [...new Set(messages.flatMap((m) => (m.metadata as Partial<MessageMeta> | undefined)?.model ?? []))];
+  const spent = chatCost(messages, findReport);
+  const context = contextUsage(withReports(messages, findReport, { vaultId, room: roomFor(cachedContextLength(model), space) }), model, space);
+  const modelOf = (m: UIMessage) => (m.metadata as Partial<MessageMeta> | undefined)?.model ?? findReport(thoroughIn(m)?.report ?? "")?.model;
+  const before = [...new Set(messages.flatMap((m) => modelOf(m) ?? []))];
   return {
     app: {
       name: "askvault",
@@ -93,7 +98,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
     },
     whatIsSent: {
       to: "OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company. askvault itself receives nothing.",
-      what: "This chat, the parts of notes the tools return, and whatever the user linked.",
+      what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
       companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
@@ -120,7 +125,8 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       tokensIn: spent.input,
       tokensOut: spent.output,
       tokensReused: spent.cached,
-      costInDollars: spent.answers && spent.unknown === spent.answers ? "unknown" : Math.round(spent.cost * 1e6) / 1e6,
+      ...(spent.reports > 0 && { reportsSoFar: spent.reports, tokensOfReports: "not known, and not in the tokens above" }),
+      costInDollars: spent.unknown > 0 && spent.unknown === spent.answers + spent.reports ? "unknown" : Math.round(spent.cost * 1e6) / 1e6,
       ...(spent.unknown > 0 && { answersWithUnknownCost: spent.unknown }),
       contextUsedPercent: context.pct,
       note: "The answer being written now isn't counted yet.",

@@ -5,6 +5,7 @@ import { attachedSchema } from "../attach/schema";
 import { ATTACHED } from "../attach/types";
 import type { StoredChat } from "../chats";
 import { editedAt } from "../db";
+import { THOROUGH } from "../thorough";
 import type { SyncRecord } from "./sync";
 
 /** Ids become file names, so nothing that could mean another folder is accepted. */
@@ -20,6 +21,12 @@ const filters = z.looseObject({
   after: text.optional(),
   before: text.optional(),
 });
+
+const scope = z.discriminatedUnion("kind", [
+  z.looseObject({ kind: z.literal("filters"), filters }),
+  z.looseObject({ kind: z.literal("relevant"), filters: filters.optional() }),
+  z.looseObject({ kind: z.literal("notes"), paths: z.array(text) }),
+]);
 
 // ---- parts of a message -----------------------------------------------------
 
@@ -47,16 +54,31 @@ const words = z.looseObject({ text });
 const anything = z.looseObject({});
 
 const TOOL = "tool-";
+const paths = z.array(text).optional();
 const partKinds = new Map<string, z.ZodType>([
   ["text", words],
   ["reasoning", words],
   [ATTACHED, z.looseObject({ data: attachedSchema })],
+  [THOROUGH, z.looseObject({ data: z.looseObject({ scope, linked: paths, on: paths, off: paths, limits: filters.optional(), report: safeId.optional() }) })],
   ...Object.keys(OUTPUTS).map((name): [string, z.ZodType] => [TOOL + name, step(name)]),
 ]);
 const kindOf = (type: string) => partKinds.get(type) ?? (type.startsWith(TOOL) ? step("") : anything);
 const part = z.looseObject({ type: text }).refine((p) => kindOf(p.type).safeParse(p).success);
 
 // ---- chats and reports ------------------------------------------------------
+
+/** What a thorough question links to: notes, and what stands for some. */
+const linked = z.looseObject({
+  key: text,
+  token: text.optional(),
+  link: z.discriminatedUnion("kind", [
+    z.looseObject({ kind: z.literal("note"), path: text, heading: text.optional(), block: text.optional(), more: z.boolean().optional() }),
+    z.looseObject({ kind: z.literal("lines"), path: text, startLine: number, endLine: number, text }),
+    z.looseObject({ kind: z.literal("folder"), folder: text }),
+    z.looseObject({ kind: z.literal("tag"), tag: text }),
+    z.looseObject({ kind: z.literal("dates"), label: text, after: text.optional(), before: text.optional() }),
+  ]),
+});
 
 const metadata = z.looseObject({
   createdAt: text.nullish(),
@@ -68,6 +90,8 @@ const metadata = z.looseObject({
   format: text.nullish(),
   effort: text.nullish(),
   cut: text.nullish(),
+  thorough: z.boolean().nullish(),
+  links: z.array(linked).nullish(),
 });
 
 const chat = z.looseObject({
@@ -112,11 +136,7 @@ const report = z.looseObject({
   id: safeId,
   title: text,
   question: text,
-  scope: z.discriminatedUnion("kind", [
-    z.looseObject({ kind: z.literal("filters"), filters }),
-    z.looseObject({ kind: z.literal("relevant"), filters: filters.optional() }),
-    z.looseObject({ kind: z.literal("notes"), paths: z.array(text) }),
-  ]),
+  scope,
   model: text,
   vaultId: text,
   vaultLabel: text,
@@ -136,6 +156,7 @@ const report = z.looseObject({
   leftOut: number.optional(),
   droppedQuotes: number,
   markdown: text,
+  written: z.looseObject({ first: time, last: time }).optional(),
   estimatedCost: number.nullable(),
   cost: number,
   error: text.optional(),

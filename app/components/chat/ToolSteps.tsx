@@ -102,8 +102,8 @@ function detailOf(part: any): { key: string; node: React.ReactNode }[] {
 /** One found section: opens the note at those lines. */
 export function Found({ path, section, short = false }: { path: string; section: SourceSection; short?: boolean }) {
   const { openNote } = useActions();
-  const { heading, startLine, endLine, text, via } = section;
-  const where = [heading || (short ? "Top of the note" : ""), `line${endLine > startLine ? `s ${startLine} to ${endLine}` : ` ${startLine}`}`];
+  const { heading, startLine, endLine, text, via, claim } = section;
+  const where = [claim?.trim().replace(/[.:;,]$/, "") || heading || (short ? "Top of the note" : ""), `line${endLine > startLine ? `s ${startLine} to ${endLine}` : ` ${startLine}`}`];
   return (
     <button type="button" className="found" onClick={() => openNote({ path, startLine, endLine, heading })}>
       <span className="found-head">

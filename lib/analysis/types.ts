@@ -64,6 +64,8 @@ export interface Report {
   leftOut?: number;
   droppedQuotes: number; // quotes the model made up, all notes together
   markdown: string; // empty until the report is written
+  /** When its text was written, the first time and the last. A new name or a pause changes neither. */
+  written?: { first: number; last: number };
   estimatedCost: number | null;
   cost: number;
   error?: string;
@@ -103,6 +105,8 @@ export interface Analysis {
   get(id: string): Promise<Report | null>;
   /** Whether a report is about the open vault, also when that was moved or got another name since. */
   isHere(report: Report): Promise<boolean>;
+  /** Whether this id is one of this browser's other vaults. */
+  isOtherVault(id: string): Promise<boolean>;
   rename(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;
   exportMarkdown(report: Report): string;

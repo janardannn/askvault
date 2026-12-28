@@ -1,26 +1,44 @@
+import type { UIMessage } from "ai";
 import type { MessageMeta } from "@/lib/engine/protocol";
-import { count } from "./format";
+import { thoroughIn, type FindReport } from "@/lib/thorough";
+import type { Report } from "@/lib/analysis/types";
+import { count, money } from "./format";
 
 export interface ChatCost {
   cost: number; // US dollars, for the answers whose cost is known
-  unknown: number; // answers with no known cost
+  unknown: number; // answers and reports with no known cost
   input: number;
   output: number;
   cached: number; // the part of `input` that cost less because the provider still had it
   answers: number;
+  reports: number; // their tokens aren't kept, so they aren't in `input` and `output`
 }
 
-export const NO_COST: ChatCost = { cost: 0, unknown: 0, input: 0, output: 0, cached: 0, answers: 0 };
+export const NO_COST: ChatCost = { cost: 0, unknown: 0, input: 0, output: 0, cached: 0, answers: 0, reports: 0 };
 
 type Usage = MessageMeta["usage"];
 
 /** Tokens that cost less. None for a free model, where nothing was saved. */
 const reusedTokens = (usage: Usage) => (usage?.cost && usage.cached! > 0 ? Math.min(usage.cached!, usage.input) : 0);
 
-export function chatCost(messages: { role: string; metadata?: unknown }[]): ChatCost {
+/** For a finished report. */
+export const costOf = ({ cost, estimatedCost }: Report): string => (cost ? money(cost) : estimatedCost === null ? "cost unknown" : "free");
+
+/** A report counts with what it has cost up to now, and not before its reading starts. */
+export function chatCost(messages: { role: string; metadata?: unknown; parts?: UIMessage["parts"] }[], find?: FindReport): ChatCost {
   const total = { ...NO_COST };
   for (const m of messages) {
     if (m.role !== "assistant") continue;
+    const thorough = thoroughIn({ parts: m.parts ?? [] });
+    if (thorough) {
+      if (!thorough.report) continue;
+      const report = find?.(thorough.report);
+      total.reports++;
+      total.cost += report?.cost ?? 0;
+      // it was paid for even when it is gone. And a run counts its cost by the price of the model, which isn't always known
+      if (!report || (report.estimatedCost === null && !report.cost)) total.unknown++;
+      continue;
+    }
     const usage = (m.metadata as MessageMeta | undefined)?.usage;
     total.answers++;
     total.input += usage?.input ?? 0;

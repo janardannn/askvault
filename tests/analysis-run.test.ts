@@ -283,11 +283,28 @@ test("losing the folder or the engine pauses the run rather than failing the res
   const analysis = open(fake, model.ask);
   const report = await run(analysis);
   expect(report.state).toBe("paused");
-  expect(report.error).toMatch(/another tab/);
+  expect(report.error).toBe("askvault was opened in another tab, so this stopped.");
   expect(report.notes.some((n) => n.status === "failed")).toBe(false);
   fake.state = "idle";
   await go(analysis, report.id, "resume");
   expect(readCount(await settled(analysis, report.id))).toBe(20);
+});
+
+test("a report says when it was written, and neither a new name nor a pause changes that", async () => {
+  const fake = notesEngine(decisions(4));
+  const analysis = open(fake, scriptedModel().ask);
+  const before = Date.now();
+  const first = await run(analysis);
+  expect(first.written!.first).toBeGreaterThanOrEqual(before);
+  expect(first.written!.last).toBe(first.written!.first);
+  await new Promise((r) => setTimeout(r, 5));
+  await analysis.rename(first.id, "Another name");
+  expect((await analysis.get(first.id))!.written).toEqual(first.written);
+  fake.write("Log/001.md", "# Day 1\n\nDecision: we picked option 1 today\nDecision: and option 9 as well\n");
+  await go(analysis, first.id, "rerun");
+  const again = await settled(analysis, first.id);
+  expect(again.written!.first).toBe(first.written!.first);
+  expect(again.written!.last).toBeGreaterThan(first.written!.last);
 });
 
 test("a rerun that loses the folder says so and leaves the report as it was", async () => {

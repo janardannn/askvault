@@ -6,12 +6,13 @@ import { ago, count } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
 import type { StoredChat } from "@/lib/chats";
 import type { Filters } from "@/lib/engine/protocol";
+import { reportsIn } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import type { Library } from "@/lib/use-library";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Found } from "../chat/ToolSteps";
-import { ReportState } from "../thorough/ReportState";
+import { readCount, ReportState } from "../thorough/ReportState";
 import { ConfirmButton, Empty, Loading } from "../ui/controls";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Icon } from "../ui/Icon";
@@ -26,9 +27,8 @@ type Section = "chats" | "reports" | "notes";
 export interface SidebarProps {
   library: Library;
   activeChat: string | null;
-  activeReport: string | null;
-  /** The chat a new question goes to, also while a report is shown. It can't be used in its own question. */
-  frontChat?: string;
+  /** The reports in the chat in front. */
+  activeReports: string[];
   /** Chats that are still being answered. */
   busy: ReadonlySet<string>;
   filters: Filters;
@@ -36,7 +36,7 @@ export interface SidebarProps {
 
 export function Sidebar(props: SidebarProps) {
   const { library } = props;
-  const { newChat, newAnalysis } = useActions();
+  const { newChat } = useActions();
   const { notes } = useVault();
   const [section, setSection] = useState<Section>("chats");
   const [query, setQuery] = useState("");
@@ -48,10 +48,6 @@ export function Sidebar(props: SidebarProps) {
         <button type="button" className="primary-sm" onClick={newChat}>
           <Icon name="plus" size={15} />
           New chat
-        </button>
-        <button type="button" className="ghost-sm" onClick={newAnalysis}>
-          <Icon name="report" size={15} />
-          New analysis
         </button>
       </div>
       <div className="side-search">
@@ -123,31 +119,33 @@ function RowBoundary({ kind, item, onRemove, children }: { kind: "chat" | "repor
   );
 }
 
-function ChatRow({ chat, library, activeChat, frontChat = activeChat ?? undefined, busy }: SidebarProps & { chat: StoredChat }) {
+function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: StoredChat }) {
   const { openChat } = useActions();
   const add = useAdd();
   const { label } = useVault();
   const remove = () => void library.removeChat(chat.id);
+  const has = reportsIn(chat.messages);
+  const reading = library.reports?.find((r) => r.state === "running" && has.includes(r.id));
   return (
     <RowBoundary kind="chat" item={chat} onRemove={remove}>
       <LibraryRow
         kind="chat"
         icon="chat"
         title={chat.title}
-        meta={busy.has(chat.id) ? "Answering" : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
+        meta={busy.has(chat.id) ? "Answering" : reading ? `Reading ${count(readCount(reading))} of ${count(reading.notes.length)}` : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
         active={chat.id === activeChat}
         pinned={chat.pinned}
         onOpen={() => openChat(chat.id)}
         onRename={(t) => void library.renameChat(chat.id, t)}
         onPin={() => void library.pinChat(chat.id, !chat.pinned)}
-        onUse={chat.id === frontChat ? undefined : () => add({ kind: "chat", id: chat.id, title: chat.title }, chat.title)}
+        onUse={chat.id === activeChat ? undefined : () => add({ kind: "chat", id: chat.id, title: chat.title }, chat.title)}
         onRemove={remove}
       />
     </RowBoundary>
   );
 }
 
-function ReportRow({ report, library, activeReport }: SidebarProps & { report: Report }) {
+function ReportRow({ report, library, activeReports }: SidebarProps & { report: Report }) {
   const { openReport } = useActions();
   const add = useAdd();
   const { label } = useVault();
@@ -164,7 +162,7 @@ function ReportRow({ report, library, activeReport }: SidebarProps & { report: R
             {report.vaultLabel !== label && `, ${report.vaultLabel}`}
           </>
         }
-        active={report.id === activeReport}
+        active={activeReports.includes(report.id)}
         onOpen={() => openReport(report.id)}
         onRename={(t) => void library.renameReport(report.id, t)}
         onUse={report.markdown ? () => add({ kind: "report", id: report.id, title: report.title }, report.title) : undefined}
@@ -201,24 +199,27 @@ function Chats(props: SidebarProps) {
 }
 
 function Reports(props: SidebarProps) {
-  const { newAnalysis } = useActions();
+  const { goThorough } = useActions();
   const { reports } = props.library;
   if (!reports) return <Loading label="Loading reports" />;
   if (!reports.length)
     return (
       <Empty title="No reports yet">
-        An analysis reads every note you choose and writes a report with checked quotes.{" "}
-        <button type="button" className="text-btn" onClick={newAnalysis}>
-          Start one
+        In Thorough, every note you choose is read in full, and the answer is a report with checked quotes.{" "}
+        <button type="button" className="text-btn" onClick={goThorough}>
+          Ask in Thorough
         </button>
       </Empty>
     );
   return (
-    <ul>
-      {reports.map((r) => (
-        <ReportRow key={r.id} {...props} report={r} />
-      ))}
-    </ul>
+    <>
+      <p className="side-note">Each one opens the chat it belongs to.</p>
+      <ul>
+        {reports.map((r) => (
+          <ReportRow key={r.id} {...props} report={r} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -226,7 +227,7 @@ function Results({ query, ...props }: SidebarProps & { query: string }) {
   const { engine } = useWorkspace();
   const { notes } = useVault();
   const { openNote } = useActions();
-  const chats = findChats(props.library.chats ?? [], query, 8);
+  const chats = findChats(props.library.chats ?? [], query, 8, props.library.reports ?? []);
   const reports = findReports(props.library.reports ?? [], query, 6);
   const named = findNotes(notes ?? [], query, 12);
   const inside = useInNotes(engine, query, 8);

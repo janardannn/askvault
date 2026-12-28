@@ -25,8 +25,10 @@ indexed and searched inside your browser.
 - **Shape the answer.** Ask for it short, detailed, or as a table, timeline or
   checklist. Change an earlier question, and its new answer replaces what came after it.
 - **Thorough.** Reads every note you choose instead of the best few, then writes a
-  report. You see the list of notes and the price before anything is sent. Quotes
-  are checked against the notes, and the report says what couldn't be read.
+  report, in the chat you are in. The answer starts as a plan: which notes look
+  relevant and what reading them costs. Nothing is sent before you start it. Quotes are
+  checked against the notes, and the report says what couldn't be read. You can ask on
+  about it, or read it over the whole window.
 - **Search by words**, always on and always local. **Search by meaning**, off until
   you agree to it, also finds notes that say the same thing in other words.
 - **Best matches first**, also off until you agree to it. A second model reads the
@@ -59,7 +61,7 @@ indexed and searched inside your browser.
 |---|---|---|
 | Your question, the chat so far, and the parts of notes the answer needs | The chosen model, through OpenRouter | When you ask |
 | What you link or add: the text of notes, chats, reports and files, and pictures | The chosen model, through OpenRouter | When you ask, and again with later questions in that chat |
-| Every note you selected, in full | The chosen model, through OpenRouter | When you start a thorough analysis |
+| Every note you selected, in full | The chosen model, through OpenRouter | When you press Start reading in Thorough |
 | Every note once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
@@ -114,9 +116,10 @@ git ignores. They cost a little, and send only the made-up notes.
 
 | Where | What |
 |---|---|
-| `app/` | The interface: chat, thorough mode, settings, side panels |
+| `app/` | The interface: chat, Thorough, settings, side panels |
 | `lib/engine/` | The search engine, in a web worker: reading, indexing, searching |
-| `lib/analysis/` | Thorough mode: planning, reading, checking quotes, writing the report |
+| `lib/analysis/` | Thorough: planning, reading, checking quotes, writing the report |
+| `lib/thorough.ts` | How a report sits in a chat, and what a model gets of it |
 | `lib/attach/` | What goes with a question: links, pictures, PDFs and other files |
 | `lib/prompts.ts` | Saved prompts and their blanks |
 | `lib/storage/` | Copies in a folder or database. The only code that writes files |

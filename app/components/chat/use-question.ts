@@ -5,6 +5,7 @@ import type { NoteIndex } from "@/app/lib/note-index";
 import { linksInText } from "@/lib/attach/links";
 import type { AnswerFormat, Linked } from "@/lib/attach/types";
 import type { Facets, Filters } from "@/lib/engine/protocol";
+import type { Mode } from "@/lib/use-actions";
 import type { Draft } from "./Composer";
 
 /** What is being written. */
@@ -24,12 +25,19 @@ export interface Question {
 
 export const EMPTY: Question = { text: "", chosen: [], more: new Set(), only: false };
 
+interface Before {
+  question: Question;
+  filters: Filters;
+  mode: Mode;
+}
+
 /** What is in a chat's message box, for when that chat is closed and opened again. */
 export interface Unsent {
   question: Question;
   filters: Filters;
+  mode: Mode;
   /** What was there before an earlier question was edited. */
-  before: { question: Question; filters: Filters } | null;
+  before: Before | null;
 }
 
 /** The text of a link can be gone while the link is still held for Cmd+Z, so that alone is nothing to keep. */
@@ -71,6 +79,9 @@ interface Around {
   idx: NoteIndex | null;
   facets: Facets;
   filters: Filters;
+  /** Of the chat in front, which is this one when it is `active`. */
+  mode: Mode;
+  active: boolean;
   /** What was in the box when this chat was closed. */
   unsent?: Unsent;
   /** Gets what is in the box whenever it changes, or null when there is nothing. */
@@ -80,10 +91,10 @@ interface Around {
 }
 
 /** The question, what it links to, and drafts from elsewhere. */
-export function useQuestion({ draft, idx, facets, filters, unsent, onUnsent, onDraft }: Around) {
+export function useQuestion({ draft, idx, facets, filters, mode, active, unsent, onUnsent, onDraft }: Around) {
   const [question, setQuestion] = useState(unsent?.question ?? EMPTY);
   const before = useRef(unsent?.before ?? null);
-  const shown = useRef({ question, filters });
+  const shown = useRef<Before>({ question, filters, mode: active ? mode : (unsent?.mode ?? "ask") });
 
   useEffect(() => {
     if (!draft || used.has(draft)) return;
@@ -101,8 +112,8 @@ export function useQuestion({ draft, idx, facets, filters, unsent, onUnsent, onD
 
   // after the effect above, which needs them as they were
   useEffect(() => {
-    shown.current = { question, filters };
-    onUnsent?.(isEmpty(question) ? null : { question, filters, before: before.current });
+    shown.current = { question, filters, mode: active ? mode : shown.current.mode };
+    onUnsent?.(isEmpty(question) ? null : { ...shown.current, before: before.current });
   });
 
   const found = useMemo(() => linksNow(question, idx, facets), [question, idx, facets]);
@@ -119,12 +130,12 @@ export function useQuestion({ draft, idx, facets, filters, unsent, onUnsent, onD
       before.current = null;
       setQuestion(EMPTY);
     },
-    /** Leaves the edit. Gives the filters there were before it. */
-    back: (): Filters | null => {
+    /** Leaves the edit. Gives what there was before it. */
+    back: (): Before | null => {
       const was = before.current;
       before.current = null;
       setQuestion(was?.question ?? EMPTY);
-      return was?.filters ?? null;
+      return was;
     },
   };
 }

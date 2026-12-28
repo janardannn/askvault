@@ -112,20 +112,25 @@ const toSections = ({ path, matches }: SearchHit): Omit<SectionHit, "score" | "v
 
 const LEFT_OUT = "This is in a folder the user has left out of askvault, so it can't be used.";
 const LINK_LEFT_OUT = "The user linked something here from a folder they have left out of askvault, so it can't be used.\n";
+const REPORT_LEFT_OUT = "(A report was here. It quotes notes in a folder the user has left out of askvault, so it can't be used.)";
 
 const isGone = (path: unknown, folders: string[]) =>
   typeof path === "string" && [path, folderOf({ folder: path.trim() })].some((p) => isLeftOut(p, folders));
 
-/** The parts of a question, with a sentence in place of what was linked from these folders. lib/attach/send.ts marks what each part is about. */
+/** Whether a part is about notes in these folders. lib/attach/send.ts and lib/thorough.ts mark what each part is about. */
+function isAbout(p: any, folders: string[], onlyElsewhere = false): boolean {
+  const { paths, cites, elsewhere } = (p?.providerOptions ?? p?.providerMetadata)?.askvault ?? {};
+  if (onlyElsewhere && !elsewhere) return false;
+  return (Array.isArray(paths) && paths.some((path) => isGone(path, folders))) || (!!cites && namesFolder(p.text, folders));
+}
+
+/** The parts of a question, with a sentence in place of what was linked from these folders. */
 const withoutLinked = (parts: any[], folders: string[], onlyElsewhere = false) =>
-  parts.flatMap((p) => {
-    const { paths, cites, elsewhere } = (p?.providerOptions ?? p?.providerMetadata)?.askvault ?? {};
-    if (onlyElsewhere && !elsewhere) return [p];
-    const isAbout = (Array.isArray(paths) && paths.some((path) => isGone(path, folders))) || (cites && namesFolder(p.text, folders));
-    if (!isAbout) return [p];
-    // the line before a picture has the same marks, and becomes the sentence
-    return p.type === "file" ? [] : [{ type: "text", text: LINK_LEFT_OUT }];
-  });
+  // the line before a picture has the same marks, and becomes the sentence
+  parts.flatMap((p) => (!isAbout(p, folders, onlyElsewhere) ? [p] : p.type === "file" ? [] : [{ type: "text", text: LINK_LEFT_OUT }]));
+
+/** The same for a report, which is the text of its answer. */
+const withoutReport = (p: any, folders: string[], onlyElsewhere = false) => (p?.type === "text" && isAbout(p, folders, onlyElsewhere) ? { type: "text", text: REPORT_LEFT_OUT } : p);
 
 /** Whether a text has a path in one of these folders. One too many is better here than one too few. */
 export function namesFolder(text: string, folders: string[]): boolean {
@@ -179,7 +184,7 @@ export function withoutLeftOut<T>(prompt: T[], folders: string[], anywhere: stri
     }
     const content = m.content.map((p: any) => {
       if (p.type === "tool-call") return hidden.has(p.toolCallId) ? { ...p, input: {} } : p;
-      if (p.type !== "tool-result") return p;
+      if (p.type !== "tool-result") return withoutReport(p, folders);
       if (hidden.has(p.toolCallId)) return { ...p, output: { type: "text", value: LEFT_OUT } };
       return p.output.type === "json" ? { ...p, output: { ...p.output, value: shorten(p.output.value) } } : p;
     });
@@ -187,10 +192,10 @@ export function withoutLeftOut<T>(prompt: T[], folders: string[], anywhere: stri
   });
 }
 
-/** The same for what a question about this vault has from another one, and nothing else in it. */
+/** The same for what a message about this vault has from another one, and nothing else in it. */
 export function withoutLeftOutElsewhere<T>(message: T, folders: string[]): T {
   const m = message as any;
-  return m.role === "user" ? { ...m, parts: withoutLinked(m.parts, folders, true) } : message;
+  return { ...m, parts: m.role === "user" ? withoutLinked(m.parts, folders, true) : m.parts.map((p: any) => withoutReport(p, folders, true)) };
 }
 
 /** The same for one saved question or answer, before it becomes part of a prompt. A question has been through `forModel`. */
@@ -199,7 +204,7 @@ export function messageWithoutLeftOut<T>(message: T, folders: string[]): T {
   if (m.role === "user") return { ...m, parts: withoutLinked(m.parts, folders) };
   if (m.role !== "assistant") return message;
   const parts = m.parts.map((p: any) => {
-    if (!p.type?.startsWith("tool-")) return p;
+    if (!p.type?.startsWith("tool-")) return withoutReport(p, folders);
     const { type, toolCallId, input = p.rawInput } = p; // a failed call may only have the raw one
     const output = p.state === "output-error" ? { type: "error-text", value: p.errorText ?? "" } : { type: "json", value: p.output };
     const [, result] = withoutLeftOut(

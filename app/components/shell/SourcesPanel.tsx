@@ -78,14 +78,14 @@ function SourceCard({ source }: { source: Source }) {
           {why}
         </p>
       ))}
-      {sections.slice(0, SHOWN).map((x) => (
-        <Found key={`${x.startLine}-${x.endLine}`} path={path} section={x} short />
+      {sections.slice(0, SHOWN).map((x, i) => (
+        <Found key={`${i} ${x.startLine}`} path={path} section={x} short />
       ))}
       {sections.length > SHOWN && (
         <details className="source-more">
           <summary>{plural(sections.length - SHOWN, "more section")}</summary>
-          {sections.slice(SHOWN).map((x) => (
-            <Found key={`${x.startLine}-${x.endLine}`} path={path} section={x} short />
+          {sections.slice(SHOWN).map((x, i) => (
+            <Found key={`${i} ${x.startLine}`} path={path} section={x} short />
           ))}
         </details>
       )}

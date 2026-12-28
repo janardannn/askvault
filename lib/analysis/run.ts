@@ -313,7 +313,11 @@ export class Run {
       written = { of, ...(await writeText({ question, findings, notes: this.known, model, condensed: texts, keep, call })) };
     }
     this.progress = { ...this.progress, written, condensed: null };
-    await this.save({ state: "done", markdown: finish(written, this.report, this.progress.byWords) });
+    const markdown = finish(written, this.report, this.progress.byWords);
+    const { markdown: before, written: at, createdAt, updatedAt } = this.report;
+    const now = Date.now();
+    const last = markdown === before ? (at?.last ?? updatedAt) : now;
+    await this.save({ state: "done", markdown, written: { first: at?.first ?? (before ? createdAt : now), last } });
   }
 
   /** False when a folder is left out or taken back meanwhile, so that there is more to do. */

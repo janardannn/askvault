@@ -18,7 +18,7 @@ import {
 } from "../db";
 import { loadPrompts, mergePrompts, savePrompts, type SavedPrompts } from "../prompts";
 import { isSound, PREFERENCES_ID, PROMPTS_ID } from "./records";
-import { canonical, compare, isPrompts, keyOf, type SyncRecord } from "./sync";
+import { canonical, compare, isPrompts, keyOf, withReportsOf, type SyncRecord } from "./sync";
 
 /** `held` lists what has to stay as it is for now, here and in the copy. */
 export async function readLocal(): Promise<{ records: SyncRecord[]; held: string[]; unsound: number }> {
@@ -84,7 +84,14 @@ export async function applyLocal(record: SyncRecord): Promise<boolean> {
     gone.onsuccess = () => {
       const item = existing.result as StoredChat | Report | undefined;
       if (item && "state" in item && item.state === "running") return;
-      if (item && compare(record, { kind, id, at: editedAt(item), data: item }) <= 0) return;
+      const own = item && { kind, id, at: editedAt(item), data: item };
+      const both = own && withReportsOf(record, own); // a reading can have been started here meanwhile
+      if (both) {
+        items.put(both.data);
+        saved = true;
+        return;
+      }
+      if (own && compare(record, own) <= 0) return;
       if (gone.result && compare(record, { kind, id, at: (gone.result as Deletion).at, data: null }) <= 0) return;
       if (data === null) {
         items.delete(id);

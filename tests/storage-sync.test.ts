@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
+import type { StoredChat } from "@/lib/chats";
 import { syncRecords, type SyncRecord } from "@/lib/storage/sync";
+import { thoroughIn } from "@/lib/thorough";
 
 const rec = (id: string, at: number, data: unknown = { text: `${id}@${at}` }): SyncRecord => ({ kind: "chat", id, at, data });
 const gone = (id: string, at: number) => rec(id, at, null);
@@ -70,4 +72,35 @@ test("two devices end up the same, whatever order they edit and sync in", () => 
     // and another sync changes nothing
     expect(syncRecords(state(devices[0]), state(mirror))).toEqual({ toLocal: [], toMirror: [] });
   }
+});
+
+// ---- a reading that was started, and a newer copy that doesn't know of it ------------
+
+const plan = (report?: string, more: object[] = []) => ({
+  id: "a", title: "Pricing", updatedAt: 1, editedAt: 1,
+  messages: [{ id: "q", role: "user", parts: [{ type: "text", text: "Pricing?" }] }, { id: "p", role: "assistant", parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, ...(report && { report }) } }] }, ...more],
+});
+const reportOf = (r: SyncRecord) => thoroughIn((r.data as StoredChat).messages[1])?.report;
+
+test("a newer version of a chat takes over the report that only the older one has, the same on every device", () => {
+  const asked = { id: "q2", role: "user", parts: [{ type: "text", text: "And now?" }] };
+  const [started, newer] = [rec("a", 5, plan("r1")), rec("a", 9, plan(undefined, [asked]))];
+  const one = syncRecords([started], [newer]);
+  const two = syncRecords([newer], [started]);
+  expect(one).toEqual(two);
+  expect(one.toLocal).toEqual(one.toMirror);
+  expect(one.toLocal[0].at).toBe(10); // later than both, so it goes on to the others
+  expect(reportOf(one.toLocal[0])).toBe("r1");
+  expect((one.toLocal[0].data as StoredChat).messages).toHaveLength(3);
+  // and then it's settled
+  expect(syncRecords(one.toLocal, one.toMirror)).toEqual({ toLocal: [], toMirror: [] });
+});
+
+test("a newer version without the question, a deletion, or another report wins as it is", () => {
+  const started = rec("a", 5, plan("r1"));
+  const edited = rec("a", 9, { ...plan(), messages: [{ id: "q9", role: "user", parts: [{ type: "text", text: "Hiring?" }] }] });
+  expect(syncRecords([started], [edited])).toEqual({ toLocal: [edited], toMirror: [] });
+  expect(syncRecords([started], [gone("a", 9)])).toEqual({ toLocal: [gone("a", 9)], toMirror: [] });
+  const other = rec("a", 9, plan("r2"));
+  expect(syncRecords([started], [other])).toEqual({ toLocal: [other], toMirror: [] });
 });

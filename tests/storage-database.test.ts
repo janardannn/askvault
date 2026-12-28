@@ -1,11 +1,13 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { loadAgentConfig, saveAgentConfig } from "@/lib/agent-config";
-import { deleteChat, getChat, listChats, putChat } from "@/lib/chats";
+import type { UIMessage } from "ai";
+import { deleteChat, getChat, listChats, newChatId, putChat, saveTurn, setThorough } from "@/lib/chats";
 import { getReport, putReport } from "@/lib/reports";
 import { changePassphrase, saveSecrets, unlockSecrets, WrongPassphrase, type Secrets } from "@/lib/secrets";
 import { createStorage } from "@/lib/storage";
 import type { Storage } from "@/lib/storage/types";
+import { chatFor, thoroughIn } from "@/lib/thorough";
 import { FakeFolder } from "./fake-vault";
 import { chat, device, fakeTurso, report } from "./storage-fakes";
 
@@ -249,6 +251,36 @@ test("a row that can't be unlocked is left alone, and the rest still syncs", asy
   expect(second.status().database).toMatchObject({ state: "ready", message: expect.stringMatching(/1 .*couldn't be read/) });
 });
 
+test.each(["damaged", "too large to read"])("a chat with a plan is still copied when its older row is %s", async (trouble) => {
+  const storage = await on(device());
+  const [q, a] = chatFor(report({ id: "r1" }), "c1").messages;
+  const plan = { ...a, parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" } } }] } as UIMessage;
+  const c = chat({ id: "c1", updatedAt: 100, messages: [q, plan] }); // a reading can have been started in it elsewhere
+  await putChat(c);
+  await join(storage);
+  const row = db.rows().find((r) => r.id === "c1")!;
+  if (trouble === "damaged") db.sql("UPDATE askvault_items SET data = ? WHERE id = 'c1'", row.data!.slice(0, -8));
+  else {
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const { requests } = JSON.parse(String(init.body)) as { requests: { stmt?: { sql: string; args: { value: string }[] } }[] };
+      const at = requests.findIndex((r) => r.stmt?.sql.startsWith("SELECT data") && r.stmt.args[1].value === "c1");
+      const answer = await (await usual(url, init)).json();
+      if (at >= 0) answer.results[at] = { type: "error", error: { message: "Response is too large" } };
+      return Response.json(answer);
+    });
+  }
+  // nothing is newer here, so it is only mentioned
+  await storage.syncNow();
+  expect(db.rows().find((r) => r.id === "c1")!.at).toBe(100);
+
+  await saveTurn({ id: "c1", messages: [...c.messages, { id: "q2", role: "user", parts: [{ type: "text", text: "And the moorings?" }] }] as UIMessage[], model: "a/b", vaultLabel: "Garden" });
+  await storage.syncNow();
+  await storage.syncNow();
+  expect(db.rows().find((r) => r.id === "c1")!.at).toBe((await getChat("c1"))!.updatedAt);
+  expect(storage.status().database?.message).toBeUndefined();
+});
+
 test("a deletion made without the key is ignored and mentioned, for chats, reports and preferences", async () => {
   const storage = await on(device());
   const [c, r] = [chat(), report()];
@@ -448,4 +480,46 @@ test("preferences: a new browser takes what is there, and the latest change wins
   await open[1].syncNow();
   await (await on(one)).syncNow();
   expect(loadAgentConfig().presets).toEqual([]);
+});
+
+test("a tick on a second device doesn't throw out the reading that the first one started", async () => {
+  const [one, two] = [device(), device()];
+  const { messages } = chatFor(report({ id: "r1" }), "c1");
+  const plan = { ...messages[1], parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" } } }] } as unknown as UIMessage;
+  const held = async () => thoroughIn((await getChat("c1"))!.messages[1])?.report;
+  const first = await on(one);
+  await putChat({ ...chatFor(report({ id: "r1" }), "c1"), messages: [messages[0], plan] });
+  await join(first);
+  const second = await on(two);
+  await join(second); // both show the plan
+
+  await setThorough("c1", plan.id, { scope: { kind: "relevant" }, off: ["x.md"] }); // unticked here, and not copied yet
+  const again = await on(one);
+  await setThorough("c1", plan.id, { scope: { kind: "relevant" }, report: "r1" }); // started there
+  await again.syncNow();
+  const later = await on(two);
+  await setThorough("c1", plan.id, { scope: { kind: "relevant" }, off: ["x.md", "y.md"] });
+  await later.syncNow();
+  expect(later.status().database).toMatchObject({ state: "ready", message: undefined });
+  expect(await held()).toBe("r1");
+  await (await on(one)).syncNow();
+  expect(await held()).toBe("r1");
+});
+
+test("two devices that each go on from the same older report keep both conversations", async () => {
+  const [one, two] = [device(), device()];
+  const r = report({ id: "r1" });
+  const say = (id: string, role: string, text: string) => ({ id, role, parts: [{ type: "text", text }] }) as unknown as UIMessage;
+  const goOn = async (name: string) => {
+    const { id, messages } = chatFor(r, newChatId());
+    await saveTurn({ id, messages: [...messages, say(`q${name}`, "user", `${name} asks`), say(`a${name}`, "assistant", `${name} answer`)], model: "a/b", vaultLabel: "Garden" });
+  };
+  const first = await on(one);
+  await goOn("Laptop");
+  await join(first);
+  const second = await on(two);
+  await goOn("Desktop");
+  await join(second);
+  expect(JSON.stringify(await listChats())).toMatch(/Laptop answer/);
+  expect(JSON.stringify(await listChats())).toMatch(/Desktop answer/);
 });

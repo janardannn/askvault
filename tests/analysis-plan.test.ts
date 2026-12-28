@@ -66,3 +66,14 @@ test("free models cost nothing, and an unknown price is not guessed", async () =
   expect((await planRun(engine, "Q", scope, "a/free:free")).estimatedCost).toBe(0);
   expect((await planRun(engine, "Q", scope, "someone/unlisted")).estimatedCost).toBeNull();
 });
+
+test("notes in a folder that is left out aren't planned, whether they were linked or look relevant", async () => {
+  const { engine } = notesEngine({ "Work/a.md": "Decision: pricing", "Private/b.md": "Decision: pricing too" });
+  const paths = async (scope: Parameters<typeof planRun>[2]) => {
+    const plan = await planRun(engine, "What was decided about pricing?", scope, "a/cheap", ["Private"]);
+    return [...plan.notes, ...(plan.maybe ?? [])].map((n) => n.path);
+  };
+  expect(await paths({ kind: "notes", paths: ["Work/a.md", "Private/b.md"] })).toEqual(["Work/a.md"]);
+  expect(await paths({ kind: "filters", filters: {} })).toEqual(["Work/a.md"]);
+  expect(await paths({ kind: "relevant" })).not.toContain("Private/b.md");
+});

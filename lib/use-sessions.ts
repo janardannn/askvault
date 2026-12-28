@@ -20,6 +20,10 @@ export interface Session {
   effort: EffortChoice | null;
   /** When one of the two was last chosen. */
   choseAt?: number;
+  /** The chat was open already and is drawn anew, so the person can be busy somewhere else. */
+  again?: boolean;
+  /** The messages of a stored version with the same ones, in which a reading can have been started. */
+  stored?: UIMessage[];
 }
 
 /** A chat without a question yet, and what was chosen for its first one. */
@@ -67,30 +71,39 @@ export function useSessions(busy: ReadonlySet<string>) {
   /** `left` is a new chat that was left before anything was sent. */
   const startNew = useCallback((left?: NewChat) => show(blank(left)), [show]);
 
+  /**
+   * The list a chat comes from can be a moment behind what was just saved. The next
+   * question is saved with all that is shown here, so it would be saved over the rest.
+   */
+  const catchUp = useCallback((key: string, chat: StoredChat, filters: (x: Session) => Filters | undefined) => {
+    const update = (now: StoredChat | null) => {
+      if (!now || editedAt(now) <= editedAt(chat)) return;
+      // by its key, since a chat that was still open has everything already
+      set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.key === key ? { ...from(now, filters(x)), again: true } : x)) }));
+    };
+    void getChat(chat.id).then(update, () => {});
+  }, []);
+
   const open = useCallback(
     (chat: StoredChat, filters?: Filters) => {
       const session = from(chat, filters);
       show(session);
-      // the list this comes from can be a moment behind what was just saved. The next
-      // question is saved with all that is shown here, so it would be saved over the rest
-      const update = (now: StoredChat | null) => {
-        if (!now || editedAt(now) <= editedAt(chat)) return;
-        // by its key, since a chat that was still open has everything already
-        set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.key === session.key ? from(now, filters) : x)) }));
-      };
-      void getChat(chat.id).then(update, () => {});
+      catchUp(session.key, chat, () => filters);
     },
-    [show],
+    [show, catchUp],
   );
 
   /** A sync brought in a newer version of a chat that is open here. */
   const reload = useCallback((chat: StoredChat) => {
-    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? from(chat, x.filters) : x)) }));
-  }, []);
+    const session = { ...from(chat), again: true };
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...session, filters: x.filters } : x)) }));
+    catchUp(session.key, chat, (x) => x.filters);
+  }, [catchUp]);
 
-  /** Takes over the model and effort of a chat, which another device can change without a new message. */
+  /** Takes over what another device or tab can change without a new message: the model and effort of a chat, and readings that were started. */
   const follow = useCallback((chat: StoredChat) => {
-    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id && (chat.choseAt ?? 0) >= (x.choseAt ?? 0) ? { ...x, pref: chat.pref ?? null, effort: asChoice(chat.effort), choseAt: chat.choseAt } : x)) }));
+    const chosen = { pref: chat.pref ?? null, effort: asChoice(chat.effort), choseAt: chat.choseAt };
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...x, stored: chat.messages, ...((chat.choseAt ?? 0) >= (x.choseAt ?? 0) && chosen) } : x)) }));
   }, []);
 
   const toFront = useCallback((id: string) => set((s) => (s.sessions.some((x) => x.id === id) ? { ...s, active: id } : s)), []);

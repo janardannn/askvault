@@ -90,6 +90,15 @@ export function finish({ text, remarks }: Written, report: Report, byWords: bool
   return [text, "---", ...coverage(report, byWords), ...remarks].join("\n\n");
 }
 
+/** The report without the lines at its end that are shown above it in the chat anyway. */
+export function withoutCoverage(report: Report): string {
+  const at = report.markdown.lastIndexOf("\n\n---\n\n");
+  if (at < 0) return report.markdown;
+  const said = new Set(coverage(report, false));
+  const rest = report.markdown.slice(at + 7).split("\n\n").filter((line) => !said.has(line));
+  return [report.markdown.slice(0, at), ...(rest.length ? ["---", ...rest] : [])].join("\n\n");
+}
+
 function sourcesOf({ findings, notes, question }: { findings: Finding[]; notes: Notes; question: string }): Sources {
   // the mark between the quotes keeps two of them from being read as one
   const { find } = quoteChecker(findings.map((f) => unnumbered(f.quote)).join(" \u0001 "));

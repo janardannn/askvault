@@ -23,6 +23,9 @@ export interface Seen {
   pages: { run: string; page: number; of: number }[];
   cut: boolean; // a result is missing, or was shortened
   picture: boolean; // one was linked, and it can hold any words
+  missing: boolean; // a report that can't be read here any more
+  firstAt: number; // when the report in it was there for the first time, or 0
+  writtenAt: number; // and when it was last written
 }
 
 const NAMES = "\u0001names"; // no note is called this
@@ -41,7 +44,7 @@ export function seenIn(message: UIMessage): Seen {
 }
 
 function look(message: UIMessage): Seen {
-  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false, picture: false };
+  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false, picture: false, missing: false, firstAt: 0, writtenAt: 0 };
   const add = (note: unknown, run: string, from: number, to: number, text: unknown) => {
     if (typeof text !== "string" || CLEARED.test(text)) seen.cut = true;
     else seen.pieces.push({ note: String(note), run, from, to, text });
@@ -89,6 +92,15 @@ function look(message: UIMessage): Seen {
   for (const part of message.parts as any[]) {
     if (message.role === "user" && part.type === "text") add("", "said", 0, -1, part.text);
     if (message.role === "user" && part.type === ATTACHED && attachedSchema.safeParse(part.data).success) linked(part.data);
+    // a report, whose quotes were checked when it was written
+    const about = message.role === "assistant" && part.type === "text" && part.providerMetadata?.askvault;
+    if (about?.missing) seen.missing = true;
+    else if (about) {
+      add("", "report", 0, -1, part.text);
+      seen.firstAt = about.firstAt ?? 0;
+      seen.writtenAt = about.writtenAt ?? 0;
+      for (const p of Array.isArray(about.paths) ? about.paths : []) path(p);
+    }
     if (message.role === "user" || !isTool(part)) continue;
     // an answer often says what it looked for, and a message about a failure can list headings
     name(...Object.values(Object(part.input)), part.errorText);

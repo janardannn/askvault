@@ -6,6 +6,12 @@ export function stubBrowser() {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   window.matchMedia = (globalThis as any).matchMedia;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  // everything is in view
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private tell: (seen: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.tell([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
   Element.prototype.scrollIntoView = () => {};
   HTMLCanvasElement.prototype.getContext = (() => null) as any;
 }

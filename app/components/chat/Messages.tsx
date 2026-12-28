@@ -8,16 +8,17 @@ import { clock, fullTime, money, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
 import { soundPieces, sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
-import { linksOf } from "@/lib/attach/links";
 import { attachedIn, isOnlyLinked } from "@/lib/attach/send";
 import type { QuestionMeta } from "@/lib/attach/types";
 import { labelFor } from "@/lib/catalog";
-import { filtersOf, lastQuestion, type MetaEvt } from "@/lib/chats";
+import { filtersOf, lastQuestion, limitsOf, type MetaEvt } from "@/lib/chats";
 import { asChoice, EFFORT_NAMES } from "@/lib/effort";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
+import { isThorough, thoroughIn } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { Gem } from "../Gem";
+import { ThoroughAnswer, type ThoroughTools } from "../thorough/ThoroughAnswer";
 import { CopyButton } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "./Markdown";
@@ -30,12 +31,17 @@ import { ToolSteps } from "./ToolSteps";
 
 export interface MessagesProps {
   messages: UIMessage[];
+  /** The same, with each report as the text of its answer. Null until the reports are known. */
+  read: UIMessage[] | null;
   events: MetaEvt[];
   busy: boolean;
   /** The answer whose sources are in the side panel. */
   selected: string | null;
   onSources: (messageId: string) => void;
   onRetry: () => void;
+  /** Asks the last question again, in Thorough. */
+  onThorough: (question: UIMessage) => void;
+  tools: ThoroughTools;
 }
 
 const metaOf = (m: UIMessage) => (m.metadata ?? {}) as Partial<MessageMeta>;
@@ -44,10 +50,10 @@ export const textOf = (m: UIMessage) =>
 /** "Projects, #harbour", or nothing when every note was searched. */
 const scopeOf = (question?: UIMessage) => filterChips(filtersOf(question)).map((c) => c.label).join(", ");
 const NO_QUOTES: string[] = [];
-const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool) || !!metaOf(m).cut;
+const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool) || !!metaOf(m).cut || !!thoroughIn(m);
 
 /** The conversation, with markers and errors where they happened. */
-export function Messages({ messages, events, busy, selected, onSources, onRetry }: MessagesProps) {
+export function Messages({ messages, read, events, busy, selected, onSources, onRetry, onThorough, tools }: MessagesProps) {
   const last = messages.at(-1);
   const lastEvent = events.at(-1);
   const after = (id: string | null) =>
@@ -69,18 +75,33 @@ export function Messages({ messages, events, busy, selected, onSources, onRetry 
     <>
       {after(null)}
       {messages.map((m, i) => (
-        <div key={m.id} className="turn">
+        <div key={m.id} className="turn" data-message={m.id}>
           {m.role === "user" ? (
-            <Question message={m} busy={busy} />
+            <Question message={m} answer={thoroughIn(messages[i + 1]) ? messages[i + 1] : undefined} busy={busy} />
+          ) : thoroughIn(m) ? (
+            <div className="row row-assistant">
+              <Avatar />
+              <ThoroughAnswer
+                message={m}
+                question={askedBy(i)}
+                text={textOf(askedBy(i) ?? m)}
+                last={m === last}
+                busy={busy}
+                selected={m.id === selected}
+                tools={tools}
+                onSources={onSources}
+              />
+            </div>
           ) : hasContent(m) ? (
             <Answer
               message={m}
               live={isLive(m)}
-              notFound={isLive(m) ? NO_QUOTES : quotesNotFound(messages, i)}
+              notFound={isLive(m) || !read ? NO_QUOTES : quotesNotFound(read, i)}
               selected={m.id === selected}
               onSources={onSources}
               asked={askedBy(i)}
               question={!busy && m === last && question ? question : null}
+              onThorough={onThorough}
             />
           ) : null}
           {after(m.id)}
@@ -139,7 +160,7 @@ function Time({ iso }: { iso?: string }) {
   ) : null;
 }
 
-const Question = memo(function Question({ message, busy }: { message: UIMessage; busy: boolean }) {
+const Question = memo(function Question({ message, answer, busy }: { message: UIMessage; /** Set when it is a thorough one. */ answer?: UIMessage; busy: boolean }) {
   const text = textOf(message);
   const { pieces, damaged } = useMemo(() => {
     const all = attachedIn(message);
@@ -156,8 +177,11 @@ const Question = memo(function Question({ message, busy }: { message: UIMessage;
       )}
       <QuestionPieces pieces={pieces} damaged={damaged} only={isOnlyLinked(message)} format={format} />
       <div className="question-foot">
-        <QuestionActions message={message} text={text} pieces={pieces} busy={busy} />
-        <Time iso={createdAt} />
+        <QuestionActions message={message} filters={limitsOf(message, answer)} text={text} pieces={pieces} busy={busy} />
+        <span className="question-when">
+          {isThorough(message) && <span className="question-mode">Thorough</span>}
+          <Time iso={createdAt} />
+        </span>
       </div>
     </div>
   );
@@ -187,6 +211,7 @@ const Answer = memo(function Answer({
   asked,
   question,
   onSources,
+  onThorough,
 }: {
   message: UIMessage;
   live: boolean;
@@ -195,9 +220,9 @@ const Answer = memo(function Answer({
   asked?: UIMessage; // the question this answers
   question: UIMessage | null; // set on the last answer only
   onSources: (id: string) => void;
+  onThorough: (question: UIMessage) => void;
 }) {
   const idx = useNoteIndex();
-  const { draft } = useActions();
   const { model, createdAt, usage, effort, cut } = metaOf(message);
   const level = asChoice(effort);
   const reused = reusedPart(usage);
@@ -211,11 +236,6 @@ const Answer = memo(function Answer({
       return s && { startLine: s.startLine, endLine: s.endLine, heading: s.heading };
     };
   }, [sources]);
-
-  function goThrough(question: UIMessage) {
-    const again = { mode: "thorough" as const, filters: filtersOf(question), links: linksOf(soundPieces(attachedIn(question))) };
-    draft(textOf(question), again);
-  }
 
   return (
     <div className="row row-assistant">
@@ -246,8 +266,8 @@ const Answer = memo(function Answer({
               <button
                 type="button"
                 className="foot-btn"
-                title="Read every relevant note about this, and write a report"
-                onClick={() => goThrough(question)}
+                title="Read every relevant note about this in full, and write a report. You see the notes and the cost first."
+                onClick={() => onThorough(question)}
               >
                 Go through all notes
               </button>

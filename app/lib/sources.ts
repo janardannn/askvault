@@ -1,5 +1,6 @@
 /** The notes behind an answer, read from its tool calls. */
 
+import type { Report } from "@/lib/analysis/types";
 import { attachedSchema } from "@/lib/attach/schema";
 import type { Attached } from "@/lib/attach/types";
 import { findMentions, type NoteIndex } from "./note-index";
@@ -12,6 +13,8 @@ export interface SourceSection {
   endLine: number;
   text: string;
   via: Via[];
+  /** For a quote in a report: what it shows. */
+  claim?: string;
 }
 
 export interface Source {
@@ -104,4 +107,18 @@ export function sourcesOf(parts: any[], idx: NoteIndex | null, attached: Attache
 
   const rank = (s: Source) => (s.linked ? -1 : s.cited ? cited.indexOf(s.path) : cited.length + (s.read ? 0 : 1));
   return [...byPath.values()].sort((a, b) => rank(a) - rank(b));
+}
+
+/** The same for a report: every note it has quotes from, the ones it names first. Grows while the notes are read. */
+export function sourcesOfReport({ notes, markdown }: Report, idx: NoteIndex | null): Source[] {
+  const named = new Set(findMentions(markdown, idx).map((m) => m.path));
+  return notes
+    .filter((n) => n.findings.length)
+    .map(({ path, findings }) => ({
+      path,
+      cited: named.has(path),
+      read: true,
+      sections: findings.map(({ claim, quote, line }) => ({ heading: "", startLine: line, endLine: line, text: quote, via: [], claim })),
+    }))
+    .sort((a, b) => Number(b.cited) - Number(a.cited));
 }

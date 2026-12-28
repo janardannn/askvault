@@ -5,8 +5,9 @@ import type { UIMessage } from "ai";
 import { formatOf } from "@/lib/attach/format";
 import { linksOf } from "@/lib/attach/links";
 import type { Attached, QuestionMeta } from "@/lib/attach/types";
-import { filtersOf } from "@/lib/chats";
+import type { Filters } from "@/lib/engine/protocol";
 import { addPrompt } from "@/lib/prompts";
+import { isThorough } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -22,7 +23,7 @@ function nameFor(text: string): string {
 }
 
 /** What can be done with a question that was already asked. */
-export function QuestionActions({ message, text, pieces, busy }: { message: UIMessage; text: string; pieces: Attached[]; busy: boolean }) {
+export function QuestionActions({ message, filters, text, pieces, busy }: { message: UIMessage; filters: Filters; text: string; pieces: Attached[]; busy: boolean }) {
   const { edit } = useActions();
   const { vaultId } = useWorkspace();
   const [name, setName] = useState<string | null>(null); // while saving it as a prompt
@@ -31,8 +32,12 @@ export function QuestionActions({ message, text, pieces, busy }: { message: UIMe
   const back = useRef(false);
 
   function startEdit() {
-    const { only, format, vaultId: from } = (message.metadata ?? {}) as Partial<QuestionMeta>;
-    edit({ id: message.id, text, links: linksOf(pieces, from !== vaultId), only: only === true || undefined, format: formatOf(format)?.id, filters: filtersOf(message) });
+    const { only, format, links, vaultId: from } = (message.metadata ?? {}) as Partial<QuestionMeta>;
+    const thorough = isThorough(message);
+    edit({
+      id: message.id, text, links: thorough ? (links ?? []) : linksOf(pieces, from !== vaultId), only: only === true || undefined, format: formatOf(format)?.id, filters,
+      mode: thorough ? "thorough" : "ask",
+    });
     announce("Your question is back in the box. The chat stays as it is until you send it.");
   }
   function close() {

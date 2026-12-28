@@ -5,6 +5,7 @@ import type { Report } from "@/lib/analysis/types";
 import type { StoredChat } from "@/lib/chats";
 import { fold } from "@/lib/engine/filters";
 import type { Engine, NoteMeta, SectionHit } from "@/lib/engine/protocol";
+import { reportsIn } from "@/lib/thorough";
 
 const termsOf = (q: string) => fold(q).split(/\s+/).filter(Boolean);
 const hasAll = (text: string, terms: string[]) => terms.every((t) => text.includes(t));
@@ -23,14 +24,16 @@ export function findNotes(notes: NoteMeta[], query: string, limit: number): Note
   return ranked.sort((a, b) => a.rank - b.rank || a.note.path.length - b.note.path.length).slice(0, limit).map((r) => r.note);
 }
 
-export function findChats(chats: StoredChat[], query: string, limit: number): StoredChat[] {
+/** `reports` are the ones to look in as well, where a chat has them. */
+export function findChats(chats: StoredChat[], query: string, limit: number, reports: Report[] = []): StoredChat[] {
   const terms = termsOf(query);
   if (!terms.length) return [];
+  const written = new Map(reports.map((r) => [r.id, r.markdown]));
   const inTitle = chats.filter((c) => hasAll(fold(c.title), terms));
   const inText = chats.filter(
     (c) =>
       !inTitle.includes(c) &&
-      hasAll(fold(c.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))).join(" ")), terms),
+      hasAll(fold([...c.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))), ...reportsIn(c.messages).map((id) => written.get(id) ?? "")].join(" ")), terms),
   );
   return [...inTitle, ...inText].slice(0, limit);
 }

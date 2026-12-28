@@ -101,7 +101,7 @@ test("choosing the model for all chats in a chat means following it", async () =
   await eventually(async () => (await listChats())[0].pref === undefined);
 });
 
-test("an analysis started from a chat uses that chat's model", async () => {
+test("a thorough question in a chat uses that chat's model", async () => {
   stubOpenRouter(MODELS, () => sse("Done."));
   const { workspace } = await openApp();
   const plan = vi.spyOn(workspace.analysis, "plan");
@@ -111,7 +111,7 @@ test("an analysis started from a chat uses that chat's model", async () => {
   const box = await until(() => $(".view:not([hidden]) .composer textarea"));
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "what about berths?");
   box.dispatchEvent(new Event("input", { bubbles: true }));
-  await press("Review notes");
+  await press("Find the notes to read");
   await until(() => plan.mock.calls.length);
   expect(plan.mock.calls[0][2]).toBe(STEADY);
 });

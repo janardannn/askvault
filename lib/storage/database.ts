@@ -6,7 +6,7 @@
 import { decryptSecret, encryptSecret, type EncryptedBlob } from "../crypto";
 import { isSound } from "./records";
 import { newKey, openBox, type Box } from "./seal";
-import { canonical, isPrompts, keyOf, type Mirror, type SyncRecord } from "./sync";
+import { canonical, keyOf, needsOlder, type Mirror, type SyncRecord } from "./sync";
 import {
   DatabaseError,
   execute,
@@ -117,7 +117,8 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
     }
   }
 
-  async function load(rows: Row[]): Promise<{ records: SyncRecord[]; unreadable: string[] }> {
+  /** `mine` holds what this browser has. */
+  async function load(rows: Row[], mine: Map<string, SyncRecord>): Promise<{ records: SyncRecord[]; unreadable: string[] }> {
     const records: SyncRecord[] = [];
     const unreadable: string[] = [];
     for (const batch of batches(rows, (r) => r.size)) {
@@ -132,7 +133,10 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
           records.push({ kind, id, at, data });
           marks.delete(about(row)); // it may replace the version that was marked
         } catch {
-          unreadable.push(keyOf(row));
+          const own = mine.get(keyOf(row));
+          // a later version of a chat replaces it, or nothing said there from now on would be copied
+          if (kind === "chat" && own && own.at > at) records.push({ kind, id, at, data: "older" });
+          else unreadable.push(keyOf(row));
         }
       }
     }
@@ -163,14 +167,14 @@ export function databaseMirror(cfg: DatabaseConfig, key: string, signal: AbortSi
           const outdated = own !== undefined && own.at > at; // so it can't do anything, and is replaced
           if (outdated || (isSound(gone) && (await markOf(gone)) === mark)) records.push(gone);
           else forged.push(keyOf(row));
-        } else if (own && ((own.at > at && !isPrompts(own)) || (own.at === at && own.data !== null && (await markOf(own)) === mark)))
+        } else if (own && ((own.at > at && !needsOlder(own)) || (own.at === at && own.data !== null && (await markOf(own)) === mark)))
           // already here, or older than what is here: either way its contents don't matter.
-          // Prompts are put together from both, so there an older version matters too
+          // Unless the two are put together
           records.push({ kind, id, at, data: own.at > at ? "older" : own.data });
         else if (own?.at === at && own.data === null) records.push({ kind, id, at, data: "older" });
         else wanted.push(row);
       }
-      const loaded = await load(wanted);
+      const loaded = await load(wanted, mine);
       return { records: [...records, ...loaded.records], unreadable: loaded.unreadable, forged };
     },
 

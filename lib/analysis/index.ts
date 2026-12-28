@@ -42,6 +42,8 @@ export function createAnalysis(
   const { engine } = deps;
   const live = new Map<string, Live>();
   const proceeding = new Set<string>(); // taken out again when the user pauses or deletes the report
+  const calledOff = new Set<string>(); // paused since its next step was last looked at
+  const awaited = new Set<string>(); // worked on in another tab
   const listeners = new Set<(report: Report) => void>();
   // what each plan listed, to tell which notes the user took out before starting
   const listed = new Map<string, string[]>();
@@ -74,17 +76,19 @@ export function createAnalysis(
     return run;
   }
 
+  /** One of this browser's other vaults. On another device the same vault has another id, so an unknown one says nothing. */
+  async function isOtherVault(id: string): Promise<boolean> {
+    if (id === deps.vaultId) return false;
+    const vaults = await transact<{ id: string }[] | undefined>([HANDLES_STORE], "readonly", (tx) => tx.objectStore(HANDLES_STORE).get("vaults"));
+    return !!vaults?.some((v) => v.id === id);
+  }
+
   /** Reports made on another device carry another id for the same vault, so there the name has to do. After a move or a new name here, the notes decide. */
   async function checkVault(report: Report): Promise<void> {
     if (report.vaultId === deps.vaultId) return;
-    if (report.vaultLabel === deps.vaultLabel) {
-      const vaults = await transact<{ id: string }[] | undefined>([HANDLES_STORE], "readonly", (tx) =>
-        tx.objectStore(HANDLES_STORE).get("vaults"),
-      );
-      if (!vaults?.some((v) => v.id === report.vaultId)) return;
-    }
+    if (report.vaultLabel === deps.vaultLabel && !(await isOtherVault(report.vaultId))) return;
     if (!(await hasNotesOf(engine, report, deps.getLeftOut())))
-      throw new Error(`This report is about the vault "${report.vaultLabel}". Open that vault to continue, or start a new analysis here.`);
+      throw new Error(`This report is about the vault "${report.vaultLabel}". Open that vault to continue, or ask your question again here.`);
   }
 
   const isGoing = ({ run, again }: Live) => again || (run.report.state === "running" && !run.stop);
@@ -96,7 +100,7 @@ export function createAnalysis(
     const { run } = current;
     checkAgreed((await lookAhead(deps, run.report, run.progress, "resume", agreed.model)).next, agreed);
     if (live.get(run.report.id) !== current) return false;
-    if (isGoing(current)) return true;
+    if (isGoing(current) || !proceeding.has(run.report.id)) return true; // or it was paused or deleted while this was worked out
     run.report = { ...run.report, model: agreed.model };
     run.progress = { ...run.progress, modelRefused: false };
     const allowed = allowedBy(agreed);
@@ -112,10 +116,29 @@ export function createAnalysis(
   async function settle(report: Report): Promise<Report | null> {
     const mine = live.get(report.id);
     if (mine) return mine.run.report;
-    if (report.state !== "running" || (await isLocked(report.id))) return report;
+    if (report.state !== "running") return report;
+    if (await isLocked(report.id)) {
+      hearOf(report.id);
+      return report;
+    }
     return updateReport(report.id, (now) =>
       now.state === "running" && now.updatedAt === report.updatedAt ? { ...now, state: "paused" } : null,
     );
+  }
+
+  /** Says how it stands once the other tab stops, which can be long after this one has taken over the vault. */
+  function hearOf(id: string): void {
+    if (awaited.has(id)) return;
+    awaited.add(id);
+    void lockReport(id, { wait: true })
+      .then(async (release) => {
+        awaited.delete(id);
+        if (!release) return;
+        release();
+        const report = await get(id);
+        if (report && !live.has(id)) emit(report);
+      })
+      .catch(() => {});
   }
 
   async function get(id: string): Promise<Report | null> {
@@ -127,7 +150,7 @@ export function createAnalysis(
     async plan(question, scope, model) {
       if (!question.trim()) throw new Error("Type a question first.");
       await ensureCatalog();
-      const plan = await planRun(engine, question.trim(), scope, resolveModel(model ?? deps.getModel()));
+      const plan = await planRun(engine, question.trim(), scope, resolveModel(model ?? deps.getModel()), deps.getLeftOut());
       listed.set(planKey(plan), plan.notes.map((n) => n.path));
       return plan;
     },
@@ -170,18 +193,22 @@ export function createAnalysis(
 
     async pause(id) {
       proceeding.delete(id);
+      calledOff.add(id);
       const mine = live.get(id);
       if (!mine) {
         const report = await get(id);
         if (report?.state === "running") throw new Error(ELSEWHERE);
+        if (report) emit(report); // it stopped in another tab, or with one, and the window may not know
         return;
       }
+      if (!isGoing(mine) && ["done", "failed"].includes(mine.run.report.state)) return; // it has just ended
       mine.again = false;
       mine.run.halt({ state: "paused" });
       await mine.run.save({ state: mine.run.stop!.state === "over-budget" ? "over-budget" : "paused" });
     },
 
     async preview(id, step) {
+      calledOff.delete(id);
       const report = await get(id);
       if (!report) throw new Error(GONE);
       await checkVault(report);
@@ -191,7 +218,7 @@ export function createAnalysis(
     },
 
     async proceed(id, agreed) {
-      if (proceeding.has(id)) return;
+      if (proceeding.has(id) || calledOff.has(id)) return;
       proceeding.add(id);
       try {
         const mine = live.get(id);
@@ -237,6 +264,7 @@ export function createAnalysis(
       return reports.filter((r) => r !== null);
     },
     get,
+    isOtherVault,
     isHere: (report) => checkVault(report).then(() => true, () => false),
 
     async rename(id, title) {

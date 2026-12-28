@@ -10,6 +10,7 @@ import { readPicture } from "@/lib/attach/pictures";
 import { readLinks, type Read, type ReadFrom } from "@/lib/attach/resolve";
 import type { Attached, AttachedNote, AttachedPicture, Link, Linked } from "@/lib/attach/types";
 import type { StoredChat } from "@/lib/chats";
+import { report as reportOf } from "./storage-samples";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { countTokens } from "@/lib/engine/parse";
 import type { Engine } from "@/lib/engine/protocol";
@@ -461,4 +462,14 @@ test("sending reads everything again, and names the first problem", async () => 
   await w.show([linkTo(note("a.md")), linkTo(note("gone.md")), linkTo(note("gone too.md"))]);
   await act(() => expect(w.now.prepare()).rejects.toThrow('There is no note at "gone.md".'));
   expect(w.now.read.get(keyOf(note("gone.md")))?.problem).toBe('There is no note at "gone.md".');
+});
+
+test("a linked chat whose report is about another vault keeps to the folders left out there", async () => {
+  // asked while this vault was open, and its report is from another one
+  const messages = [{ id: "q", role: "user", parts: [{ type: "text", text: "Pricing?" }] }, { id: "a", role: "assistant", metadata: { vaultId: "here" }, parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, report: "r1" } }] }];
+  const getReport = async () => reportOf({ id: "r1", vaultId: "there" });
+  const about = async (leftOutAnywhere: string[]) =>
+    (await (await reader({}, { vaultId: "here", leftOut: [], leftOutAnywhere, getChat: async () => chatOf(messages), getReport })).one({ kind: "chat", id: "c", title: "x" })).problem;
+  expect(await about(["Work"])).toContain("left out");
+  expect(await about(["Private"])).toBeUndefined();
 });

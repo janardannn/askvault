@@ -5,16 +5,18 @@ import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import { soundPieces } from "@/app/lib/sources";
 import { aboutChat, chosenBy } from "./about-app";
+import type { Scope } from "./analysis/types";
 import { linkedPaths, onlyLinked } from "./attach/links";
 import { attachedIn, isOnlyLinked } from "./attach/send";
-import { ATTACHED, type Outgoing, type QuestionMeta } from "./attach/types";
+import { ATTACHED, type Linked, type Outgoing, type QuestionMeta } from "./attach/types";
 import { AUTO_FREE, labelFor, markRefused, resolveModel } from "./catalog";
-import { filtersOf, lastQuestion, saveTurn, type MetaEvt } from "./chats";
+import { filtersOf, getChat, lastQuestion, saveTurn, setThorough, type MetaEvt } from "./chats";
 import type { EffortChoice } from "./effort";
 import type { Filters, MessageMeta } from "./engine/protocol";
 import { explainError, isPrivacyRefusal, rawError, settingsFor } from "./errors";
 import { repairHistory } from "./history";
 import { excludedAnywhere, excludedIn, getSettings } from "./settings";
+import { keepReports, reportsIn, thoroughIn, thoroughTurn, withThorough, type Thorough } from "./thorough";
 import { createVaultTransport } from "./transport";
 import { useCatalog } from "./use-catalog";
 import type { Workspace } from "./workspace";
@@ -34,9 +36,12 @@ export interface SessionOptions {
   effort: EffortChoice | null;
   /** For the next question. An answer keeps the ones its question was sent with. */
   filters: Filters;
+  /** A stored version of the same messages that came in since. */
+  stored?: UIMessage[];
   /** The person's own instructions for the assistant. */
   extra: string;
-  onSaved: () => void;
+  /** `own` is this chat, when something was just said in it. */
+  onSaved: (own?: string) => void;
 }
 
 /** The model that wrote the last answer in a saved chat. */
@@ -63,6 +68,19 @@ function questionFrom({ text, attached = [], only, format }: Outgoing, filters: 
   return { role: "user", metadata, parts: [...words, ...attached.map((data) => ({ type: ATTACHED, data }))] } as unknown as UIMessage;
 }
 
+/** A question that is answered with a report, once the person has seen what it reads. */
+export interface ThoroughQuestion {
+  text: string;
+  scope: Scope;
+  filters: Filters;
+  links?: Linked[];
+  /** The question this one takes the place of. Everything after it goes too. */
+  replaces?: string;
+}
+
+/** Ticks come fast after one another, and are saved together. */
+const SETTLE = 600;
+
 /** A chat keeps the free model it started with, unless that model has a problem. */
 function useSessionModel(pref: string) {
   const { best, notice } = useCatalog();
@@ -85,6 +103,7 @@ export function useChatSession(opts: SessionOptions) {
   live.current = { ...opts, model };
 
   const messagesRef = useRef<UIMessage[]>(opts.initialMessages);
+  const setMessagesRef = useRef<(change: (all: UIMessage[]) => UIMessage[]) => void>(() => {});
   // markers shown between messages, never sent to the model
   const [events, setEventState] = useState<MetaEvt[]>(opts.initialEvents);
   const eventsRef = useRef(events);
@@ -119,9 +138,11 @@ export function useChatSession(opts: SessionOptions) {
           const status = await workspace.engine.status();
           const all = messagesRef.current;
           const messages = all.slice(0, all.map((m) => m.role).lastIndexOf("user") + 1); // without the answer being written
-          return aboutChat({ model: sentTo.current, chosenBy: chosenBy(pref, own), effort: { asked: sentWith.current, own: effort !== null }, settings: getSettings(), vaultId: workspace.vaultId, status, messages });
+          const reports = new Map(await Promise.all(reportsIn(messages).map(async (id) => [id, await workspace.analysis.get(id)] as const)));
+          return aboutChat({ findReport: (id) => reports.get(id), model: sentTo.current, chosenBy: chosenBy(pref, own), effort: { asked: sentWith.current, own: effort !== null }, settings: getSettings(), vaultId: workspace.vaultId, status, messages });
         },
         vaultId: workspace.vaultId,
+        getReport: (id) => workspace.analysis.get(id),
         getLeftOut: () => excludedIn(getSettings(), workspace.vaultId),
         getLeftOutAnywhere: () => excludedAnywhere(getSettings()),
         onCompact: () => {
@@ -138,13 +159,22 @@ export function useChatSession(opts: SessionOptions) {
     [apiKey, id, workspace, setEvents],
   );
 
+  /** Shows the readings that were started in another tab or on another device since. */
+  const takeReports = useCallback((stored: UIMessage[]) => {
+    if (keepReports(messagesRef.current, stored) !== messagesRef.current) setMessagesRef.current((all) => keepReports(all, stored));
+  }, []);
+
+  useEffect(() => {
+    if (opts.stored) takeReports(opts.stored);
+  }, [opts.stored, takeReports]);
+
   const persist = useCallback(
     async (messages: UIMessage[], { late }: { late: boolean }) => {
       const { model: used, vaultLabel, own, effort, onSaved } = live.current;
-      await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, late });
-      onSaved();
+      takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, late }));
+      onSaved(id);
     },
-    [id],
+    [id, takeReports],
   );
 
   const { messages, sendMessage, regenerate, stop, status, setMessages } = useChat({
@@ -184,6 +214,7 @@ export function useChatSession(opts: SessionOptions) {
     },
   });
   messagesRef.current = messages;
+  setMessagesRef.current = setMessages as never;
 
   // save the question as soon as it is sent, so closing the tab can't lose it
   useEffect(() => {
@@ -192,27 +223,32 @@ export function useChatSession(opts: SessionOptions) {
 
   const busy = status === "submitted" || status === "streaming";
 
-  function send(outgoing: Outgoing) {
+  /** The messages a new question comes after. An earlier question that it replaces goes, with all that followed. */
+  function before(replaces: string | undefined): UIMessage[] {
+    const all = messages as UIMessage[];
+    const at = replaces ? all.findIndex((m) => m.role === "user" && m.id === replaces) : -1;
+    if (at < 0) return all;
+    const kept = all.slice(0, at);
+    // not with sendMessage's own `messageId`, which would be saved as a part of the question
+    setMessages(kept as never);
+    setEvents(eventsOf(kept, eventsRef.current));
+    sentTo.current = lastModelOf(kept) ?? model;
+    return kept;
+  }
+
+  function send(outgoing: Outgoing, filters = opts.filters) {
     if ((!outgoing.text.trim() && !outgoing.attached?.length) || busy) return;
     // not awaited: the folder is checked while the model decides what to look up
     void workspace.engine.sync().catch(() => {});
-    const all = messages as UIMessage[];
-    const at = outgoing.replaces ? all.findIndex((m) => m.role === "user" && m.id === outgoing.replaces) : -1;
-    const before = at < 0 ? all : all.slice(0, at);
-    if (at >= 0) {
-      // not with sendMessage's own `messageId`, which would be saved as a part of the question
-      setMessages(before as never);
-      setEvents(eventsOf(before, eventsRef.current));
-      sentTo.current = lastModelOf(before) ?? model;
-    }
-    if (before.length > 0 && model !== sentTo.current)
+    const earlier = before(outgoing.replaces);
+    if (lastModelOf(earlier) && model !== sentTo.current)
       setEvents([
         ...eventsRef.current,
-        { id: `m${Date.now()}`, kind: "model", label: labelFor(model), afterId: before.at(-1)?.id ?? null },
+        { id: `m${Date.now()}`, kind: "model", label: labelFor(model), afterId: earlier.at(-1)?.id ?? null },
       ]);
     sentTo.current = model;
     sentWith.current = opts.effort ?? getSettings().effort;
-    asked.current = questionFrom(outgoing, opts.filters, workspace.vaultId);
+    asked.current = questionFrom(outgoing, filters, workspace.vaultId);
     start();
     void sendMessage(asked.current as never);
   }
@@ -225,5 +261,64 @@ export function useChatSession(opts: SessionOptions) {
     void regenerate();
   }
 
-  return { messages: messages as UIMessage[], events, model, busy, send, retry, stop };
+  // ---- Thorough: the model isn't asked here, lib/analysis does that once the person has agreed
+
+  function askThorough({ replaces, scope, filters, ...question }: ThoroughQuestion) {
+    if (!question.text.trim() || busy) return;
+    const all = [...before(replaces), ...thoroughTurn(question, scope, filters, workspace.vaultId)];
+    messagesRef.current = all;
+    setMessages(all as never);
+    void persist(all, { late: false });
+  }
+
+  const unsaved = useRef<{ messageId: string; data: Thorough; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const isOpen = useRef(true);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => void (isOpen.current = false);
+  }, []);
+  const saveChoice = useCallback(() => {
+    const waiting = unsaved.current;
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    unsaved.current = null;
+    const { messageId, data } = waiting;
+    const { report } = data;
+    void setThorough(id, messageId, data, report && workspace.vaultId).then(async (holds) => {
+      // another device deleted the chat, but the person has it open and has just agreed to this. So it is saved again, as with a new question
+      const isShown = () => isOpen.current && messagesRef.current.some((m) => m.id === messageId);
+      if (report && !holds && isShown() && !(await getChat(id)) && isShown()) return persist(messagesRef.current, { late: false });
+      // the chat was deleted here, or this was started in another tab as well
+      if (report && holds?.report !== report) void workspace.analysis.pause(report).catch(() => {});
+      if (holds?.report && holds.report !== report) setMessagesRef.current((all) => all.map((m) => (m.id === messageId ? withThorough(m, holds) : m)));
+      live.current.onSaved();
+    });
+  }, [id, workspace, persist]);
+  useEffect(() => saveChoice, [saveChoice]); // when the chat closes
+
+  /** Changes a thorough answer. Safe while another answer is written, which only touches the last message. */
+  const change = useCallback(
+    (messageId: string, data: Thorough) => {
+      setMessages((all) => (all as UIMessage[]).map((m) => (m.id === messageId ? withThorough(m, data, data.report && workspace.vaultId) : m)) as never);
+      if (unsaved.current?.messageId !== messageId) saveChoice();
+      if (unsaved.current) clearTimeout(unsaved.current.timer);
+      unsaved.current = { messageId, data, timer: setTimeout(saveChoice, SETTLE) };
+      if (data.report) saveChoice(); // it costs money, so it is never lost
+    },
+    [setMessages, saveChoice, workspace],
+  );
+
+  /** Whether this reading was already started in another tab. Then its report shows here from now on. */
+  const isStarted = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      const stored = (await getChat(id).catch(() => null))?.messages ?? [];
+      if (!thoroughIn(stored.find((m) => m.id === messageId))?.report) return false;
+      takeReports(stored);
+      live.current.onSaved();
+      return true;
+    },
+    [id, takeReports],
+  );
+
+  return { messages: messages as UIMessage[], events, model, busy, send, askThorough, change, isStarted, retry, stop };
 }

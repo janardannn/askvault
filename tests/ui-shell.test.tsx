@@ -140,6 +140,32 @@ test("a panel's width can be changed from the keyboard and is remembered", async
   expect(JSON.parse(localStorage.getItem("askvault.layout.v1")!).sidebar).toBe(now);
 });
 
+test("the two sides leave the chat its room in a small window, and follow the pointer at once", async () => {
+  localStorage.setItem("askvault.layout.v1", JSON.stringify({ sidebar: 420, panel: 640, panelOpen: true }));
+  const large = window.innerWidth;
+  const resize = (width: number) => {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    window.dispatchEvent(new Event("resize"));
+  };
+  resize(1600);
+  await openApp();
+  const widths = () => [$(".sidebar")!, $(".side-panel")!].map((el) => parseInt(el.style.width));
+  await until(() => $(".side-panel"));
+  expect(widths()).toEqual([420, 640]);
+  resize(1000);
+  await until(() => widths()[1] < 640);
+  expect(widths()).toEqual([280, 420]);
+  const line = $("[role=separator][aria-label='Side panel width']")!;
+  expect([line.getAttribute("aria-valuenow"), line.getAttribute("aria-valuemax")]).toEqual(["420", "420"]);
+  line.focus();
+  key("ArrowRight"); // narrower
+  await until(() => widths()[1] === 396);
+  resize(1600);
+  await until(() => widths()[0] === 420); // as it was left there
+  expect(widths()).toEqual([420, 396]);
+  resize(large);
+});
+
 test("a lost folder is explained, and trying again asks Chrome first", async () => {
   const onAllow = vi.fn(async () => true);
   const { engine } = await openApp({ props: { onAllow } });
@@ -202,10 +228,10 @@ test("assistant preferences from another device are used and shown at once, and 
   expect(JSON.stringify(bodies[0])).toContain("Always answer in Hindi");
 });
 
-test("opening an old chat goes back to asking, also after an analysis was begun", async () => {
+test("opening an old chat goes back to asking, also after Thorough was chosen", async () => {
   await putChat({ ...chat, id: "a", title: "Berth prices", updatedAt: 5 });
   await openApp();
-  await press("New analysis", $(".sidebar")!);
+  await press("Thorough");
   await until(() => $("textarea[aria-label='What do you want to find out?']"));
   await press(/^Berth prices/, $(".sidebar")!);
   await until(() => !$("textarea[aria-label='What do you want to find out?']"));

@@ -350,6 +350,27 @@ test("a run that is going in another tab can't be looked ahead of or taken over"
   await expect(two.preview(id, "resume")).rejects.toThrow(/another tab/);
 });
 
+test("a tab that has taken over hears when the run in the other one stops", async () => {
+  const fake = notesEngine(decisions(8));
+  let letGo = () => {};
+  const stuck = scriptedModel(async (req, n) => (n > 2 && (await new Promise<void>((r) => (letGo = r))), careful(req)));
+  const one = open(fake, stuck.ask);
+  const id = await one.start(await one.plan("Q?", everything));
+  await vi.waitFor(async () => expect(readCount((await getReport(id))!)).toBeGreaterThan(0));
+  const two = open(fake, scriptedModel().ask);
+  const heard: string[] = [];
+  two.subscribe((r) => heard.push(r.state));
+  expect((await two.list())[0].state).toBe("running");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(heard).toEqual([]);
+  locks.closeTab();
+  await vi.waitFor(() => expect(heard).toEqual(["paused"]));
+  letGo();
+  // and Pause shows what is so, in a window that still says it is going
+  await two.pause(id);
+  expect(heard).toEqual(["paused", "paused"]);
+});
+
 test("another tab that finished the run meanwhile leaves nothing to agree to", async () => {
   const { fake, analysis, id } = await paused();
   const model = scriptedModel(billed);
@@ -425,6 +446,37 @@ test("pausing while a report is about to run again wins too", async () => {
   expect((await analysis.get(id))?.state).toBe("paused");
   await go(analysis, id, "resume");
   expect((await settled(analysis, id)).state).toBe("done");
+});
+
+test("pausing while Continue is worked out wins, also with answers from before still on their way", async () => {
+  const fake = notesEngine(decisions(12));
+  const waiting: (() => void)[] = [];
+  const model = scriptedModel(async (req) => (await new Promise<void>((r) => waiting.push(r)), careful(req)));
+  const analysis = open(fake, model.ask, { model: () => "a/cheap" });
+  const id = await analysis.start(await analysis.plan("What was decided?", everything));
+  await vi.waitFor(() => expect(model.requests).toHaveLength(4));
+  await analysis.pause(id);
+  const next = await analysis.preview(id, "resume");
+  const { listNotes } = fake.engine;
+  fake.engine.listNotes = async (q) => (await new Promise((r) => setTimeout(r, 30)), listNotes(q)); // a large vault
+  const going = analysis.proceed(id, next);
+  await new Promise((r) => setTimeout(r, 5));
+  await analysis.pause(id); // its chat was deleted
+  await going;
+  waiting.splice(0).forEach((r) => r());
+  expect((await settled(analysis, id)).state).toBe("paused");
+  expect(model.requests).toHaveLength(4);
+});
+
+test("a yes from before a pause doesn't count any more", async () => {
+  const { analysis, model, id } = await paused();
+  const next = await analysis.preview(id, "resume");
+  const asked = model.requests.length;
+  await analysis.pause(id);
+  await analysis.proceed(id, next);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(model.requests).toHaveLength(asked);
+  expect((await analysis.get(id))?.state).toBe("paused");
 });
 
 test("a step that fails to start doesn't keep the report locked", async () => {

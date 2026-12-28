@@ -69,7 +69,7 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
           <dt>Cost so far</dt>
           <dd>
             {money(cost)}
-            {!!estimatedCost && <small> of {roughly(estimatedCost)}</small>}
+            {!!estimatedCost && roughly(estimatedCost) !== money(cost) && <small> of {roughly(estimatedCost)}</small>}
           </dd>
         </div>
         {failed > 0 && (
@@ -79,9 +79,29 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
           </div>
         )}
       </dl>
+      <Failed notes={report.notes} />
       <Unsure of={report} />
-      {state === "running" && <p className="side-note">You can leave this page. Closing the tab pauses the run.</p>}
+      {state === "running" && <p className="side-note">You can ask other things meanwhile, or open another chat. Closing the tab pauses the reading.</p>}
     </section>
+  );
+}
+
+/** Which notes couldn't be read, and why. */
+function Failed({ notes }: { notes: Report["notes"] }) {
+  const failed = notes.filter((n) => n.status === "failed");
+  if (!failed.length) return null;
+  return (
+    <details className="failed-notes">
+      <summary>Which {failed.length === 1 ? "note" : "notes"} couldn’t be read</summary>
+      <ul>
+        {failed.map((n) => (
+          <li key={n.path}>
+            {n.path}
+            {n.error && <span className="muted">: {n.error}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -106,19 +126,7 @@ export function Coverage({ report, busy, onRetry }: { report: Report; busy: bool
           </button>
         )}
       </p>
-      {failed.length > 0 && (
-        <details>
-          <summary>Which notes</summary>
-          <ul>
-            {failed.map((n) => (
-              <li key={n.path}>
-                {n.path}
-                {n.error && <span className="muted">: {n.error}</span>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <Failed notes={report.notes} />
       <Unsure of={report} />
       {droppedQuotes > 0 && (
         <p className="side-note">

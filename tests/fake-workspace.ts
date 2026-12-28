@@ -57,6 +57,8 @@ export interface FakeOptions {
   maybe?: string[];
   notes?: Record<string, FakeNote>;
   vaultId?: string;
+  /** Ids of this browser's other vaults. */
+  otherVaults?: string[];
   blocked?: boolean;
   failed?: string[];
   /** Notes a plan reports as impossible to open. */
@@ -224,11 +226,12 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
   const changed = emitter<Report>();
   const started: RunPlan[] = [];
   const proceeded: NextRun[] = [];
+  const paused: string[] = []; // every report that was asked to stop
   let runs = 0;
   const PRICE = 0.4 / 1_000_000;
 
   const save = (r: Report) => {
-    const next = { ...r, updatedAt: Date.now() };
+    const next = { ...r, updatedAt: Math.max(Date.now(), r.updatedAt + 1) }; // each version is later than the one before, as in the real one
     reports.set(r.id, next);
     changed.emit(next);
     return next;
@@ -258,7 +261,7 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
       const r = reports.get(id);
       if (!r || r.state !== "running") return;
       const i = r.notes.findIndex((n) => n.status === "waiting");
-      if (i < 0) return void save({ ...r, state: "done", markdown: write(r), droppedQuotes: 2 });
+      if (i < 0) return void save({ ...r, state: "done", markdown: write(r), written: { first: r.written?.first ?? Date.now(), last: Date.now() }, droppedQuotes: 2 });
       const cost = r.cost + tokensOf(notes[r.notes[i].path]) * PRICE * (opts.overspend ? 3 : 1);
       const next = { ...r, cost, notes: r.notes.map((n, j) => (j === i ? readOne(n.path) : n)) };
       const over = !!opts.overspend && r.estimatedCost !== null && cost > r.estimatedCost * 1.25;
@@ -299,7 +302,11 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
       go(id);
       return id;
     },
-    pause: async (id) => void save({ ...reports.get(id)!, state: "paused" }),
+    // the real one only calls off a report that isn't going yet, and leaves an ended one alone
+    pause: async (id) => {
+      paused.push(id);
+      if (reports.get(id)?.state === "running") save({ ...reports.get(id)!, state: "paused" });
+    },
     async preview(id, step) {
       const r = reports.get(id)!;
       const tokens = toRead(r, step).reduce((sum, path) => sum + tokensOf(notes[path]), 0);
@@ -320,12 +327,13 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
     list: async () => [...reports.values()].sort((a, b) => b.updatedAt - a.updatedAt),
     get: async (id) => reports.get(id) ?? null,
     isHere: async (r) => r.vaultId === (opts.vaultId ?? "fake") || r.vaultLabel === "Fjord notes",
+    isOtherVault: async (id) => (opts.otherVaults ?? []).includes(id),
     rename: async (id, title) => void save({ ...reports.get(id)!, title }),
     remove: async (id) => void reports.delete(id),
     exportMarkdown: (r) => `# ${r.title}\n\n${r.markdown}`,
     subscribe: changed.on,
   };
-  return { analysis, started, proceeded, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
+  return { analysis, started, proceeded, paused, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
 }
 
 export function createFakeStorage() {

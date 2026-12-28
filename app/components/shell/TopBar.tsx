@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChatInfo } from "../chat/ChatView";
-import { count, money } from "@/app/lib/format";
+import { count, money, plural } from "@/app/lib/format";
 import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
@@ -82,15 +82,21 @@ function VaultStatus() {
 }
 
 function Cost({ info }: { info: ChatInfo }) {
-  const { cost, unknown, input, output, cached, answers } = info.cost;
+  const { cost, unknown, input, output, cached, answers, reports } = info.cost;
   const partial = unknown > 0;
-  const detail = !answers
-    ? "Nothing spent in this chat yet"
-    : `${count(answers)} ${answers === 1 ? "answer" : "answers"}, ${count(input)} tokens in, ${count(output)} out.${cached ? ` The provider still had ${count(cached)} of the tokens in from earlier steps, so they cost less.` : ""}${partial ? ` The cost of ${count(unknown)} isn't known.` : ""}`;
+  const detail =
+    [
+      answers && `${plural(answers, "answer")}, ${count(input)} tokens in, ${count(output)} out.`,
+      cached && `The provider still had ${count(cached)} of the tokens in from earlier steps, so they cost less.`,
+      reports && `${plural(reports, "report")}, whose tokens aren't counted here.`,
+      partial && `The cost of ${count(unknown)} isn't known.`,
+    ]
+      .filter(Boolean)
+      .join(" ") || "Nothing spent in this chat yet";
   return (
     <span className="cost" title={detail}>
       <span className="visually-hidden">This chat has cost </span>
-      {partial && cost === 0 && answers ? "Cost unknown" : `${partial ? "at least " : ""}${money(cost)}`}
+      {partial && cost === 0 ? "Cost unknown" : `${partial ? "at least " : ""}${money(cost)}`}
     </span>
   );
 }

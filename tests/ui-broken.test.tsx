@@ -67,7 +67,7 @@ test("a report that can't be shown leaves the rest working, and can be deleted t
   await until(() => !$(".broken"));
   expect((await analysis.analysis.list()).map((r) => r.id)).toEqual(["good"]);
   await press(/^Sound report/, $(".sidebar")!);
-  await until(() => $(".report h2")?.textContent === "Sound report");
+  await until(() => $(".view:not([hidden]) .coverage"));
 });
 
 test("an item in the sidebar that can't be drawn doesn't hide the others", async () => {

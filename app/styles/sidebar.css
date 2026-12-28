@@ -1,5 +1,5 @@
 .sidebar-inner { display: flex; flex-direction: column; min-height: 0; padding: 12px 10px 8px; }
-.side-new { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.side-new { display: grid; }
 .side-new button { padding-inline: 8px; white-space: nowrap; }
 .side-search { position: relative; margin: 10px 0 6px; }
 .side-search > .icon { position: absolute; top: 10px; left: 10px; color: var(--faint); pointer-events: none; }

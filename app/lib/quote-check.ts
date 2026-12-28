@@ -15,8 +15,12 @@ const checked = new WeakMap<UIMessage, string[]>();
 /** For a finished answer. Worked out once, since neither it nor what came before it changes. */
 export function quotesNotFound(messages: UIMessage[], at: number): string[] {
   if (messages[at]?.role !== "assistant") return NONE;
-  let quotes = checked.get(messages[at]);
-  if (!quotes) checked.set(messages[at], (quotes = check(messages[at], messages.slice(0, at))));
+  const known = checked.get(messages[at]);
+  if (known) return known;
+  const before = messages.slice(0, at);
+  if (before.some((m) => seenIn(m).missing)) return NONE; // the words may be in that report, which can still come
+  const quotes = check(messages[at], before);
+  checked.set(messages[at], quotes);
   return quotes;
 }
 
@@ -34,8 +38,11 @@ const LEAST = 3;
 function check(answer: UIMessage, before: UIMessage[]): string[] {
   const text = unstuck(textOf(answer));
   if (!QUOTED.test(text) && !EMPHASISED.test(text)) return NONE;
+  const answered = Date.parse((answer.metadata as { createdAt?: string } | undefined)?.createdAt ?? "");
   const everything = [...before, answer].map(seenIn);
   if (everything.some((s) => s.picture)) return NONE; // the words may be in the picture
+  // or in a report as it was then. One that was still being read had no words yet
+  if (everything.some((s) => s.writtenAt > answered && !(s.firstAt > answered))) return NONE;
   const question = before.filter((m) => m.role === "user").at(-1);
   const near = wordsByNote([seenIn(answer), ...(question ? [seenIn(question)] : [])]);
   const { marked, restore } = markNotes(text, everything.flatMap((s) => s.paths));

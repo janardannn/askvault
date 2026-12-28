@@ -2,6 +2,9 @@
 
 import type { Engine, IndexStatus } from "../engine/protocol";
 
+// kept with the report, so it is mostly read in the tab that took over
+const MOVED = "askvault was opened in another tab, so this stopped.";
+
 /** Has the engine look for changes in the folder. Unless that worked, the index may be behind. */
 export async function lookForChanges(engine: Engine): Promise<{ worked: boolean; status: IndexStatus | null }> {
   const since = Date.now();
@@ -17,7 +20,7 @@ export async function lookForChanges(engine: Engine): Promise<{ worked: boolean;
  */
 export async function vaultProblem(engine: Engine, err: unknown): Promise<string | null> {
   const { worked, status } = await lookForChanges(engine);
-  return worked ? null : (status?.message ?? reasonFor(err));
+  return worked ? null : status?.state === "blocked" ? MOVED : (status?.message ?? reasonFor(err));
 }
 
 /** Brings the index up to date before notes are chosen from it. When that fails, this says what may be missing. */

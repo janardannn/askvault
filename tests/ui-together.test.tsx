@@ -78,7 +78,9 @@ test("going through all notes brings the links to the message box", async () => 
   await press("Go through all notes");
   await until(() => box().value === "sum up [[Harbour app]]");
   await until(() => front().querySelector(".link-row .chip-text")?.textContent === "Harbour app");
-  expect(front().querySelector(".composer-scope")!.textContent).toContain("Notes I linked");
+  expect(front().querySelector(".composer-scope")).toBeTruthy();
+  await press("Find the notes to read", front());
+  await until(() => front().querySelector(".plan-title")?.textContent === "1 note you linked");
 });
 
 test("a prompt gets the note that is open next to the chat, and the list leaves out the chat itself", async () => {

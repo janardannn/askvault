@@ -15,6 +15,7 @@ import {
 import type { EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
 import { checkChat } from "./storage/records";
+import { keepReports, thoroughIn, withThorough, type Thorough } from "./thorough";
 
 export interface MetaEvt {
   id: string;
@@ -69,6 +70,12 @@ export const lastQuestion = (messages: UIMessage[]) => messages.filter((m) => m.
 /** What the notes were limited to when this question was sent. Kept with the question. */
 export function filtersOf(question: UIMessage | undefined): Filters {
   return (question?.metadata as { filters?: Filters } | undefined)?.filters ?? {};
+}
+
+/** The same for a thorough question, whose filter can be changed in the list of notes until the reading starts. */
+export function limitsOf(question: UIMessage | undefined, answer: UIMessage | undefined): Filters {
+  const scope = thoroughIn(answer)?.scope;
+  return (scope && scope.kind !== "notes" && scope.filters) || thoroughIn(answer)?.limits || filtersOf(question);
 }
 
 export async function listChats(): Promise<StoredChat[]> {
@@ -165,7 +172,10 @@ export async function importChats(raw: unknown): Promise<{ added: number; damage
       continue;
     }
     const saved = await change(chat.id, (now, gone) => {
-      if (now && editedAt(now) >= editedAt(chat)) return null;
+      const [newer, older] = now && editedAt(now) >= editedAt(chat) ? [now, chat] : [chat, now];
+      const messages = keepReports(newer.messages, older?.messages);
+      if (messages !== newer.messages) return { ...newer, messages, editedAt: nextEdit(editedAt(newer), older && editedAt(older)) };
+      if (newer === now) return null;
       // importing a chat that was deleted since is a request to have it back
       return gone && gone.at >= editedAt(chat) ? { ...chat, editedAt: nextEdit(gone.at) } : chat;
     });
@@ -190,17 +200,19 @@ export async function saveTurn(params: {
   effort?: EffortChoice | null;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
   late?: boolean;
-}): Promise<void> {
+}): Promise<UIMessage[]> {
   // never persist empty-parts stubs — they fail validateUIMessages on reload
   const messages = params.messages.filter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
-  if (messages.length === 0) return;
+  if (messages.length === 0) return [];
+  let kept = messages;
   const isNew = (choice: string | null | undefined, before: string | undefined) => choice !== undefined && choice !== (before ?? null);
   await change(params.id, (existing, gone) => {
     if (params.late && gone) return null;
     const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
+    kept = keepReports(messages, existing?.messages); // a reading can have been started in another tab
     return {
       id: params.id,
       // keep a user-renamed title; otherwise derive from the first message
@@ -210,7 +222,7 @@ export async function saveTurn(params: {
       vaultLabel: params.vaultLabel,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-      messages,
+      messages: kept,
       events: params.events ?? existing?.events ?? [],
       pinned: existing?.pinned,
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
@@ -218,6 +230,23 @@ export async function saveTurn(params: {
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
+  return kept;
+}
+
+/**
+ * Saves what was chosen for a thorough answer, or its report, and leaves the rest of the chat as it is.
+ * A report that is there already stays. Resolves with what the answer holds now, or null when it is gone.
+ */
+export async function setThorough(id: string, messageId: string, data: Thorough, vaultId?: string): Promise<Thorough | null> {
+  let holds: Thorough | null = null;
+  await change(id, (c) => {
+    const answer = c?.messages?.find((m) => m?.id === messageId);
+    holds = thoroughIn(answer);
+    if (!c || !holds || (holds.report && holds.report !== data.report)) return null;
+    holds = data;
+    return { ...c, messages: c.messages.map((m) => (m === answer ? withThorough(m, data, vaultId) : m)), editedAt: nextEdit(editedAt(c)) };
+  });
+  return holds;
 }
 
 /** Rename a chat (marks the title as user-set so it won't auto-overwrite). */

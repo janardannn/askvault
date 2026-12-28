@@ -1,10 +1,11 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { deleteChat, getChat, importChats, listChats, putChat, renameChat, saveTurn, setChatPinned, type StoredChat } from "@/lib/chats";
+import { deleteChat, getChat, importChats, listChats, putChat, renameChat, saveTurn, setChatPinned, setThorough, type StoredChat } from "@/lib/chats";
 import { editedAt, listDeletions, onLocalChange, openDb, readState, writeState } from "@/lib/db";
 import { deleteReport, getReport, listReports, putReport } from "@/lib/reports";
 import { loadVaultHandle } from "@/lib/store";
+import { thoroughIn } from "@/lib/thorough";
 import type { Report } from "@/lib/analysis/types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -179,4 +180,26 @@ test("small saved values survive, and changes are announced", async () => {
   stop();
   await putChat(chat());
   expect(changes).toBe(2);
+});
+
+test("an older file brings back the report that a newer chat lost, and a turn never takes one away", async () => {
+  const plan = (report?: string) => [...hello, { id: "a", role: "assistant", parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, ...(report && { report }) } }] }] as any;
+  const held = async () => (await getChat("c1"))!.messages.map((m) => thoroughIn(m)?.report);
+  await putChat(chat({ updatedAt: 500, title: "Mine", messages: plan() }));
+  expect(await importChats([chat({ updatedAt: 400, title: "Theirs", messages: plan("r1") })])).toEqual({ added: 1, damaged: 0 });
+  expect(await getChat("c1")).toMatchObject({ title: "Mine" });
+  expect(await held()).toEqual([undefined, "r1"]);
+
+  const more = [...plan(), { id: "m2", role: "user", parts: [{ type: "text", text: "And now?" }] }];
+  expect(await saveTurn({ id: "c1", messages: more, model: "a/b", vaultLabel: "Garden" })).toHaveLength(3);
+  expect(await held()).toEqual([undefined, "r1", undefined]);
+  expect(await setThorough("c1", "a", { scope: { kind: "relevant" }, off: ["x.md"] })).toMatchObject({ report: "r1" });
+  expect(await setThorough("c1", "nowhere", { scope: { kind: "relevant" } })).toBeNull();
+});
+
+test("a chat whose messages are gone can be gone on with", async () => {
+  await putChat({ ...chat(), messages: null } as never);
+  const [open] = await listChats();
+  await saveTurn({ id: open.id, messages: [...open.messages, ...hello], model: "a/b", vaultLabel: "Garden" });
+  expect((await getChat(open.id))!.messages).toHaveLength(1);
 });

@@ -49,7 +49,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
       run: () => actions.openSettings(s.id),
     }));
     const recent = [...(notes ?? [])].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 5);
-    const chats = q ? findChats(library.chats ?? [], q, 6) : (library.chats ?? []).slice(0, 4);
+    const chats = q ? findChats(library.chats ?? [], q, 6, library.reports ?? []) : (library.chats ?? []).slice(0, 4);
     const reports = q ? findReports(library.reports ?? [], q, 5) : (library.reports ?? []).slice(0, 3);
     const all: { title: string; items: Omit<Item, "id">[] }[] = [
       {

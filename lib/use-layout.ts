@@ -11,7 +11,18 @@ export interface Layout {
   panelOpen: boolean | null;
 }
 
-export const LIMITS = { sidebar: { min: 220, max: 420 }, panel: { min: 300, max: 640 } };
+const LIMITS = { sidebar: { min: 220, max: 420, share: 0.28 }, panel: { min: 300, max: 640, share: 0.42 } };
+
+/** How wide each of the two can be in this window, so that a chat between them keeps its room. */
+export function useLimits(): Record<keyof typeof LIMITS, { min: number; max: number }> {
+  const width = useSyncExternalStore(onResize, () => window.innerWidth, () => Infinity);
+  const inWindow = ({ min, max, share }: (typeof LIMITS)["panel"]) => ({ min, max: Math.max(min, Math.min(max, Math.floor(share * width))) });
+  return { sidebar: inWindow(LIMITS.sidebar), panel: inWindow(LIMITS.panel) };
+}
+const onResize = (changed: () => void) => {
+  window.addEventListener("resize", changed);
+  return () => window.removeEventListener("resize", changed);
+};
 
 const KEY = "askvault.layout.v1";
 const DEFAULTS: Layout = { sidebar: 272, sidebarOpen: true, panel: 380, panelOpen: null };

@@ -2,17 +2,22 @@
 
 import { DirectChatTransport, type ChatTransport, type UIMessage } from "ai";
 import { createVaultAgent, longestFor, type VaultAgentOptions } from "./agent";
-import { forModel } from "./attach/send";
+import type { Report } from "./analysis/types";
+import { forModel, roomFor } from "./attach/send";
 import { ensureCatalog, findModel } from "./catalog";
+import { getContextLength } from "./context";
 import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
+import { reportsIn, withReports } from "./thorough";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
   /** The vault that is open. An old chat may be about another one. */
   vaultId: string;
   /** Folders left out of any vault, for messages that aren't about this one. */
   getLeftOutAnywhere: () => string[];
+  /** A report that answers a question in this chat. */
+  getReport?: (id: string) => Promise<Report | null>;
   /** Gets the original error, and returns the text to show. */
   onError: (err: unknown) => string;
 }
@@ -33,7 +38,9 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         redactToolErrors: false,
       });
       // instructions come from askvault alone, never from a saved or imported chat
-      const said = messages.filter((m) => m.role !== "system");
+      const reports = new Map(await Promise.all(reportsIn(messages).map(async (id) => [id, await opts.getReport?.(id)] as const)));
+      const room = roomFor(await getContextLength(model), opts.getOptions?.().space);
+      const said = withReports(messages, (id) => reports.get(id), { vaultId: opts.vaultId, room }).filter((m) => m.role !== "system");
       const isHere = (m: UIMessage) => (m.metadata as MessageMeta | undefined)?.vaultId === opts.vaultId;
       const sees = !!findModel(model)?.sees;
       const sendable = (await modernTools(said, agent.tools))

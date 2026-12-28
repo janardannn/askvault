@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { downloadText } from "@/app/lib/download";
 import { ago, count, dayString, plural } from "@/app/lib/format";
-import { importChats, listChats } from "@/lib/chats";
+import { makeBackup, readBackup } from "@/lib/backup";
 import type { Secrets } from "@/lib/secrets";
 import { pickDataFolder } from "@/lib/storage/pick";
 import type { PlaceStatus } from "@/lib/storage/types";
@@ -116,27 +116,29 @@ export function StorageSection({ onSecrets, onSaved }: { onSecrets: (s: Secrets)
   );
 }
 
-/** A one-off copy of all chats, for a backup or another browser. */
+const both = (chats: number, reports: number) => [chats && plural(chats, "chat"), reports && plural(reports, "report")].filter(Boolean).join(" and ");
+
+/** A one-off copy of all chats and reports, for a backup or another browser. */
 function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
   const file = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<Result>(null);
 
   async function exportAll() {
     try {
-      const chats = await listChats();
-      const payload = { app: "askvault", version: 1, exportedAt: new Date().toISOString(), chats };
-      downloadText(`askvault-chats-${dayString()}.json`, JSON.stringify(payload, null, 2), "application/json");
-      setResult({ ok: true, text: `Exported ${plural(chats.length, "chat")}.` });
+      const backup = await makeBackup();
+      downloadText(`askvault-${dayString()}.json`, JSON.stringify(backup, null, 2), "application/json");
+      setResult({ ok: true, text: `Exported ${both(backup.chats.length, backup.reports.length) || "an empty file, since there are no chats yet"}.` });
     } catch {
-      setResult({ ok: false, text: "The chats couldn't be exported." });
+      setResult({ ok: false, text: "The file couldn't be made." });
     }
   }
   async function importFrom(f: File) {
     try {
-      const { added, damaged } = await importChats(JSON.parse(await f.text()));
+      const { chats, reports, damaged } = await readBackup(JSON.parse(await f.text()));
       await onSaved();
-      const text = added ? `Imported ${plural(added, "chat")}.` : damaged ? "Nothing was imported." : "Nothing to import. You already have these chats.";
-      setResult({ ok: added > 0 || !damaged, text: damaged ? `${text} ${count(damaged)} ${damaged === 1 ? "was" : "were"} damaged and left out.` : text });
+      const added = both(chats, reports);
+      const text = added ? `Imported ${added}.` : damaged ? "Nothing was imported." : "Nothing to import. You already have everything in this file.";
+      setResult({ ok: !!added || !damaged, text: damaged ? `${text} ${count(damaged)} ${damaged === 1 ? "was" : "were"} damaged and left out.` : text });
     } catch {
       setResult({ ok: false, text: "That file couldn't be read. Choose one that askvault exported." });
     }
@@ -144,7 +146,7 @@ function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
 
   return (
     <>
-      <Row title="Chats as a file" hint="Move them to another browser, or keep a backup. When a chat exists in both, the newer one is kept.">
+      <Row title="Chats and reports as a file" hint="Move them to another browser, or keep a backup. When something exists in both, the newer version is kept.">
         <button type="button" className="ghost-sm" onClick={exportAll}>
           Export
         </button>

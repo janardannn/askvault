@@ -11,7 +11,6 @@ import { CommandMenu } from "@/app/components/shell/CommandMenu";
 import { NotePreview } from "@/app/components/shell/NotePreview";
 import { Sidebar } from "@/app/components/shell/Sidebar";
 import { SourcesPanel } from "@/app/components/shell/SourcesPanel";
-import { ReportView } from "@/app/components/thorough/ReportView";
 import { buildNoteIndex } from "@/app/lib/note-index";
 import { sourcesOf } from "@/app/lib/sources";
 import type { Report } from "@/lib/analysis/types";
@@ -30,7 +29,7 @@ import { $, $$, control, key, MODELS, openApp, press, resetApp, type } from "./u
 
 let root: Root | null = null;
 const actions = Object.fromEntries(
-  ["newChat", "newAnalysis", "openChat", "openReport", "openNote", "draft", "attach", "edit", "review", "setFilters", "toggleTag", "openSettings", "openAbout"].map((k) => [k, vi.fn()]),
+  ["newChat", "goThorough", "openChat", "openReport", "readWide", "chooseNotes", "openNote", "draft", "attach", "edit", "setFilters", "toggleTag", "openSettings", "openAbout"].map((k) => [k, vi.fn()]),
 ) as unknown as { [K in keyof Actions]: ReturnType<typeof vi.fn> } & Actions;
 
 beforeEach(async () => {
@@ -81,7 +80,10 @@ const roadmap: Attached = { kind: "note", title: "Roadmap", path: "Work/Roadmap.
 const asked = (text: string, pieces: unknown[] = [], metadata: object = {}): UIMessage =>
   ({ id: "q1", role: "user", metadata: { createdAt: "2026-12-01T10:00:00Z", ...metadata }, parts: [...pieces.map((data) => ({ type: "data-attached", data })), { type: "text", text }] }) as UIMessage;
 const answer = { id: "a1", role: "assistant", parts: [{ type: "text", text: "In spring." }] } as UIMessage;
-const chatWith = (...messages: UIMessage[]) => <Messages messages={messages} events={[]} busy={false} selected={null} onSources={() => {}} onRetry={() => {}} />;
+const drawn = (messages: UIMessage[], busy = false) => (
+  <Messages messages={messages} read={messages} events={[]} busy={busy} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} tools={{ model: "m", onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
+);
+const chatWith = (...messages: UIMessage[]) => drawn(messages);
 const pieces = () => $$(".pieces > li").map((li) => li.textContent);
 
 test("a question shows what was linked to it, how large it was and what was cut", async () => {
@@ -196,7 +198,7 @@ test("Edit puts the question back with its settings, but not while an answer is 
     expect.objectContaining({ id: "q1", text: "What is in [[Roadmap]]?", only: true, format: "short", filters: { folder: "Work" }, links: expect.any(Array) }),
   );
   root!.unmount();
-  await show(<Messages messages={[question]} events={[]} busy selected={null} onSources={() => {}} onRetry={() => {}} />);
+  await show(drawn([question], true));
   await until(() => $(".question-actions"));
   expect($<HTMLButtonElement>(".question-actions button")!.disabled).toBe(true);
   expect(control("Edit")).toBeUndefined();
@@ -220,14 +222,6 @@ test("a question can be kept as a prompt, under a name of its own", async () => 
   await press("Save");
   await until(() => !$(".question-save"));
   expect(localStorage.getItem("askvault.prompts.v1")).toContain("Loose ends");
-});
-
-test("going through all notes takes the question's links along", async () => {
-  await show(chatWith(asked("What is in [[Roadmap]]?", [roadmap], { filters: { folder: "Work" } }), answer));
-  await press("Go through all notes");
-  const [text, opts] = actions.draft.mock.lastCall!;
-  expect(text).toBe("What is in [[Roadmap]]?");
-  expect(opts).toMatchObject({ mode: "thorough", filters: { folder: "Work" }, links: expect.any(Array) });
 });
 
 // ---- sources ------------------------------------------------------------------
@@ -443,7 +437,7 @@ const report = (over: object = {}) =>
     droppedQuotes: 0, markdown: "Text", estimatedCost: 0, cost: 0, createdAt: 1, updatedAt: 1, ...over,
   }) as Report;
 const library = { chats: [chat("front", "In front"), chat("old", "An old one")], reports: [report(), report({ id: "r2", title: "Not written yet", markdown: "" })] } as unknown as Library;
-const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReport={null} busy={new Set()} filters={{}} {...props} />;
+const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReports={[]} busy={new Set()} filters={{}} {...props} />;
 
 test("notes and folders in the sidebar can be added to the question", async () => {
   await show(sidebar());
@@ -466,7 +460,7 @@ test("a note can be dragged onto the message box as text", async () => {
 });
 
 test("chats and finished reports can be used in a question, but not a chat in itself", async () => {
-  await show(sidebar({ activeChat: null, frontChat: "front" })); // a report is shown, and the chat waits behind it
+  await show(sidebar());
   await press("Use An old one in a question");
   expect(actions.attach).toHaveBeenLastCalledWith({ kind: "chat", id: "old", title: "An old one" });
   expect(control("Use In front in a question")).toBeUndefined();
@@ -492,17 +486,6 @@ test("Alt and Enter in the command menu adds the note instead of opening it", as
   expect(actions.attach).toHaveBeenCalledTimes(2);
   key("Enter");
   expect(actions.openNote).toHaveBeenCalledWith({ path: "Work/Roadmap.md" });
-});
-
-test("a report can be asked about once it is written", async () => {
-  await show(<ReportView report={report()} library={library} />);
-  await press("Ask about this report");
-  expect(actions.attach).toHaveBeenCalledWith({ kind: "report", id: "r1", title: "Berths" });
-  root!.unmount();
-  document.body.innerHTML = "";
-  await show(<ReportView report={report({ markdown: "", state: "paused" })} library={library} />);
-  await until(() => $(".report-actions"));
-  expect(control("Ask about this report")).toBeUndefined();
 });
 
 test("the start page tells which signs link things, unless there is nothing to link", async () => {
