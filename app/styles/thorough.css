@@ -24,7 +24,7 @@
 .run-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .run-head h3 { font-size: 15px; font-weight: 600; }
 .bar { height: 6px; margin: 13px 0 12px; overflow: hidden; border-radius: 99px; background: rgba(255, 255, 255, 0.1); }
-.bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.35s var(--ease-quint); }
+.bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-soft)); transition: width 0.35s var(--ease-quint); }
 .run-over-budget .bar span, .run-paused .bar span { background: var(--warn); }
 .run-failed .bar span { background: var(--danger); }
 .run-facts { display: flex; flex-wrap: wrap; gap: 8px 32px; }
@@ -45,7 +45,7 @@
 .coverage .failed-notes { margin: 6px 0 0 26px; }
 .coverage .side-note { margin: 6px 0 0 26px; }
 
-.agree { margin-top: 14px; padding: 15px 17px; border: 1px solid var(--accent-line); border-radius: 14px; background: var(--bg-2); }
+.agree { margin-top: 14px; padding: 15px 17px; border: 1px solid var(--accent-line); border-radius: 20px; background: var(--bg-2); }
 .agree h3 { font-size: 15px; font-weight: 600; }
 .agree > p { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .agree > p strong { color: var(--text); font-weight: 600; }
@@ -61,7 +61,7 @@
 
 .findings section + section { margin-top: 18px; }
 .finding-note { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
-.finding { display: flex; flex-direction: column; gap: 3px; width: 100%; margin-top: 7px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: 10px; background: rgba(20, 19, 28, 0.88); text-align: left; }
+.finding { display: flex; flex-direction: column; gap: 3px; width: 100%; margin-top: 7px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: 14px; background: color-mix(in srgb, var(--bg-2) 88%, transparent); text-align: left; }
 .finding:hover { border-color: var(--accent-line); }
 .finding-quote { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 

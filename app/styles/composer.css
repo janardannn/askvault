@@ -1,6 +1,8 @@
 /* how much fits follows the width of the box, which the panels next to it change */
-.composer { container: composer / inline-size; position: relative; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-2); box-shadow: 0 10px 34px -16px rgba(0, 0, 0, 0.8); transition: border-color 0.15s; }
-.composer:focus-within { border-color: var(--accent); }
+.composer { container: composer / inline-size; position: relative; border: 1px solid var(--border-strong); border-radius: 24px; background: color-mix(in srgb, var(--bg-2) 88%, transparent); backdrop-filter: blur(18px); box-shadow: var(--sheen), 0 18px 50px -24px #000; transition: border-color 0.25s, box-shadow 0.35s var(--ease-quint); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 62%, transparent); box-shadow: var(--sheen), 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent), 0 18px 60px -26px var(--accent); }
+/* while an answer is on its way, a light runs along the edge */
+.composer.working::after { content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; background: conic-gradient(from var(--turn), transparent 0 62%, var(--c-note) 76%, var(--c-chat) 86%, var(--c-memory) 94%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 3.2s linear infinite; pointer-events: none; }
 .composer.thorough { border-color: var(--accent-line); }
 
 /* the box and the layer behind it share one cell and one scroll area, so their lines always match */
@@ -11,7 +13,7 @@
   width: 100%;
   min-height: 48px;
   margin: 0;
-  padding: 14px 17px 6px;
+  padding: 16px 20px 6px;
   border: none;
   background: none;
   font-size: 15px;
@@ -30,10 +32,10 @@
 .composer textarea:read-only { color: var(--muted); }
 .token-layer { color: transparent; pointer-events: none; user-select: none; }
 /* only colours: anything that takes room would push the layer's text away from the box's */
-.token-layer mark { border-radius: 4px; background: rgba(139, 108, 239, 0.24); box-shadow: 0 0 0 1px var(--accent-line); color: inherit; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-.token-layer mark.blank { background: rgba(240, 198, 116, 0.14); box-shadow: 0 0 0 1px rgba(240, 198, 116, 0.4); }
+.token-layer mark { border-radius: 4px; background: color-mix(in srgb, var(--accent) 24%, transparent); box-shadow: 0 0 0 1px var(--accent-line); color: inherit; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.token-layer mark.blank { background: color-mix(in srgb, var(--warn) 14%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
 
-.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px 8px 10px; }
+.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 6px 10px 10px 12px; }
 /* stays together when the bar needs two lines */
 .composer-end { display: flex; flex: 1 1 154px; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .composer-bar .tool-btn { padding-inline: 10px; white-space: nowrap; }
@@ -46,18 +48,21 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border: none;
-  border-radius: 11px;
-  background: linear-gradient(120deg, var(--accent-button), var(--accent-strong));
-  color: #fff;
-  transition: filter 0.15s;
+  border-radius: 50%;
+  background: var(--cta);
+  color: var(--cta-text);
+  box-shadow: 0 8px 22px -10px var(--accent);
+  transition: background 0.2s, box-shadow 0.3s, transform 0.25s var(--spring);
 }
-.send:hover:not(:disabled) { filter: brightness(1.14); }
-.send:disabled { background: var(--bg-3); color: var(--faint); }
-.send-wide { flex-shrink: 0; min-height: 36px; padding-inline: 16px; }
+.send:hover:not(:disabled) { background: var(--cta-hover); box-shadow: 0 10px 28px -8px var(--accent); }
+.send:hover:not(:disabled) .icon-send { transform: translateY(-1.5px); }
+.send .icon { transition: transform 0.25s var(--spring); }
+.send:disabled { background: var(--bg-3); color: var(--faint); box-shadow: none; }
+.send-wide { flex-shrink: 0; min-height: 38px; padding-inline: 18px; }
 
 /* ---- filters and links above the text ---- */
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px 0; font-size: 13px; }
@@ -78,12 +83,12 @@ button.chip-open:hover { background: rgba(255, 255, 255, 0.08); }
 button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
 .chip-size { flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chip-why { display: inline-flex; align-items: center; flex-shrink: 0; gap: 4px; color: var(--warn); font-size: 12px; }
-.link-chip.cut { border-color: rgba(240, 198, 116, 0.4); }
-.link-chip.bad { border-color: rgba(255, 143, 153, 0.5); background: rgba(255, 143, 153, 0.08); }
+.link-chip.cut { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.link-chip.bad { border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .link-chip.bad .chip-why, .link-chip.bad .chip-open > .icon { color: var(--danger); }
 .chip-more { flex-shrink: 0; min-height: 22px; padding: 0 8px; border: 1px dashed var(--accent-line); border-radius: 99px; background: none; color: var(--muted); font-size: 12px; }
 .chip-more:hover { color: var(--text); }
-.chip-more[aria-pressed="true"] { border-style: solid; border-color: var(--accent); background: rgba(139, 108, 239, 0.3); color: var(--text); }
+.chip-more[aria-pressed="true"] { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); }
 
 .composer-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 4px 10px 0 14px; font-size: 13px; }
 .composer-links label { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); cursor: pointer; }
@@ -105,7 +110,7 @@ button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-
 .composer-blind > .icon { color: var(--warn); }
 .composer-blind > span { flex: 1 1 200px; min-width: 0; }
 .composer.dropping { border-color: var(--accent); }
-.composer-drop { position: absolute; inset: 0; z-index: 31; display: flex; align-items: center; justify-content: center; gap: 9px; border: 2px dashed var(--accent); border-radius: 17px; background: rgba(28, 24, 48, 0.95); font-weight: 550; pointer-events: none; }
+.composer-drop { position: absolute; inset: 0; z-index: 31; display: flex; align-items: center; justify-content: center; gap: 9px; border: 2px dashed var(--accent); border-radius: 23px; background: color-mix(in srgb, var(--bg-2) 94%, var(--accent)); font-weight: 550; pointer-events: none; }
 
 /* ---- the list after [[, @, # and / ---- */
 .link-menu {
@@ -118,10 +123,11 @@ button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-
   width: min(540px, 100%);
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--bg-2);
-  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.8);
-  animation: fade 0.12s ease both;
+  box-shadow: var(--sheen), 0 24px 60px -18px #000;
+  transform-origin: 0 100%;
+  animation: open 0.18s var(--ease-quint) both;
 }
 .link-menu [role="listbox"] { flex: 1; min-height: 0; padding: 4px 6px 6px; overflow-y: auto; }
 .link-menu .command-item { padding: 6px 9px; font-size: 13px; }

@@ -1,34 +1,48 @@
 :root {
-  /* near-black with a violet cast, and one accent */
-  --bg-0: #0b0b11;
-  --bg-1: #12111a;
-  --bg-2: #191822;
-  --bg-3: #23222e;
-  --hover: rgba(255, 255, 255, 0.055);
-  --well: rgba(0, 0, 0, 0.28);
+  /* close to black, with only a breath of violet */
+  --bg-0: #060609;
+  --bg-1: #0b0b10;
+  --bg-2: #111118;
+  --bg-3: #1b1b25;
+  --hover: rgba(255, 255, 255, 0.05);
+  --well: rgba(255, 255, 255, 0.025);
 
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.17);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.05); /* light on the upper edge of what is raised */
 
-  --text: #ecebf3;
-  --muted: rgba(236, 235, 243, 0.7);
-  --faint: rgba(236, 235, 243, 0.58); /* the faintest that still reads at 4.5:1 */
+  --text: #f0eff6;
+  --muted: rgba(240, 239, 246, 0.68);
+  --faint: rgba(240, 239, 246, 0.56); /* the faintest that still reads at 4.5:1 */
 
-  --accent: #8b6cef;
-  --accent-soft: #b39bf7;
-  --accent-strong: #6248cc;
-  --accent-button: #7657de; /* dark enough for white text */
-  --accent-quiet: rgba(139, 108, 239, 0.14);
-  --accent-line: rgba(139, 108, 239, 0.42);
-  --accent-glow: rgba(139, 108, 239, 0.45);
-  --ok: #7fd6a8;
-  --warn: #f0c674;
-  --mark: #2f2a22; /* behind the lines an answer came from */
+  --accent: #9181f4;
+  --accent-soft: #b8acff;
+  --accent-strong: #5f4fc9;
+  --accent-quiet: rgba(145, 129, 244, 0.11);
+  --accent-line: rgba(145, 129, 244, 0.32);
+  --ask: #17152a; /* behind a question */
+
+  /* the main button: light instead of loud */
+  --cta: #e8e4ff;
+  --cta-hover: #f8f6ff;
+  --cta-text: #15112a;
+
+  /* one colour for each kind of thing, the same everywhere */
+  --c-note: #b8acff;
+  --c-chat: #86c5f4;
+  --c-report: #efc585;
+  --c-memory: #f1a0bb;
+  --c-web: #83dbb7;
+
+  --ok: #83dbb0;
+  --warn: #eec479;
+  --mark: #2a2519; /* behind the lines an answer came from */
   --danger: #ff8f99;
 
   --ease-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: linear(0, 0.36 12%, 0.86 28%, 1.04 42%, 1.02 60%, 1);
 
   --font-sans-stack: var(--font-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono-stack: var(--font-mono), ui-monospace, "SF Mono", Menlo, monospace;
@@ -58,7 +72,7 @@ summary { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 [hidden] { display: none !important; }
 
-::selection { background: rgba(139, 108, 239, 0.4); color: #fff; }
+::selection { background: color-mix(in srgb, var(--accent) 40%, transparent); color: #fff; }
 
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
@@ -66,6 +80,8 @@ summary::-webkit-details-marker { display: none; }
 * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
 
 .icon { flex-shrink: 0; }
+.icon-tint { opacity: 0.22; }
+.icon-panel { transform: scaleX(-1); }
 .muted { color: var(--muted); }
 .bad { color: var(--danger); }
 .visually-hidden {
@@ -92,13 +108,13 @@ kbd {
   inset: -25%;
   z-index: -2;
   pointer-events: none;
-  filter: blur(70px) saturate(150%);
-  opacity: 0.55;
+  filter: blur(90px);
+  opacity: 0.34;
   background:
-    radial-gradient(38% 48% at 18% 28%, #6e54d9 0%, transparent 60%),
-    radial-gradient(34% 42% at 82% 18%, #4733b5 0%, transparent 58%),
-    radial-gradient(44% 52% at 65% 88%, #5a3fc4 0%, transparent 60%);
-  animation: aurora 20s var(--ease-quint) infinite alternate;
+    radial-gradient(36% 44% at 16% 24%, #4a3fa6 0%, transparent 62%),
+    radial-gradient(30% 38% at 84% 16%, #1f4a72 0%, transparent 60%),
+    radial-gradient(40% 46% at 68% 92%, #5a2f5c 0%, transparent 62%);
+  animation: aurora 26s var(--ease-quint) infinite alternate;
 }
 .constellation {
   position: fixed;
@@ -121,5 +137,5 @@ kbd {
 .gem {
   display: inline-flex;
   flex-shrink: 0;
-  filter: drop-shadow(0 4px 16px rgba(139, 108, 239, 0.5));
+  filter: drop-shadow(0 3px 14px color-mix(in srgb, var(--accent) 42%, transparent));
 }

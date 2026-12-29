@@ -1,6 +1,7 @@
 "use client";
 
 import { count } from "@/app/lib/format";
+import { useGlide } from "@/lib/use-glide";
 
 export interface Tab<T extends string> {
   id: T;
@@ -31,8 +32,9 @@ export function Tabs<T extends string>({
     onChange(tabs[i].id);
     (e.currentTarget.children[i] as HTMLElement).focus();
   }
+  const row = useGlide<HTMLDivElement>(value);
   return (
-    <div className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+    <div ref={row} className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
       {tabs.map((t) => (
         <button
           key={t.id}

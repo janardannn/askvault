@@ -1,0 +1,8 @@
+/* Each kind of thing has its colour, wherever it shows up: notes, chats, reports, memory, the web. */
+:is(.lib-open, .note-row, .list-row, .chip, .chip-open, .piece, .source-title, .command-item, .preview-piece, .step-line, .tree-name, .kind) {
+  > .icon-note, > .icon-folder, > .icon-tag, > .icon-quote, > .icon-calendar { color: var(--c-note); }
+  > .icon-chat { color: var(--c-chat); }
+  > .icon-report, > .icon-books { color: var(--c-report); }
+  > .icon-memory { color: var(--c-memory); }
+  > .icon-globe { color: var(--c-web); }
+}

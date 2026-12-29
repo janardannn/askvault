@@ -1,7 +1,7 @@
 .gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
 .glass {
   border: 1px solid var(--border);
-  background: rgba(20, 18, 28, 0.72);
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
   backdrop-filter: blur(22px) saturate(180%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 18px 48px -16px rgba(0, 0, 0, 0.6);
 }
@@ -31,7 +31,7 @@
   color: var(--text);
   font-size: 15px;
 }
-.form input[type="password"]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(139, 108, 239, 0.22); }
+.form input[type="password"]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .form input::placeholder { color: var(--faint); }
 .lead { color: var(--muted); line-height: 1.65; }
 .fineprint { color: var(--faint); font-size: 12px; }
@@ -46,7 +46,7 @@
   border-radius: inherit;
   opacity: 0;
   pointer-events: none;
-  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 0%), rgba(139, 108, 239, 0.16), transparent 62%);
+  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%);
   transition: opacity 0.5s var(--ease-quint);
 }
 .spotlight:hover::after { opacity: 1; }

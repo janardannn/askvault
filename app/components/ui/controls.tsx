@@ -1,6 +1,8 @@
 "use client";
 
 import { useId, useState } from "react";
+import { useGlide } from "@/lib/use-glide";
+import { Icon, type IconName } from "./Icon";
 
 /** Asks once more before doing something that can't be undone. */
 export function ConfirmButton({
@@ -54,6 +56,7 @@ export function CopyButton({ text, label = "Copy", className = "ghost-sm" }: { t
         )
       }
     >
+      <Icon key={copied ? "check" : "copy"} name={copied ? "check" : "copy"} size={13} />
       <span role="status">{copied ? "Copied" : label}</span>
     </button>
   );
@@ -84,15 +87,17 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { id: T; label: string; hint?: string }[];
+  options: { id: T; label: string; hint?: string; icon?: IconName }[];
   onChange: (id: T) => void;
 }) {
   const name = useId();
+  const row = useGlide<HTMLDivElement>(value);
   return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
+    <div ref={row} className="segmented" role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <label key={o.id} className={o.id === value ? "on" : ""} title={o.hint}>
           <input type="radio" name={name} checked={o.id === value} onChange={() => onChange(o.id)} />
+          {o.icon && <Icon name={o.icon} size={14} />}
           {o.label}
         </label>
       ))}
