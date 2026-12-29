@@ -10,7 +10,7 @@ import { LockedItems } from "@/lib/locked-items";
 import { LEFT, materialIn, nextToLearn, QUIET } from "@/lib/memory/from-chat";
 import { EMPTY, type Origin, type Step } from "@/lib/memory/graph";
 import { Memory } from "@/lib/memory/memory";
-import { batches, learnFromChat, learnFromNotes, learnFromWish, BATCH } from "@/lib/memory/teach";
+import { batches, learnFromChat, learnFromNotes, learnFromWish, together, BATCH } from "@/lib/memory/teach";
 import { Safe } from "@/lib/safe";
 import { FakeRemote } from "./fake-remote";
 
@@ -242,15 +242,28 @@ const looked = { type: "tool-read_note", toolCallId: "t", state: "output-availab
 const talk = [says("1", "user", "My berth is in Oslo now."), says("2", "assistant", "Noted.", [looked])];
 
 test("only what was said and answered is read, never what stood in notes", () => {
-  const found = materialIn(chatOf(talk), undefined)!;
+  const found = materialIn(chatOf(talk), EMPTY)!;
   expect(found.text).toContain("My berth is in Oslo now.");
   expect(found.text).toContain("Noted.");
   expect(found.text).not.toContain("SECRETNOTE");
   expect(found.upTo).toBe("2");
-  expect(materialIn(chatOf(talk), "2")).toBeNull();
-  const more = materialIn(chatOf([...talk, says("3", "user", "And it has power."), says("4", "assistant", "Good.")]), "2")!;
+  expect(materialIn(chatOf(talk), { ...EMPTY, seen: { c1: "2" } })).toBeNull();
+  const more = materialIn(chatOf([...talk, says("3", "user", "And it has power."), says("4", "assistant", "Good.")]), { ...EMPTY, seen: { c1: "2" } })!;
   expect(more.text).not.toContain("Oslo");
   expect(more.text).toContain("power");
+});
+
+test("nothing is read from before the memory was started, or let into the chat again", () => {
+  const dated = (m: UIMessage, time: number) => ({ ...m, metadata: { createdAt: new Date(time).toISOString() } });
+  const chat = chatOf([...talk, dated(says("3", "user", "And it has power."), 5_000), dated(says("4", "assistant", "Good."), 5_001)]);
+  const read = (over: Partial<StoredChat>, since: number, seen = {}) => materialIn({ ...chat, ...over }, { ...EMPTY, since, seen })?.text ?? "";
+  expect(read({}, 0)).toContain("Oslo");
+  expect(read({}, 4_000)).toContain("power");
+  expect(read({}, 4_000)).not.toContain("Oslo"); // it doesn't say when, and the chat is older
+  expect(read({}, 4_000, { c1: "gone" })).not.toContain("Oslo"); // the last one that was read was replaced
+  expect(read({ createdAt: 4_500 }, 4_000)).toContain("Oslo");
+  expect(read({ learnFrom: 4_000 }, 0)).not.toContain("Oslo");
+  expect(read({ learnFrom: 6_000 }, 0)).toBe("");
 });
 
 test("a chat has to be quiet first, and some are never learned from", () => {
@@ -279,22 +292,22 @@ const teacher = (answer: string | Error, asked: AskRequest[] = []) => ({
 const adds = (title: string) => JSON.stringify({ steps: [{ do: "add", id: "a", kind: "theme", title, sure: "said" }] });
 
 test("a chat is learned from once, with where it came from and what it cost", async () => {
-  const memory = await Memory.open(remote, key);
-  await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")));
+  const memory = await Memory.open(remote, key, 0);
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")), () => false);
   const [node] = Object.values(memory.graph.nodes);
   expect(node).toMatchObject({ title: "Sailing", from: [{ kind: "chat", id: "c1", title: "Berths" }] });
   expect(memory.graph).toMatchObject({ seen: { c1: "2" }, spent: 0.002 });
   const asked: AskRequest[] = [];
-  await learnFromChat(memory, chatOf(talk), teacher(adds("Again"), asked));
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Again"), asked), () => false);
   expect(asked).toHaveLength(0);
 });
 
 test("an answer that makes no sense isn't asked for again, but a failed call is", async () => {
-  const memory = await Memory.open(remote, key);
-  await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")))).rejects.toThrow("no credit");
+  const memory = await Memory.open(remote, key, 0);
+  await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")), () => false)).rejects.toThrow("no credit");
   expect(memory.graph.seen).toEqual({});
-  await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."));
-  expect(memory.graph.seen).toEqual({ c1: "2" });
+  await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."), () => false);
+  expect(memory.graph).toMatchObject({ seen: { c1: "2" }, spent: 0.002 }); // it was paid for
   memory.forgetChats(["c1"]);
   expect(memory.graph.seen).toEqual({});
 });
@@ -308,16 +321,25 @@ test("a wish says what it did", async () => {
 test("notes are read in batches, and one that fails doesn't stop the rest", async () => {
   const note = (path: string, text: string) => ({ path, title: path.replace(".md", ""), modified: 1, text });
   const made = batches([note("a.md", "short"), note("b.md", "x".repeat(BATCH + 10)), note('c".md', "end"), note("empty.md", " \n")]);
-  expect(made.map((b) => b.from.title)).toEqual(["a", "b", "b and 1 more"]);
-  expect(made[2].text).toContain('name="c\'.md"');
+  expect(made.map((b) => together(b).from.title)).toEqual(["a", "b", "b and 1 more"]);
+  expect(together(made[2]).text).toContain('name="c\'.md"');
   const memory = await Memory.open(remote, key);
   let n = 0;
   const steps: number[] = [];
   const result = await learnFromNotes(memory, [note("a.md", "x".repeat(BATCH)), note("b.md", "y".repeat(BATCH))], {
     ...teacher(""),
     ask: async (r) => (n++ ? teacher(adds("From b")).ask(r) : teacher(new Error("busy")).ask(r)),
-  }, (done) => steps.push(done));
-  expect(result).toMatchObject({ failed: 1, total: 2 });
+  }, () => false, (done) => steps.push(done));
+  expect(result).toMatchObject({ failed: 1, total: 2, leftOut: 0 });
   expect(steps).toEqual([1, 2]);
   expect(titles(memory)).toEqual(["From b"]);
+});
+
+test("an answer about notes or a wish that makes no sense is told, and what it cost is counted", async () => {
+  const memory = await Memory.open(remote, key);
+  const result = await learnFromNotes(memory, [{ path: "a.md", title: "a", modified: 1, text: "Much." }], teacher("Sorry, I can't."), () => false);
+  expect(result).toMatchObject({ failed: 1, total: 1 });
+  expect((result.problem as Error).message).toContain("can’t be used");
+  await expect(learnFromWish(memory, "Remember the berth", teacher("Sure!"))).rejects.toThrow("can’t be used");
+  expect(memory.graph.spent).toBeCloseTo(0.004);
 });

@@ -1,6 +1,7 @@
 /** The person's settings, saved in their database. */
 
 import { AUTO_FREE } from "./catalog";
+import { deskIfOpen } from "./desk";
 import { asChoice, type EffortChoice } from "./effort";
 import type { EngineConfig } from "./engine/protocol";
 import { byField, stored, useStored } from "./use-stored";
@@ -14,6 +15,8 @@ export interface Agreement {
   vaultId: string | null;
   /** OpenRouter's names for the companies this was agreed for. No other may receive anything. */
   providers: string[];
+  /** The person has read that the entries of a memory are sent as well. */
+  memory?: true;
 }
 
 /** What a chat may use, for people who want to steer cost and depth. */
@@ -67,6 +70,8 @@ export interface Settings {
     use: boolean;
     /** Learn from chats once they are quiet. */
     learn: boolean;
+    /** When that was last switched on. What was said before stays unread. */
+    since: number;
   };
   /** Vaults whose notes are also saved in the database, locked with the passphrase, by id. */
   copies: string[];
@@ -85,7 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
   helps: { suggest: true, askBack: true, name: true },
-  memory: { use: true, learn: true },
+  memory: { use: true, learn: true, since: 0 },
   copies: [],
   ready: false,
 };
@@ -121,7 +126,7 @@ function parse(saved: unknown): Settings {
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
     helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
-    memory: { use: memory?.use !== false, learn: memory?.learn !== false },
+    memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0 },
     copies: texts(copies),
     ready: ready === true,
   };
@@ -143,6 +148,31 @@ export const useSettings = () => useStored(settings);
 export function saveSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): void {
   const now = getSettings();
   settings.set({ ...now, ...(typeof change === "function" ? change(now) : change) });
+}
+
+/** Learning from chats starts anew each time it is switched on. */
+export function learnFromChats(on: boolean): void {
+  const since = Date.now();
+  saveSettings(({ memory }) => ({ memory: { ...memory, learn: on, ...(on && !memory.learn && { since }) } }));
+}
+
+const PATIENCE = 2_000;
+let heard: { from: unknown; at: number } = { from: null, at: 0 };
+
+/**
+ * Takes in what was changed on other devices, for right before something is
+ * sent: a folder can have been left out there just now. It never takes long.
+ * Without an answer nothing can be sent either, since all of that goes through
+ * the same server. For many requests one after the other, `maxAge` says how old
+ * an answer may be to count.
+ */
+export async function catchUp(maxAge = 0): Promise<void> {
+  const desk = deskIfOpen();
+  if (maxAge && desk && desk === heard.from && Date.now() - heard.at < maxAge) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((done) => (timer = setTimeout(done, PATIENCE)));
+  await Promise.race([desk?.refresh().then(() => (heard = { from: desk, at: Date.now() })).catch(() => {}), late]);
+  clearTimeout(timer);
 }
 
 const NONE: string[] = [];
@@ -207,6 +237,8 @@ export function choosePromptFolder(vaultId: string, folder: string | null): void
 const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId === vaultId && yes.providers.length > 0;
 
 export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
+/** For the memory as well, which the yes has to have spoken of. */
+export const memoryMeaningIsOn = (settings: Settings, vaultId: string): boolean => meaningIsOn(settings, vaultId) && !!settings.meaning.memory;
 export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
 
 export function engineConfig(settings: Settings, vaultId: string): EngineConfig {

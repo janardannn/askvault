@@ -2,11 +2,12 @@
 
 import { FormRefused, type Ask, type AskReply } from "../analysis/ask";
 import { withoutThinking } from "../analysis/findings";
+import { leastEffort } from "../effort";
 import { newNodeId, outline, type Graph, type Step } from "./graph";
 
 export const OUTLINE = 24_000; // characters
 const MOST_STEPS = 40;
-const LONGEST_ANSWER = 3_000; // tokens
+const LONGEST_ANSWER = 8_000; // tokens
 
 const INSTRUCTIONS = `You keep the memory of askvault, an app where one person talks with a model about their own notes. The memory is a graph, so that every later chat knows the person:
 - theme: one of the few central things in their life or work, such as a job, a craft, a relationship, or how they like answers. Aim for 5 to 12 in all.
@@ -54,12 +55,12 @@ const FORM = {
 };
 
 export interface Taught {
-  steps: Step[];
+  /** Null when the model's answer couldn't be understood. It was paid for all the same. */
+  steps: Step[] | null;
   reply: AskReply;
 }
 
-/** Null when the model's answer couldn't be understood. */
-export async function learnFrom(material: string, graph: Graph, opts: { ask: Ask; model: string; signal: AbortSignal }): Promise<Taught | null> {
+export async function learnFrom(material: string, graph: Graph, opts: { ask: Ask; model: string; signal: AbortSignal }): Promise<Taught> {
   const { text: known, ids } = outline(graph, OUTLINE);
   const request = {
     task: "read" as const,
@@ -69,25 +70,38 @@ export async function learnFrom(material: string, graph: Graph, opts: { ask: Ask
     maxTokens: LONGEST_ANSWER,
     signal: opts.signal,
     schema: FORM,
+    effort: leastEffort(opts.model), // thoughts count as part of the answer, and would leave little room for it
   };
   const reply = await opts.ask(request).catch((err) => {
     if (err instanceof FormRefused) return opts.ask({ ...request, schema: undefined });
     throw err;
   });
-  const steps = stepsIn(reply.text, ids);
-  return steps && { steps, reply };
+  return { steps: stepsIn(reply.text, ids), reply };
+}
+
+/** The list of steps in what the model said, as it is. */
+function listIn(said: string): unknown {
+  const start = said.search(/[[{]/);
+  const parsed = (text: string) => {
+    const value = JSON.parse(text);
+    return Array.isArray(value) ? value : value?.steps;
+  };
+  try {
+    return parsed(said.slice(start, Math.max(said.lastIndexOf("}"), said.lastIndexOf("]")) + 1));
+  } catch {
+    try {
+      // it was cut off, so what is whole counts. What would take the place of something deleted may be missing.
+      const whole = parsed(said.slice(start, said.lastIndexOf("}") + 1) + (said[start] === "[" ? "]" : "]}"));
+      return Array.isArray(whole) ? whole.filter((s) => s?.do !== "delete") : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 /** The steps in a model's answer, with its short numbers turned into real ids. Null when there is no list of steps at all. */
 export function stepsIn(answer: string, ids: string[]): Step[] | null {
-  const said = withoutThinking(answer);
-  let list: unknown;
-  try {
-    const value = JSON.parse(said.slice(said.search(/[[{]/), Math.max(said.lastIndexOf("}"), said.lastIndexOf("]")) + 1));
-    list = Array.isArray(value) ? value : value?.steps;
-  } catch {
-    return null;
-  }
+  const list = listIn(withoutThinking(answer));
   if (!Array.isArray(list)) return null;
   const added = new Map<string, string>();
   const real = (ref: unknown): string | undefined => {

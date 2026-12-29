@@ -37,6 +37,9 @@ export function effortFor(model: string, choice: EffortChoice): Effort | null {
   return near.reduce((a, b) => (b.off < a.off ? b : a)).e; // the cheaper of two that are as close
 }
 
+/** For work behind the chats that needs no thinking: the least a model can do. Undefined asks for none. */
+export const leastEffort = (model: string): Effort | undefined => (["none", "minimal", "low"] as const).find((e) => levelsOf(model).includes(e));
+
 /** What a choice means for one model. */
 export function effortText(model: string, choice: EffortChoice): string {
   const name = labelFor(model);

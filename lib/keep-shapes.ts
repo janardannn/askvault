@@ -17,7 +17,7 @@ import type { Thorough } from "./thorough";
 export const NOT_KEPT = "[Result removed: askvault doesn't save the text of notes. Read the note again if you need it.]";
 /** The same for what comes from the memory, which is saved locked and nowhere else. */
 const MEMORY_SHUT = "The memory is locked or switched off right now.";
-const NOT_KEPT_MEMORY = "[Result removed: what is in the memory isn't saved with a chat. Look again if you need it.]";
+export const NOT_KEPT_MEMORY = "[Result removed: what is in the memory isn't saved with a chat. Look again if you need it.]";
 
 /** What is saved of a value, or undefined for nothing. */
 export type Copy = (value: unknown) => unknown;

@@ -200,6 +200,17 @@ test("without notes it can be opened too, and choices are saved as they are made
   expect(onDone).toHaveBeenCalledWith({ meaning: false, copy: false });
 });
 
+test("before a passphrase is set, it says that a small model reads the chats, with a switch for it", async () => {
+  await setUp({ me: ready, folder });
+  await until(() => openStep()!.includes("Your passphrase"));
+  expect(page()).toContain("Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key.");
+  expect(getSettings().memory.learn).toBe(true);
+  await act(() => press("Learn from my chats"));
+  expect(getSettings().memory.learn).toBe(false);
+  await act(() => press("Learn from my chats"));
+  expect(getSettings().memory).toMatchObject({ learn: true, since: expect.closeTo(Date.now(), -4) }); // and not from what was said before
+});
+
 test("search by meaning is asked for, never just switched on", async () => {
   const { onDone, again } = await setUp({ me: ready, folder });
   await again({});

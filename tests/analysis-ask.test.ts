@@ -233,6 +233,13 @@ test("a model that can be held to a form is, and the others are asked as before"
   for (const { body } of sent.slice(1)) expect(body).not.toHaveProperty("response_format");
 });
 
+test("a model is asked to think as little as was asked for, and otherwise as it likes", async () => {
+  const sent = streaming(fine);
+  await ask({ ...request, effort: "low" });
+  await ask(request);
+  expect(sent.map((s) => s.body.reasoning)).toEqual([{ effort: "low" }, undefined]);
+});
+
 const refusals: [number, string][] = [
   [400, "Invalid schema for response_format 'answer'"],
   [400, "Provider returned error"],

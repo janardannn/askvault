@@ -116,7 +116,7 @@ function LeaveOut({ saved }: { saved: string[] }) {
     <section className="set-block" aria-labelledby="leave-out">
       <strong id="leave-out">Folders to leave out</strong>
       <span className="muted">
-        Notes in these folders are never read, searched or sent anywhere. Answers already written stay in the chat and are sent with it, but the notes themselves no longer are.
+        Notes in these folders are never read, searched or sent anywhere. Answers already written stay in the chat and are sent with it, but the notes themselves no longer are. What the memory learned from them stays, and is sent when it fits a question, until you delete it there.
       </span>
       {folders.length === 0 ? (
         <span className="muted">This vault has no folders.</span>

@@ -5,6 +5,7 @@ import { companyName } from "@/app/lib/companies";
 import { embeddingModel } from "@/app/lib/embedding-models";
 import { anyOf, count } from "@/app/lib/format";
 import { meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { useMemory } from "@/lib/use-memory";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import type { EngineNotice } from "../shell/EngineNotice";
@@ -16,6 +17,7 @@ import { ResultLine, Row } from "./parts";
 export function SearchSection({ onAllow }: React.ComponentProps<typeof EngineNotice>) {
   const { vaultId } = useWorkspace();
   const { status, label } = useVault();
+  const { memory } = useMemory();
   const settings = useSettings();
   const { meaning } = settings;
   const on = meaningIsOn(settings, vaultId);
@@ -63,6 +65,13 @@ export function SearchSection({ onAllow }: React.ComponentProps<typeof EngineNot
         >
           <button type="button" className="ghost-sm" onClick={() => setAsking(true)}>
             Change model
+          </button>
+        </Row>
+      )}
+      {on && !asking && memory && !meaning.memory && (
+        <Row title="Your memory is searched by words" hint={`To find entries by meaning, they have to be sent to ${companies} too. You weren’t asked about that yet.`}>
+          <button type="button" className="ghost-sm" onClick={() => setAsking(true)}>
+            See what is sent
           </button>
         </Row>
       )}

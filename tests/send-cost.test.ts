@@ -23,7 +23,7 @@ beforeEach(async () => {
   ], () => sse(""));
   await refreshCatalog(true);
 });
-const cost = (over: Partial<ToSend> = {}) => sendCost({ model: "maker/paid", text: "", linked: 0, chat: null, extra: "", web: false, reuse: "short", ...over });
+const cost = (over: Partial<ToSend> = {}) => sendCost({ model: "maker/paid", text: "", linked: 0, memory: null, chat: null, extra: "", web: false, reuse: "short", ...over });
 const chat = (tokens: number) => () => ({ tokens, trimmed: false });
 const says = (id: string, role: string, text: string) => ({ id, role, parts: [{ type: "text", text }] }) as any;
 
@@ -42,6 +42,7 @@ test("every part is counted, at the price of the model", () => {
   expect(all.total).toBe(8100 + FIXED_TOKENS + 20);
   expect(all.cost).toBeCloseTo((all.total * 2) / 1e6);
   expect(all.answer).toBeCloseTo(0.0055);
+  expect(cost({ memory: { tokens: 700, isMost: true } })).toMatchObject({ memory: 700, isMost: true, total: 700 + FIXED_TOKENS });
   expect(cost({ web: true })).toMatchObject({ search: WEB_PRICE, fixed: FIXED_TOKENS + WEB_FIXED_TOKENS });
 });
 

@@ -43,6 +43,8 @@ export interface StoredChat {
   choseAt?: number;
   /** False keeps the memory out of this chat: nothing goes in, and nothing is learned from it. */
   memory?: false;
+  /** When it was let in again. What was said before stays unread. */
+  learnFrom?: number;
 }
 
 export function newChatId(): string {
@@ -121,7 +123,7 @@ const change = (id: string, next: Next<StoredChat>): Promise<boolean> =>
 const EVENT = { id: true, kind: true, label: true, reason: true, detail: false, model: true, settings: true, afterId: true } satisfies Record<keyof MetaEvt, boolean>;
 const CHAT = {
   id: true, title: true, model: true, vaultLabel: true, createdAt: true, updatedAt: true, editedAt: true, messages: true, events: true,
-  pinned: true, titleCustom: true, named: true, pref: true, effort: true, choseAt: true, memory: true,
+  pinned: true, titleCustom: true, named: true, pref: true, effort: true, choseAt: true, memory: true, learnFrom: true,
 } satisfies Record<keyof StoredChat, boolean>;
 const only = <T extends object>(value: T, fields: Record<string, boolean>) => Object.fromEntries(Object.entries(value).filter(([key]) => fields[key])) as T;
 
@@ -290,6 +292,7 @@ export async function saveTurn(params: {
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
       effort: params.effort === undefined ? existing?.effort : (params.effort ?? undefined),
       ...((params.memory ?? existing?.memory) === false && { memory: false as const }),
+      ...(existing?.learnFrom && { learnFrom: existing.learnFrom }),
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
@@ -341,7 +344,7 @@ export async function setChatMemory(id: string, on: boolean): Promise<void> {
   await change(id, (c) => {
     if (!c || (c.memory !== false) === on) return null;
     const { memory: _, ...rest } = c;
-    return { ...rest, ...(!on && { memory: false as const }), choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) };
+    return { ...rest, ...(on ? { learnFrom: Date.now() } : { memory: false as const }), choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) };
   });
 }
 

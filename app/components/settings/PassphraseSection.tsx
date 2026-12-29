@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useSettings } from "@/lib/settings";
 import { useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
 import { ConfirmButton, Loading } from "../ui/controls";
@@ -11,6 +12,7 @@ import { failure, ResultLine, Row, type Result } from "./parts";
 export function PassphraseSection({ children }: { children?: React.ReactNode }) {
   const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
+  const { learn } = useSettings().memory;
   const [changing, setChanging] = useState(false);
   const [result, setResult] = useState<Result>(null);
   if (!safe) return null;
@@ -30,6 +32,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
       <h3>Passphrase</h3>
       <p className="set-lead">
         It locks your memory and the saved copy of your notes, here in the browser. They are only saved locked, so nobody can read or recover them there without your passphrase. What a question needs of them goes along with it to the model.
+        {learn && " Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key. You can switch that off under Memory."}
       </p>
       {problem && (
         <p className="set-warning" role="alert">

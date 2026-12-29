@@ -2,6 +2,8 @@
 
 import type { UIMessage } from "ai";
 import type { StoredChat } from "../chats";
+import type { MessageMeta } from "../engine/protocol";
+import { getSettings } from "../settings";
 import type { Graph } from "./graph";
 
 const QUESTION = 2_000; // characters
@@ -21,10 +23,16 @@ export interface Material {
   upTo: string;
 }
 
+/** Nothing from before this is read: the memory was started, emptied or switched on then. */
+const startOf = (graph: Graph) => Math.max(graph.since, getSettings().memory.since);
+
 /** Null when there is nothing new, or nothing the person said. */
-export function materialIn(chat: Pick<StoredChat, "id" | "messages">, seen: string | undefined): Material | null {
-  const at = chat.messages.findIndex((m) => m.id === seen);
-  const fresh = chat.messages.slice(at + 1);
+export function materialIn(chat: Pick<StoredChat, "id" | "messages" | "createdAt" | "learnFrom">, graph: Graph): Material | null {
+  const start = Math.max(startOf(graph), chat.learnFrom ?? 0);
+  // also when the last message that was read is gone, since its question was asked again
+  const isNew = ({ metadata }: UIMessage) => (Date.parse((metadata as MessageMeta | undefined)?.createdAt ?? "") || chat.createdAt) >= start;
+  const at = chat.messages.findIndex((m) => m.id === graph.seen[chat.id]);
+  const fresh = chat.messages.slice(at + 1).filter(isNew);
   const last = fresh.at(-1);
   if (!last || !fresh.some((m) => m.role === "user" && wordsOf(m))) return null;
   // the latest counts most, so when it is too much the beginning goes
@@ -48,8 +56,9 @@ export function nextToLearn(
   { mine, active, busy, now = Date.now() }: { mine: ReadonlySet<string>; active: string | null; busy: ReadonlySet<string>; now?: number },
 ): { chat: StoredChat; wait: number } | null {
   let best: { chat: StoredChat; wait: number } | null = null;
+  const start = startOf(graph);
   for (const chat of chats) {
-    if (chat.memory === false || busy.has(chat.id) || chat.updatedAt < graph.since) continue;
+    if (chat.memory === false || busy.has(chat.id) || chat.updatedAt < start) continue;
     const last = chat.messages.at(-1);
     if (!last || last.role !== "assistant" || graph.seen[chat.id] === last.id) continue;
     const quiet = now - chat.updatedAt;

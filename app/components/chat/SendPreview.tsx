@@ -61,6 +61,7 @@ function SendPreview({ links, linked, cost, model, only, onClose }: Props & { on
   const rows = [
     { name: "Your question", tokens: cost.question },
     links.length > 0 && { name: reading ? "What you linked, still being read" : sent.length ? `What you linked, ${plural(sent.length, "piece")}` : "What you linked, but nothing of it can be sent", tokens: cost.linked },
+    cost.memory > 0 && { name: `What fits from your memory${cost.isMost ? ", at most" : ""}`, tokens: cost.memory },
     (cost.chat > 0 || cost.trimmed) && { name: cost.trimmed ? "This chat so far, without older parts that no longer fit" : "This chat so far", tokens: cost.chat },
     { name: "What askvault tells the model, and the tools it can use", tokens: cost.fixed },
   ].filter((row) => !!row);

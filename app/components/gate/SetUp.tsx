@@ -7,7 +7,7 @@ import { BEHAVIOR_PRESETS } from "@/lib/agent-config";
 import { EFFORT_NAMES, type EffortChoice } from "@/lib/effort";
 import type { FolderSource } from "@/lib/folder";
 import type { ChosenFolder } from "@/lib/look-into";
-import { saveSettings, useSettings } from "@/lib/settings";
+import { learnFromChats, saveSettings, useSettings } from "@/lib/settings";
 import { useMemory, useSafeState } from "@/lib/use-memory";
 import { ModelSwitcher } from "../ModelSwitcher";
 import { OwnInstructions, PresetPills } from "../settings/AssistantSection";
@@ -207,6 +207,7 @@ const Settled = ({ text, onNext }: { text: string; onNext: () => void }) => (
 function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder | null; copy: boolean; onCopy: (on: boolean) => void; onDone: () => void; onSkip: () => void }) {
   const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
+  const { learn } = useSettings().memory;
   const again = (
     <button type="button" className="ghost" onClick={onSkip}>
       Skip for now
@@ -220,8 +221,9 @@ function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder |
           <Icon name="memory" size={18} />
           <span>
             <strong>A memory across chats</strong>
-            <small>What you decide, plan and care about, as a graph you can look at and correct.</small>
+            <small>What you decide, plan and care about, as a graph you can look at and correct. Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key.</small>
           </span>
+          <Toggle on={learn} label="Learn from my chats" onChange={learnFromChats} />
         </li>
         {folder && (
           <li>

@@ -59,7 +59,7 @@ const CAN_DO = [
   "Thorough: a switch on the message box. Shows which notes it would read and the cost, reads them in full once the user agrees, checks every quote, and writes a report as the answer in the chat.",
   "Filters for a folder, tags and dates, next to the message box.",
   "Search by meaning, and putting the best matches first, both off until the user agrees (Settings, Search).",
-  "Leave out folders, which are then never read or sent (Settings, Notes).",
+  "Leave out folders, which are then never read or sent (Settings, Notes). What the memory learned from them before stays until the user deletes it there.",
   "One model for all chats (Settings, Models), and another one for a single chat (the switcher at the top).",
   "Save chats, reports, prompts and settings in the user's own database, move them to another one, and export or import them as a file (Settings, Database).",
   "A memory across chats, as a graph of themes that the user can see and correct. It needs a passphrase (Settings, Memory).",
@@ -105,9 +105,10 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
     },
     whatIsSent: {
       to: "askvault's server, which adds the user's key and passes it on without keeping it, to OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company.",
-      what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
-      ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
+      what: "This chat, the parts of notes the tools return, whatever the user linked, and what fits the question in the memory, if there is one and it is on in this chat. In Thorough, every note the user agreed to, in full.",
+      ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search.${settings.meaning.memory ? " If there is a memory, its entries as well, again each time askvault is opened." : ""} They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
+      ...(settings.memory.learn && { forTheMemory: "If there is a memory: once a chat is quiet, the user's questions and the answers in it go to a small model that learns from them (a switch under Settings, Memory). Notes only go there when the user chooses them for that." }),
       forWebSearch: web
         ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${searches} in one answer.`
         : "Off for this question, so nothing goes to a search company.",

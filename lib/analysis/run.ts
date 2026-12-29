@@ -5,6 +5,7 @@ import { markRefused } from "../catalog";
 import { desk } from "../desk";
 import { isPrivacyRefusal } from "../errors";
 import { nextEdit } from "../records";
+import { catchUp } from "../settings";
 import { isLeftOut } from "../vault-browser";
 import { FormRefused, problemWith, Unfinished, type Ask, type AskReply, type AskRequest } from "./ask";
 import { finish, piecesOf, writeText, type Written } from "./compose";
@@ -21,6 +22,7 @@ const FIRST_WAIT = 2000;
 const LONGEST_WAIT = 60_000;
 const MOST_WAITS = 8; // in a row, about four minutes
 const TRIES = 3;
+const FRESH = 15_000; // how old an answer to "what is left out?" may be
 
 /** What the user said yes to. `cost` is null when the price isn't known. */
 export interface Allowance {
@@ -203,6 +205,7 @@ export class Run {
     const full: AskRequest = { ...request, model, maxTokens: roomFor(model).answer, signal: this.cutting.signal };
     for (let tries = 1; ; ) {
       if (this.cooling) await this.cooling;
+      await catchUp(FRESH); // a folder can also be left out on another device while this runs
       if (!this.progress.limit) this.halt({ state: "over-budget" });
       if (this.stop) throw new Stopped();
       const folders = this.deps.getLeftOut();

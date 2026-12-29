@@ -83,6 +83,48 @@ test("earlier questions are sent again in the same words, also when the memory h
   expect(last(1)).toContain("Sold in May.");
 });
 
+test("an entry that is deleted goes no further with earlier questions, nor does a theme that was only named", async () => {
+  const { createVaultTransport } = await import("@/lib/transport");
+  const { noNotes } = await import("@/lib/engine/none");
+  script({ text: "In Oslo." });
+  const transport = createVaultTransport({ getModel: () => "small/model", engine: noNotes, vaultId: "none", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: String, getAbout: async () => ({}) as never, getMemory: () => memory, getTeacher: () => ({}) as never });
+  const send = async (messages: any[]) => {
+    const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });
+    for await (const _ of stream as any);
+  };
+  const [first, second] = [user("1", "Where does Marlin lie in winter?"), user("2", "And what should I cook for dinner tonight, for four people?")];
+  const answer = { id: "a", role: "assistant", parts: [{ type: "text", text: "In Oslo." }] };
+  await send([first]);
+  expect(words(0)).toContain("sloop");
+  memory.steps([{ do: "delete", id: "marlin" }], said);
+  await send([first, answer, second]);
+  expect(words(1)).not.toContain("sloop");
+  await send([second]);
+  expect(words(2)).toContain("harbour office"); // by its name alone
+  memory.steps([{ do: "delete", id: "job" }], said);
+  await send([second, answer, user("3", "And something quite different, what is the weather like in Bergen?")]);
+  expect(words(3)).not.toContain("harbour office");
+});
+
+test("what was looked up earlier in the chat is only sent again while all of it is still there, and the memory is open", async () => {
+  const looked = (await (async () => {
+    script({ calls: [["look_in_memory", { query: "marlin" }]] }, { text: "In Oslo." });
+    return ask([user("1", "Hello there, how are you doing today?")], withMemory());
+  })()) as any;
+  const next = [user("1", "Hello there, how are you doing today?"), looked, user("2", "And what should I cook for dinner tonight, for four people?")];
+  const again = async (more = {}) => {
+    script({ text: "ok" });
+    await ask(next, withMemory(more));
+    return words(0);
+  };
+  expect(await again()).toContain("sloop");
+  expect(await again({ getMemory: () => null })).not.toContain("sloop");
+  memory.steps([{ do: "delete", id: "marlin" }], said);
+  const after = await again();
+  expect(after).not.toContain("sloop");
+  expect(after).toContain("Look again if you need it");
+});
+
 test("the assistant can look something up in it", async () => {
   script({ calls: [["look_in_memory", { query: "marlin" }], ["look_in_memory", {}]] }, { text: "ok" });
   const reply = await ask([user("1", "What do you know about my boat?")], withMemory());
@@ -103,10 +145,13 @@ test("“remember that” is kept at once, and what changed is told", async () =
 });
 
 test("when nothing came of it, the model is told to say so", async () => {
+  const wish = async () => {
+    script({ calls: [["remember", { what: "The boat is called Marlin." }]] }, { text: "I had that." });
+    return result(await ask([user("1", "Remember that my boat is called Marlin.")], withMemory()), "remember");
+  };
+  expect((await wish()).output).toMatchObject({ changed: [], note: expect.stringContaining("Tell the user") });
   taught = "no";
-  script({ calls: [["remember", { what: "The boat is called Marlin." }]] }, { text: "I had that." });
-  const reply = await ask([user("1", "Remember that my boat is called Marlin.")], withMemory());
-  expect(result(reply, "remember").output).toMatchObject({ changed: [], note: expect.stringContaining("Tell the user") });
+  expect(await wish()).toMatchObject({ state: "output-error", errorText: expect.stringContaining("can’t be used") });
 });
 
 test("locked in the middle of an answer, it gives nothing more", async () => {

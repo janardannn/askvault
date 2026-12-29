@@ -14,7 +14,7 @@ import { hasNotes } from "@/lib/engine/none";
 import { Meaning } from "@/lib/memory/meaning";
 import { teacherFor } from "@/lib/memory/teacher";
 import { useLearning } from "@/lib/memory/use-learning";
-import { engineConfig, getSettings, saveSettings, useSettings } from "@/lib/settings";
+import { engineConfig, getSettings, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useCatalog } from "@/lib/use-catalog";
@@ -166,7 +166,7 @@ export function Shell(props: ShellProps) {
   const learning = useLearning({ memory, on: learn, chats, mine, active, busy, teacher: teacherFor });
   useNaming({ on: helps.name, chats, mine, busy, onNamed: onSaved });
   const copyState = useCopy(workspace, vault);
-  const meaning = useMemo(() => new Meaning(embedBatch, () => engineConfig(getSettings(), workspace.vaultId).embedding), [workspace.vaultId]);
+  const meaning = useMemo(() => new Meaning(embedBatch, () => (memoryMeaningIsOn(getSettings(), workspace.vaultId) ? engineConfig(getSettings(), workspace.vaultId).embedding : null)), [workspace.vaultId]);
   const remembering = useMemo(() => ({ ...held, learning, meaning }), [held, learning, meaning]);
   const [entry, setEntry] = useState<string | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /** Thorough in the window with the real lib/analysis behind it, and a scripted model. */
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createAnalysis } from "@/lib/analysis";
 import type { AskRequest } from "@/lib/analysis/ask";
 import { listChats } from "@/lib/chats";
 import { excludedIn, getSettings, leaveOut } from "@/lib/settings";
 import { careful } from "./analysis-fakes";
+import { allSaved, serverInUse } from "./fake-server";
 import type { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, eventually, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
@@ -21,7 +22,10 @@ beforeEach(async () => {
   [slow, listing, hold, asked] = [0, 0, null, []];
   bodies = stubOpenRouter(MODELS, () => sse("Four berths.")) as any;
 });
-afterEach(closeApp);
+afterEach(async () => {
+  await closeApp();
+  vi.restoreAllMocks();
+});
 
 const front = () => $(".view:not([hidden])")!;
 const box = () => front().querySelector<HTMLTextAreaElement>(".composer textarea")!;
@@ -140,4 +144,23 @@ test("a folder left out after the plan leaves the card and its price", async () 
   await press("Start reading", card());
   await until(() => $(".coverage"));
   expect(said).toMatch(/^2 notes/);
+});
+
+test("a folder left out on another device during a run isn't sent any more", async () => {
+  await openApp({ notes: makeNotes() as any, props: { pref: "maker/steady" }, prepare: real });
+  await plan("decision zanzibar safe pricing hiring");
+  let goOn = () => {};
+  hold = new Promise((done) => (goOn = done));
+  await press("Start reading", card());
+  await until(() => asked.length >= 3);
+  await allSaved();
+  serverInUse().put("setting", "settings", { ...getSettings(), excluded: { fake: ["Private"] } });
+  const { now } = Date;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + 20_000);
+  const before = asked.length;
+  goOn();
+  await until(() => $(".coverage"));
+  const later = JSON.stringify(asked.slice(before).map((r) => r.prompt));
+  expect(later).toContain("hiring is paused");
+  expect(later).not.toMatch(/ZANZIBAR|Private\//);
 });
