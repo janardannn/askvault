@@ -19,6 +19,7 @@ import { findModel } from "./catalog";
 import { ASK_BACK, chatTools, hasAsked, SUGGEST_BY_CARD, SUGGEST_BY_WORD, type Helps } from "./chat-tools";
 import { budgetFor, fitToBudget, getContextLength } from "./context";
 import { effortFor, type EffortChoice } from "./effort";
+import { Patience } from "./engine/first-reading";
 import { localDate } from "./engine/indexer";
 import { hasNotes } from "./engine/none";
 import type { Engine, Filters } from "./engine/protocol";
@@ -143,7 +144,8 @@ export function createVaultAgent(opts: VaultAgentOptions) {
   };
   const options = () => opts.getOptions?.() ?? DEFAULT_SETTINGS.chat;
   const helps = () => opts.getHelps?.() ?? DEFAULT_SETTINGS.helps;
-  const forChatItself = chatTools(opts.engine, limits, () => !!opts.getOnly?.());
+  const patience = new Patience(opts.engine);
+  const forChatItself = chatTools(opts.engine, limits, () => !!opts.getOnly?.(), patience);
   /** Those that are switched on. */
   const chosenTools = (readable: boolean) => {
     const { suggest_thorough, ask_back } = forChatItself;
@@ -170,6 +172,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
     maxRetries: 0, // lib/steady.ts does that
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prepareCall: async ({ options: _options, ...settings }: any) => {
+      patience.renew();
       const today = new Date();
       const parts = [
         instructionsWith(helps()),
@@ -200,7 +203,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         maxOutputTokens: longestFor(id, length),
         instructions,
         tools: {
-          ...(readable && vaultTools(opts.engine, limits, matches, linked)),
+          ...(readable && vaultTools(opts.engine, limits, matches, linked, patience)),
           about_askvault,
           ...chosenTools(readable),
           ...(remembers && forMemory),
@@ -238,6 +241,6 @@ export function createVaultAgent(opts: VaultAgentOptions) {
       }
     },
     // also what earlier answers in the chat may have used
-    tools: { ...vaultTools(opts.engine, limits), about_askvault, ...forChatItself, ...forMemory, ...web() },
+    tools: { ...vaultTools(opts.engine, limits, undefined, undefined, patience), about_askvault, ...forChatItself, ...forMemory, ...web() },
   });
 }

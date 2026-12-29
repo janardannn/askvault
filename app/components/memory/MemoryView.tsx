@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { ago, count, finely, plural } from "@/app/lib/format";
-import { newNodeId, pathOf, type Learned } from "@/lib/memory/graph";
+import { newNodeId, pathOf, whyStays, type Learned } from "@/lib/memory/graph";
 import { matching } from "@/lib/memory/recall";
 import { useSettings } from "@/lib/settings";
 import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
@@ -31,6 +31,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
     return new Set([...hits].flatMap((id) => pathOf(graph, id).map((n) => n.id)));
   }, [graph, q]);
   const size = Object.keys(graph.nodes).length;
+  const hasLearned = graph.learned.length > 0;
   const node = chosen ? graph.nodes[chosen] : undefined;
 
   return (
@@ -47,7 +48,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
             {learning && ", learning now"}
           </span>
         </div>
-        {memory && size > 0 && (
+        {memory && (size > 0 || hasLearned) && (
           <Segmented
             label="Shown as"
             value={as}
@@ -72,12 +73,15 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </button>
             </p>
           )}
-          {size === 0 ? (
+          {as === "learned" && (size > 0 || hasLearned) ? (
+            <LearnedList onChoose={(id) => (setAs("graph"), onChoose(id))} />
+          ) : size === 0 ? (
             <div className="memory-empty">
               <span className="tile tone-memory">
                 <Icon name="memory" size={26} />
               </span>
-              <h3>Nothing yet</h3>
+              <h3>{hasLearned ? "Nothing left" : "Nothing yet"}</h3>
+              {hasLearned && <p>What was deleted can be undone under Learned.</p>}
               <p>
                 askvault learns from your chats: what matters to you, what you decided, how you like your answers. Say “remember that …” in any chat, add something yourself, or let it read the notes you choose.
               </p>
@@ -95,8 +99,6 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </div>
               {adding && <AddTheme onDone={() => setAdding(false)} />}
             </div>
-          ) : as === "learned" ? (
-            <LearnedList onChoose={(id) => (setAs("graph"), onChoose(id))} />
           ) : (
             <>
               <div className="memory-tools">
@@ -212,6 +214,12 @@ function Did({ did, onChoose }: { did: Learned["did"][number]; onChoose: ((id: s
 function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
   const { memory } = useMemory();
   const graph = useGraph();
+  const [stuck, setStuck] = useState<{ id: string; why: string } | null>(null);
+  const undo = (id: string) => {
+    const why = whyStays(graph, id);
+    memory!.takeBack(id);
+    setStuck(why ? { id, why: `${memory!.graph === graph ? "Nothing was undone." : "Not all of it was undone."} ${why}` } : null);
+  };
   return (
     <div className="memory-list">
       <p className="lib-meta">The last {plural(graph.learned.length, "change")}. Learning has cost {finely(graph.spent)} so far.</p>
@@ -222,11 +230,16 @@ function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
             <div className="learned-head">
               <span className="lib-title">{l.from.title || "Untitled"}</span>
               <span className="lib-meta">{ago(l.at)}</span>
-              <button type="button" className="ghost-sm" onClick={() => memory!.takeBack(l.id)}>
+              <button type="button" className="ghost-sm" onClick={() => undo(l.id)}>
                 <Icon name="retry" size={13} />
                 Undo
               </button>
             </div>
+            {stuck?.id === l.id && (
+              <p className="set-warning" role="status">
+                {stuck.why}
+              </p>
+            )}
             <ul>{l.did.slice(0, SHOWN).map((d) => <Did key={d.id} did={d} onChoose={graph.nodes[d.id] ? onChoose : null} />)}</ul>
             {l.did.length > SHOWN && (
               <details>

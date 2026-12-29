@@ -144,3 +144,51 @@ test("deleting asks first, and says how much goes along", async () => {
   await press("Delete it and 2 below?");
   expect(Object.keys(memory.graph.nodes)).toEqual(["work"]);
 });
+
+test("after the last theme is deleted, what was learned can still be reached and undone", async () => {
+  memory.steps([{ do: "delete", id: "work" }], null);
+  await show({ memory });
+  await press("List");
+  await press("Sailing");
+  await press("Delete Sailing");
+  await press("Delete it and 2 below?");
+  expect(memory.graph.nodes).toEqual({});
+  expect($(".memory-empty")!.textContent).toContain("What was deleted can be undone under Learned.");
+  await press("Learned");
+  expect($(".learned")!.textContent).toContain("DeletedBerth in Oslo");
+  await press("Undo");
+  expect(Object.keys(memory.graph.nodes).sort()).toEqual(["berth", "boat", "sea"]);
+});
+
+test("an undo that can't be done yet says why next to its button, and stays", async () => {
+  memory.steps([{ do: "delete", id: "berth" }], { kind: "self", id: "", title: "Changed by you", at: 2 });
+  memory.steps([{ do: "delete", id: "boat" }], { kind: "self", id: "", title: "Changed by you", at: 3 });
+  await show({ memory });
+  await press("Learned");
+  const cards = () => [...document.querySelectorAll<HTMLElement>(".learned > li")];
+  const undo = (card: number) => act(async () => [...cards()[card].querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click());
+  await undo(1); // the point, whose branch is gone as well
+  expect(cards()).toHaveLength(3);
+  expect(cards()[1].querySelector("[role=status]")!.textContent).toBe("Nothing was undone. “Berth in Oslo” was below “The boat”, which was deleted later. Undo that first.");
+  await undo(0);
+  expect(cards()).toHaveLength(2);
+  expect($(".learned [role=status]")).toBeNull();
+  await undo(0);
+  expect(Object.keys(memory.graph.nodes).sort()).toEqual(["berth", "boat", "sea", "work"]);
+
+  // the first change made all four, and one of them has got something of its own since
+  await act(async () => void memory.steps([{ do: "add", id: "ship", kind: "point", title: "New ship", parent: "work" }], { kind: "chat", id: "c2", title: "Ships", at: 4 }));
+  await undo(1);
+  expect(Object.keys(memory.graph.nodes).sort()).toEqual(["ship", "work"]);
+  expect(cards()[1].querySelector("[role=status]")!.textContent).toBe("Not all of it was undone. “Work” has “New ship” below it now. Undo or delete that first.");
+  expect(cards()[1].querySelector("ul")!.textContent).toBe("AddedWork"); // what is left of it
+});
+
+test("a memory that was never used, or was forgotten, has no list of what was learned", async () => {
+  await show({ memory });
+  await press("Learned");
+  await act(async () => memory.forgetAll());
+  expect(named("Learned")).toBeUndefined();
+  expect($(".memory-empty")!.textContent).toContain("Nothing yet");
+  expect($(".memory-empty")!.textContent).not.toContain("Learned");
+});

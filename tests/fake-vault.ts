@@ -15,6 +15,8 @@ export class FakeFolder {
   /** Set to make every access fail, as when permission is lost. */
   revoked = false;
   reads = 0;
+  /** Set to make the text of a file take a while. */
+  hold: ((path: string) => Promise<void> | undefined) | null = null;
 
   constructor(files: Record<string, string> = {}, readonly name = "Vault", readonly writable = false) {
     for (const [path, text] of Object.entries(files)) this.write(path, text, 1_700_000_000_000);
@@ -110,6 +112,7 @@ function file(f: FakeFolder, path: string): any {
         lastModified: modified,
         text: async () => {
           f.reads++;
+          await f.hold?.(path);
           return text;
         },
       };

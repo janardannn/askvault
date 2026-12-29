@@ -15,6 +15,10 @@ export interface ToolText {
 export const isTool = (part: any) => typeof part?.type === "string" && part.type.startsWith("tool-");
 export const isRunning = (part: any) => part.state === "input-streaming" || part.state === "input-available";
 
+/** Those that look something up in the index. */
+const LOOKS_UP = ["tool-search_notes", "tool-find_exact", "tool-list_notes", "tool-read_note", "tool-related_notes"];
+export const isLookingUp = (part: any) => part.state === "input-available" && LOOKS_UP.includes(part.type);
+
 function limits(input: any): string {
   // while an answer streams in, a model can send tags as text
   const tags = [input?.tags].flat().filter(Boolean).map(String);

@@ -2,6 +2,7 @@
 
 import { tool, type ModelMessage, type StopCondition, type ToolSet } from "ai";
 import { z } from "zod";
+import { Patience } from "./engine/first-reading";
 import { filterInputs, narrow } from "./engine/tools";
 import type { Engine, Filters } from "./engine/protocol";
 
@@ -36,13 +37,15 @@ export const askInput = z.object({
   choices: z.array(said.max(120)).min(2).max(4).describe("Short answers to choose from, each a different meaning."),
 });
 
-export function chatTools(engine: Engine, getFilters: () => Filters, onlyLinked: () => boolean) {
+export function chatTools(engine: Engine, getFilters: () => Filters, onlyLinked: () => boolean, patience = new Patience(engine)) {
   return {
     suggest_thorough: tool({
       description: "Show the user a card that offers to read every relevant note in full and write a report. For questions that a search can't answer completely.",
       inputSchema: suggestInput,
-      execute: async ({ question: _q, why: _w, ...asked }): Promise<Suggested> => {
+      execute: async ({ question: _q, why: _w, ...asked }, { abortSignal }): Promise<Suggested> => {
         if (onlyLinked()) return { shown: false, why: "The user wants an answer from what they linked, and nothing else." };
+        const unread = await patience.wait(abortSignal);
+        if (unread) return { shown: false, why: `${unread} No card was shown, since it isn't known yet how many notes it would be about.` };
         const filters = narrow(getFilters(), asked);
         const notes = filters ? (await engine.listNotes({ ...filters, limit: 1 })).total : 0;
         if (!filters || notes < FEW_NOTES) return { shown: false, why: `There are only ${notes} notes in there. Read them yourself with read_note.` };

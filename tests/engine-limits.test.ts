@@ -97,6 +97,7 @@ test("reading a note stays inside the user's limits while the vault changes", as
   const list = Array.from({ length: 250 }, (_, i) => ({ path: `Work/${String(i).padStart(3, "0")}.md` }));
   let calls = 0;
   const moving = {
+    status: async () => ({ state: "idle", updatedAt: 1 }),
     readNote: async (path: string) => ({ path, content: "x" }),
     async listNotes({ offset = 0, limit = 100 }) {
       if (++calls > 50) throw new Error("it never stops asking");

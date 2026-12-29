@@ -3,6 +3,8 @@
 import type { UIMessage } from "ai";
 import { attachedSchema } from "@/lib/attach/schema";
 import { ATTACHED } from "@/lib/attach/types";
+import type { MessageMeta } from "@/lib/engine/protocol";
+import type { Graph } from "@/lib/memory/graph";
 import { isTool } from "./tool-text";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,13 +25,14 @@ export interface Seen {
   pages: { run: string; page: number; of: number }[];
   cut: boolean; // a result is missing, or was shortened
   picture: boolean; // one was linked, and it can hold any words
-  missing: boolean; // a report that can't be read here any more
+  missing: boolean; // words that were read then aren't here, or not yet: a report, or what isn't saved with a chat
   firstAt: number; // when the report in it was there for the first time, or 0
   writtenAt: number; // and when it was last written
 }
 
 const NAMES = "\u0001names"; // no note is called this
 const CLEARED = /^\[Result removed/;
+const NOT_SAVED = /^\[Result removed: |^"[^\n]*" has no heading "[^\n]*"\.$/; // the second went on with the headings of the note
 const EXACT_SHOWN = 40; // lines find_exact lists
 const OLD_MATCH = 400; // characters the first version kept of a match
 const PDF_PAGE = /^\[Page (\d+)\]$/m; // stands above the text of each page
@@ -43,9 +46,30 @@ export function seenIn(message: UIMessage): Seen {
   return seen;
 }
 
+const nothing = (): Seen => ({ pieces: [], paths: [], pages: [], cut: false, picture: false, missing: false, firstAt: 0, writtenAt: 0 });
+
+/** What went along from the memory with these messages, as it was then. Null when nobody can tell any more, or while it is locked. */
+export function recalledIn(messages: UIMessage[], memory: Graph | null): Seen | null {
+  const seen = nothing();
+  for (const { metadata } of messages) {
+    const { recalled = [], createdAt = "" } = (metadata ?? {}) as Partial<MessageMeta>;
+    const then = Date.parse(createdAt);
+    for (const id of recalled) {
+      const since = memory?.learned.filter((l) => l.at > then && id in l.before).at(-1); // the first change after it
+      const entry = since ? since.before[id] : memory?.nodes[id];
+      if (!entry || !(entry.at <= then)) return null;
+      seen.pieces.push({ note: "", run: "memory", from: 0, to: -1, text: `${entry.title} | ${entry.text}` });
+    }
+  }
+  // the names of the themes go along as well
+  if (seen.pieces.length) for (const n of Object.values(memory!.nodes)) if (n.kind === "theme") seen.pieces.push({ note: NAMES, run: NAMES, from: 0, to: -1, text: n.title });
+  return seen;
+}
+
 function look(message: UIMessage): Seen {
-  const seen: Seen = { pieces: [], paths: [], pages: [], cut: false, picture: false, missing: false, firstAt: 0, writtenAt: 0 };
+  const seen = nothing();
   const add = (note: unknown, run: string, from: number, to: number, text: unknown) => {
+    if (typeof text === "string" && NOT_SAVED.test(text)) seen.missing = true;
     if (typeof text !== "string" || CLEARED.test(text)) seen.cut = true;
     else seen.pieces.push({ note: String(note), run, from, to, text });
   };
@@ -105,6 +129,7 @@ function look(message: UIMessage): Seen {
     // an answer often says what it looked for, and a message about a failure can list headings
     name(...Object.values(Object(part.input)), part.errorText);
     if (part.state === "output-error") continue;
+    if (typeof part.output === "string" && NOT_SAVED.test(part.output)) seen.missing = true;
     const output = Object(part.output);
     switch (part.type) {
       case "tool-search_notes":
@@ -162,7 +187,7 @@ function look(message: UIMessage): Seen {
       case "tool-about_askvault": // nothing about the notes, but an answer can repeat its words
         add("", "about", 0, -1, JSON.stringify(part.output));
         break;
-      case "tool-look_in_memory": // it can hold words of the notes. It isn't saved with the chat, and then nobody can tell
+      case "tool-look_in_memory": // it can hold words of the notes, and isn't saved with the chat
         each(output.entries, (e) => add("", "memory", 0, -1, JSON.stringify(e)));
         break;
       case "tool-remember":

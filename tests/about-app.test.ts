@@ -1,4 +1,5 @@
 /** What the assistant can say about the app, its model and the chat. */
+import { readFileSync } from "node:fs";
 import type { UIMessage } from "ai";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { aboutChat, chosenBy, introduce, type AboutSource } from "@/lib/about-app";
@@ -86,4 +87,13 @@ test("a report counts with its model and its cost, and its tokens aren't said to
   expect(about.model.alsoAnsweredHere).toHaveLength(1);
   expect(about.whatIsSent.what).toContain("In Thorough, every note the user agreed to, in full");
   expect(aboutChat(source({ messages, findReport: () => null })).thisChat.costInDollars).toBe("unknown");
+});
+
+test("no page promises that an entry of the memory can be moved, since its card can't do that", () => {
+  const card = readFileSync("app/components/memory/NodeCard.tsx", "utf8");
+  expect(card).not.toContain('do: "move"');
+  for (const page of ["README.md", "app/components/AboutContent.tsx"]) {
+    const promise = /You can\s+correct([^.]*?)anything in it/.exec(readFileSync(page, "utf8"));
+    expect(promise?.[1], page).toMatch(/^\s+and forget\s+$/);
+  }
 });

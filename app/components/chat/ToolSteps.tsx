@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { headline, isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
+import { headline, isLookingUp, isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
 import { sourcesOf, type Source, type SourceSection } from "@/app/lib/sources";
+import { waitingFor } from "@/app/lib/status-text";
 import { pagesOf } from "@/app/lib/web-pages";
 import { NOT_KEPT } from "@/lib/keep-shapes";
 import { useActions } from "@/lib/use-actions";
+import { useVault } from "@/lib/use-vault";
 import { Icon } from "../ui/Icon";
 import { NoteLink } from "./NoteLinks";
 import { ViaMark } from "./ViaMark";
@@ -56,6 +58,8 @@ function Step({ part }: { part: any }) {
   const running = isRunning(part);
   const { icon, doing, did, result } = toolText(part);
   const detail = detailOf(part);
+  const { status } = useVault();
+  const waiting = isLookingUp(part) && waitingFor(status);
   const line = (
     <>
       <Icon name={icon} size={14} />
@@ -78,6 +82,7 @@ function Step({ part }: { part: any }) {
           )}
         </div>
       )}
+      {waiting && <p className="step-wait">{waiting}</p>}
       {hasFailed(part) && <p className="step-error">Couldn’t finish: {part.errorText === NOT_KEPT ? "The reason wasn’t saved." : part.errorText}</p>}
       {open && (
         <ul className="step-detail">

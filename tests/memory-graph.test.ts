@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, branchOf, childrenOf, EMPTY, MOST, outline, sound, takeBack, themeOf, type Graph, type Origin, type Step } from "@/lib/memory/graph";
+import { apply, branchOf, childrenOf, EMPTY, MOST, outline, sound, takeBack, themeOf, whyStays, type Graph, type Origin, type Step } from "@/lib/memory/graph";
 
 const chat: Origin = { kind: "chat", id: "c1", title: "Berths", at: 1 };
 const why = { from: chat, now: 1_000 };
@@ -66,7 +66,9 @@ test("taking back an old change keeps what was built on it whole", () => {
   const back = takeBack(second, first.learned[0].id);
   expect(ids(back)).toEqual(["berth", "boat", "oslo", "sea"]);
   expect(back.nodes.berth.links).toEqual(["oslo"]);
-  expect(back.learned).toHaveLength(1);
+  // what stays can still be taken back once nothing hangs from it
+  expect(back.learned[1].did.map((d) => d.title)).toEqual(["Sailing", "The boat", "Berth in Oslo"]);
+  expect(ids(takeBack(takeBack(back, back.learned[0].id), first.learned[0].id))).toEqual([]);
 });
 
 test("taking back an old change doesn't undo a later one", () => {
@@ -74,6 +76,98 @@ test("taking back an old change doesn't undo a later one", () => {
   const third = apply(second, [{ do: "change", id: "berth", text: "Costs 1600." }], why);
   expect(takeBack(third, third.learned[1].id).nodes.berth.text).toBe("Costs 1600.");
   expect(takeBack(third, third.learned[0].id).nodes.berth.text).toBe("Costs 1500.");
+});
+
+/** Each of these is one change, and its number is its name. */
+const after = (first: Graph, ...changes: Step[][]) => changes.reduce((g, steps, i) => apply(g, steps, { from: chat, now: 2_000 + i, id: `${i + 2}` }), first);
+
+test("a deleted entry whose branch was deleted later waits for it, and both can come back", () => {
+  const first = start();
+  const g = after(first, [{ do: "delete", id: "berth" }], [{ do: "delete", id: "boat" }]);
+  expect(takeBack(g, "2")).toBe(g); // nothing was done, so its record is still there
+  expect(whyStays(g, "2")).toBe("“Berth in Oslo” was below “The boat”, which was deleted later. Undo that first.");
+  expect(whyStays(g, "3")).toBeNull();
+  const back = takeBack(takeBack(g, "3"), "2");
+  expect(back).toEqual(first);
+});
+
+test("taking back a move never makes a loop, or leaves an entry without a place", () => {
+  const more = after(start(), [{ do: "add", id: "port", kind: "branch", title: "The harbour", parent: "boat" }, { do: "add", id: "fee", kind: "point", title: "Harbour fee", parent: "port" }], [{ do: "move", id: "port", parent: "sea" }]);
+  const turned = apply(more, [{ do: "move", id: "boat", parent: "port" }], { ...why, id: "4" });
+  expect(takeBack(turned, "3")).toBe(turned);
+  expect(whyStays(turned, "3")).toBe("“The harbour” was below “The boat”, which is below it now. Undo that first.");
+  expect(takeBack(takeBack(turned, "4"), "3").nodes.port.parent).toBe("boat");
+
+  const without = apply(more, [{ do: "delete", id: "boat" }], { ...why, id: "4" });
+  expect(takeBack(without, "3")).toBe(without);
+  expect(whyStays(without, "3")).toContain("which was deleted later");
+});
+
+test("a change that was changed again since stays in the list, and says so", () => {
+  const g = after(start(), [{ do: "change", id: "berth", text: "Costs 1500." }], [{ do: "change", id: "berth", text: "Costs 1600." }], [{ do: "delete", id: "berth" }]);
+  expect(takeBack(g, "2")).toBe(g);
+  expect(whyStays(g, "2")).toBe("“Berth in Oslo” was deleted later. Undo that first.");
+  const there = takeBack(g, "4");
+  expect(takeBack(there, "2")).toBe(there);
+  expect(whyStays(there, "2")).toBe("“Berth in Oslo” was changed again later. Undo that first.");
+  expect(takeBack(takeBack(there, "3"), "2").nodes.berth.text).toBe("Costs 1400.");
+});
+
+test("an entry whose branch was itself taken back says that there is no place for it", () => {
+  const g = after(start(), [{ do: "add", id: "port", kind: "branch", title: "The harbour", parent: "sea" }], [{ do: "add", id: "fee", kind: "point", title: "Harbour fee", parent: "port" }], [{ do: "delete", id: "fee" }]);
+  const without = takeBack(g, "2");
+  expect(without.nodes.port).toBeUndefined();
+  expect(takeBack(without, "4")).toBe(without);
+  expect(whyStays(without, "4")).toBe("“Harbour fee” can’t go back, because the entry it was below is gone.");
+});
+
+test("what can be put back is, and the rest of the change stays to be tried again", () => {
+  const g = after(start(), [{ do: "delete", id: "berth" }, { do: "change", id: "work", title: "The office" }], [{ do: "delete", id: "boat" }]);
+  const some = takeBack(g, "2");
+  expect(some.nodes.work.title).toBe("Work");
+  expect(some.learned.find((l) => l.id === "2")!.did.map((d) => d.title)).toEqual(["Berth in Oslo"]);
+  expect(whyStays(g, "2")).toContain("“Berth in Oslo” was below “The boat”");
+  const all = takeBack(takeBack(some, "3"), "2");
+  expect(all.nodes).toEqual(start().nodes);
+});
+
+test("bringing back a deleted entry leaves what it is linked with as that is now", () => {
+  const g = after(start(), [{ do: "change", id: "work", text: "Four days a week." }], [{ do: "delete", id: "berth" }]);
+  const back = takeBack(takeBack(g, "2"), "3"); // the older one first
+  expect(back.nodes.work).toMatchObject({ text: "", links: ["berth"] });
+  expect(back.nodes).toEqual(start().nodes);
+});
+
+test("in whatever order changes are taken back, nothing else goes, and what can't be done changes nothing", () => {
+  let seed = 7;
+  const pick = <T,>(list: T[]): T => list[(seed = (seed * 16807) % 2147483647) % list.length];
+  for (let round = 0; round < 300; round++) {
+    let g = start();
+    for (let i = 2; i < 12; i++) {
+      const id = () => pick([...Object.keys(g.nodes), "sea"]);
+      const kind = pick<"branch" | "point">(["branch", "branch", "point"]);
+      const step = (): Step =>
+        pick<() => Step>([
+          () => ({ do: "add", id: `n${i}${pick(["a", "b", "c"])}`, kind, title: `Entry ${i}`, parent: id(), links: [id()] }), () => ({ do: "move", id: id(), parent: id() }), () => ({ do: "move", id: id(), parent: id() }),
+          () => ({ do: "change", id: id(), text: `Text ${i}` }), () => ({ do: "delete", id: id() }), () => ({ do: "link", id: id(), to: id() }),
+        ])();
+      g = apply(g, [step(), step()], { from: chat, now: i, id: `${i}` });
+    }
+    // the latest first leads back to the beginning, as far as the changes are known
+    const newest = g.learned.reduce((now, l) => takeBack(now, l.id), g);
+    expect(newest).toMatchObject({ nodes: {}, learned: [] });
+
+    for (let tries = 0; tries < 60 && g.learned.length; tries++) {
+      const change = pick(g.learned);
+      const next = takeBack(g, change.id);
+      const added = change.did.filter((d) => d.what === "added").map((d) => d.id);
+      expect(Object.keys(g.nodes).filter((id) => !next.nodes[id] && !added.includes(id))).toEqual([]);
+      expect(sound(next)).toEqual(next); // no loop, and nothing without a place
+      expect(whyStays(g, change.id) === null).toBe(!next.learned.some((l) => l.id === change.id));
+      if (JSON.stringify(next.nodes) === JSON.stringify(g.nodes)) expect(next).toBe(g);
+      g = next;
+    }
+  }
 });
 
 test("nothing is written down for a step that changed nothing", () => {

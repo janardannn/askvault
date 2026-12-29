@@ -2,6 +2,7 @@
 
 import type { NoteIndex } from "@/app/lib/note-index";
 import { fold } from "../engine/filters";
+import { allRead } from "../engine/first-reading";
 import { cleanText, countTokens, linkKey, readHeading } from "../engine/parse";
 import type { Engine, Facets, Filters } from "../engine/protocol";
 import { isPdf } from "./documents";
@@ -348,7 +349,9 @@ export async function notesFor(links: Linked[], engine: Engine, idx: NoteIndex |
     const along = part ? notesIn(part.pages.join(""), part.path, idx).filter((n) => !linked.has(n.path)) : [];
     for (const { path } of along.slice(0, MOST_ALONG)) paths.add(path);
   }
-  for (const filters of groupsOf(links.flatMap(({ link }) => filtersFor(link) ?? [])))
+  const groups = groupsOf(links.flatMap(({ link }) => filtersFor(link) ?? []));
+  if (groups.length) await allRead(engine);
+  for (const filters of groups)
     for (let offset = 0, total = 1; offset < total; offset += 100) {
       const page = await engine.listNotes({ ...filters, sort: "path", limit: 100, offset });
       for (const n of page.notes) paths.add(n.path);

@@ -159,19 +159,58 @@ export function apply(graph: Graph, steps: Step[], why: { from: Origin; now?: nu
   return next;
 }
 
-/** Puts back what one change did. What was changed again since stays as it is, with everything it hangs from. */
-export function takeBack(graph: Graph, learnedId: string): Graph {
+/**
+ * Puts back what one change did, except where an entry would be left without a
+ * place or in a loop, or was changed again since. That stays in the change, to
+ * be tried again. The same graph when nothing could be done.
+ */
+export const takeBack = (graph: Graph, learnedId: string): Graph => undo(graph, learnedId).graph;
+/** Why some of a change can't be taken back yet, in words. Null when all of it can. */
+export const whyStays = (graph: Graph, learnedId: string): string | null => undo(graph, learnedId).why;
+
+function undo(graph: Graph, learnedId: string): { graph: Graph; why: string | null } {
   const at = graph.learned.findIndex((l) => l.id === learnedId);
-  if (at < 0) return graph;
-  const nodes = { ...graph.nodes };
-  const later = new Set(graph.learned.slice(0, at).flatMap((l) => Object.keys(l.before)));
-  for (const [id, was] of Object.entries(graph.learned[at].before)) {
-    if (later.has(id)) continue;
-    if (was) nodes[id] = was;
-    else delete nodes[id];
+  if (at < 0) return { graph, why: null };
+  const change = graph.learned[at];
+  const later = graph.learned.slice(0, at);
+  const idsOf = (did: Learned["did"]) => new Set(did.map((d) => d.id));
+  const [own, changed, touched] = [idsOf(change.did), idsOf(later.flatMap((l) => l.did)), new Set(later.flatMap((l) => Object.keys(l.before)))];
+  const name = (id: string) => `“${(graph.nodes[id] ?? graph.learned.flatMap((l) => l.before[id] ?? [])[0])?.title ?? "Untitled"}”`;
+
+  const stays = new Map<string, string>(); // what can't be put back, and why
+  for (const [id, was] of Object.entries(change.before)) {
+    const other = was || !touched.has(id) ? undefined : graph.nodes[id]?.links.find((to) => !(to in change.before));
+    if (changed.has(id)) stays.set(id, `${name(id)} was ${graph.nodes[id] ? "changed again" : "deleted"} later. Undo that first.`);
+    else if (other) stays.set(id, `${name(id)} was linked with ${name(other)} later. Undo that first.`);
   }
-  for (const id of Object.keys(nodes)) for (const above of graph.nodes[id] ? pathOf(graph, id) : []) nodes[above.id] ??= above;
-  return sound({ ...graph, nodes, learned: graph.learned.filter((l) => l.id !== learnedId) });
+  // several rounds, since what stays can keep something else from going back
+  for (;;) {
+    const nodes = { ...graph.nodes };
+    const known = stays.size;
+    for (const [id, was] of Object.entries(change.before)) {
+      const now = graph.nodes[id];
+      if (stays.has(id)) continue;
+      if (!was) delete nodes[id];
+      else if (now) nodes[id] = { ...(own.has(id) ? was : now), links: touched.has(id) ? now.links : was.links }; // of the others only a link was changed
+      else if (own.has(id)) nodes[id] = was;
+    }
+    for (const [id, was] of Object.entries(change.before)) {
+      if (stays.has(id)) continue;
+      const parent = nodes[id]?.parent;
+      const below = was ? undefined : Object.values(nodes).find((n) => n.parent === id);
+      if (below) stays.set(id, `${name(id)} has ${name(below.id)} below it now. Undo or delete that first.`);
+      else if (parent && !nodes[parent])
+        stays.set(id, changed.has(parent) ? `${name(id)} was below ${name(parent)}, which was deleted later. Undo that first.` : `${name(id)} can’t go back, because the entry it was below is gone.`);
+      else if (parent && pathOf({ ...graph, nodes }, id).at(-1)!.parent === id) stays.set(id, `${name(id)} was below ${name(parent)}, which is below it now. Undo that first.`);
+    }
+    if (stays.size > known) continue;
+
+    const did = change.did.filter((d) => stays.has(d.id));
+    const why = [...stays].find(([id]) => did.some((d) => d.id === id))?.[1] ?? null; // the first is what keeps the others
+    if (did.length === change.did.length) return { graph, why };
+    const rest = did.length ? [{ ...change, did, before: Object.fromEntries(did.map((d) => [d.id, change.before[d.id]])) }] : [];
+    return { graph: sound({ ...graph, nodes, learned: [...later, ...rest, ...graph.learned.slice(at + 1)] }), why };
+  }
 }
 
 const isText = (x: unknown): x is string => typeof x === "string";

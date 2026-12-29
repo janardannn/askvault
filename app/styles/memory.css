@@ -69,6 +69,7 @@ button.node-row:hover { background: var(--hover); }
 .learned-head .lib-title { flex: 1; font-weight: 580; }
 .learned-head .ghost-sm { min-height: 30px; padding: 3px 11px; font-size: 12px; }
 .learned ul { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 13px; }
+.learned .set-warning { margin: 8px 0; }
 .learned details { margin-top: 5px; font-size: 13px; }
 .learned-what { display: inline-block; min-width: 62px; color: var(--muted); font-size: 12px; }
 .learned-what.added { color: var(--ok); }

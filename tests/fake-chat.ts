@@ -83,17 +83,22 @@ export const VAULT = {
   "Journal/Diary.md": "---\ndate: 2024-03-02\n---\n# Diary\nThe launch scares me. See [[Plan]].",
 };
 
-export async function ask(messages: any[], opts: Partial<VaultTransportOptions> = {}) {
+export const ask = async (messages: any[], opts: Partial<VaultTransportOptions> = {}) => (await chatWith(opts))(messages);
+
+/** For several questions in one chat, or one that is stopped. */
+export async function chatWith(opts: Partial<VaultTransportOptions>) {
   const engine = opts.engine ?? ((await engineFor(VAULT)).engine as unknown as Engine);
   const about = { model: "small/model", chosenBy: "the user, for all chats" as const, effort: { asked: "usual" as const, own: false }, settings: DEFAULT_SETTINGS, vaultId: "here", messages: [] };
   const transport = createVaultTransport({
     getModel: () => "small/model", engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e),
     getAbout: async () => aboutChat({ ...about, status: await engine.status() }), ...opts,
   });
-  const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });
-  let reply: UIMessage | undefined;
-  for await (const m of readUIMessageStream({ stream, onError: () => {} })) reply = m;
-  return reply as any;
+  return async (messages: any[], abortSignal?: AbortSignal) => {
+    const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal });
+    let reply: UIMessage | undefined;
+    for await (const m of readUIMessageStream({ stream, onError: () => {} })) reply = m;
+    return reply as any;
+  };
 }
 
 export const user = (id: string, text: string) => ({ id, role: "user", parts: [{ type: "text", text }] });

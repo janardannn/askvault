@@ -54,7 +54,7 @@ export function StartPage({
         </div>
       </header>
 
-      {!notes && status?.state !== "error" && <Loading label="Reading your notes for the first time. You can already type a question." />}
+      {!notes && status?.state !== "error" && <Loading label="Reading your notes. You can already type a question." />}
       {notes?.length === 0 && !without && (
         <Empty title="No notes found in this folder">
           askvault reads Markdown files, which end in .md.{" "}
