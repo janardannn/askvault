@@ -8,7 +8,7 @@ import { describeStatus } from "@/app/lib/status-text";
 import { excludedIn, leaveOut, meaningIsOn, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useInstead, useWorkspace } from "@/lib/use-workspace";
 import { FolderList } from "./FolderList";
 import { ResultLine, Row, type Result } from "./parts";
 
@@ -17,6 +17,7 @@ export function VaultSection() {
   const { openNotes } = useActions();
   const excluded = excludedIn(useSettings(), vaultId);
   const { label, status, sync } = useVault();
+  const instead = useInstead();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const working = busy || status?.state === "indexing" || status?.state === "embedding";
@@ -57,7 +58,7 @@ export function VaultSection() {
         </button>
       </Row>
       <Row
-        title={describeStatus(status).text}
+        title={describeStatus(status, instead).text}
         hint={
           status && (
             <>

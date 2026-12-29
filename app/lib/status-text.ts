@@ -1,7 +1,7 @@
 import { CHOOSE_AGAIN } from "@/lib/engine/errors";
 import type { IndexStatus } from "@/lib/engine/protocol";
 import type { SettingsSection } from "@/lib/use-actions";
-import { count, plural } from "./format";
+import { ago, count, plural } from "./format";
 
 export interface StatusText {
   text: string;
@@ -19,7 +19,11 @@ const SHORT: Record<NonNullable<IndexStatus["problem"]>, string> = {
   other: "Not up to date",
 };
 
-export function describeStatus(s: IndexStatus | null): StatusText {
+/** Where the notes come from, when that isn't a folder on this computer. */
+export type Instead = { copy: number } | "no notes" | null;
+
+export function describeStatus(s: IndexStatus | null, instead: Instead = null): StatusText {
+  if (instead === "no notes") return { text: "No notes open here", tone: "warn" };
   if (!s) return { text: "Opening your notes", tone: "busy" };
   const progress = s.total ? ` ${count(s.done ?? 0)} of ${count(s.total)}` : " your notes";
   switch (s.state) {
@@ -33,7 +37,9 @@ export function describeStatus(s: IndexStatus | null): StatusText {
       if (s.changed?.length) return { text: `${plural(s.notes, "note")}, ${count(s.changed.length)} changed since. ${CHOOSE_AGAIN}`, short: `${count(s.changed.length)} changed since`, tone: "warn" };
       return s.failed.length
         ? { text: `${plural(s.notes, "note")}, ${count(s.failed.length)} couldn't be read`, tone: "warn" }
-        : { text: `${plural(s.notes, "note")}, up to date`, tone: "ok" };
+        : instead
+          ? { text: `${plural(s.notes, "note")}, saved ${ago(instead.copy)}`, tone: "warn" }
+          : { text: `${plural(s.notes, "note")}, up to date`, tone: "ok" };
   }
 }
 

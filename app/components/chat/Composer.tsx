@@ -19,7 +19,7 @@ import { useLinked } from "@/lib/use-linked";
 import { usePrompts } from "@/lib/use-prompts";
 import { useVault } from "@/lib/use-vault";
 import type { ChatSize } from "@/lib/usage";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useInstead, useWorkspace } from "@/lib/use-workspace";
 import { WEB_COMPANY, WEB_PRICE } from "@/lib/web-search";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/controls";
@@ -130,6 +130,7 @@ export function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const menuId = useId();
   const thorough = mode === "thorough";
+  const without = useInstead() === "no notes";
 
   const { question, links, change, clear, back } = useQuestion({
     draft, idx, facets, filters, mode, active, unsent, web: webBefore, onUnsent,
@@ -451,7 +452,7 @@ export function Composer({
           aria-autocomplete="list"
           aria-haspopup="listbox"
           aria-label={thorough ? "What do you want to find out?" : "Ask your notes"}
-          placeholder={thorough ? "What should every note be read for? [[ links a note" : asked ? "Ask what comes next" : "Ask anything about your notes"}
+          placeholder={thorough ? "What should every note be read for? [[ links a note" : asked ? "Ask what comes next" : without ? "Ask anything" : "Ask anything about your notes"}
           onChange={(e) => {
             const { value } = e.target;
             change((q) => ({ text: value, prompt: q.prompt && value !== "" }));
@@ -519,21 +520,23 @@ export function Composer({
         </div>
       )}
       <div className="composer-bar">
-        <Segmented
-          label="How to answer"
-          value={mode}
-          onChange={(m) => {
-            cancel();
-            setProblem(null);
-            onMode(m);
-          }}
-          options={[
-            { id: "ask", label: "Ask", icon: "chat", hint: "Answers from the parts of your notes that fit. Says so when a closer read would help" },
-            { id: "thorough", label: "Thorough", icon: "books", hint: "Reads every note you choose in full, and writes a report" },
-          ]}
-        />
+        {!without && (
+          <Segmented
+            label="How to answer"
+            value={mode}
+            onChange={(m) => {
+              cancel();
+              setProblem(null);
+              onMode(m);
+            }}
+            options={[
+              { id: "ask", label: "Ask", icon: "chat", hint: "Answers from the parts of your notes that fit. Says so when a closer read would help" },
+              { id: "thorough", label: "Thorough", icon: "books", hint: "Reads every note you choose in full, and writes a report" },
+            ]}
+          />
+        )}
         <AddMenu disabled={reading} onSign={(sign) => setTimeout(() => openMenu(sign))} onFiles={addFiles} />
-        <ScopeButton filters={filters} onlyLinked={keepsToLinks && !thorough} onChange={onFilters} />
+        {!without && <ScopeButton filters={filters} onlyLinked={keepsToLinks && !thorough} onChange={onFilters} />}
         {!thorough && (
           <button
             type="button"

@@ -124,7 +124,7 @@
 }
 
 /* above the message box, for as long as the notes can't be read as they are now */
-.standing { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--border-subtle)); border-radius: 16px; background: color-mix(in srgb, var(--warn) 5%, var(--bg-1)); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.standing { margin-bottom: 8px; display: flex; gap: 10px; align-items: center; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--border-subtle)); border-radius: 16px; background: color-mix(in srgb, var(--warn) 5%, var(--bg-1)); color: var(--muted); font-size: 13px; line-height: 1.45; }
 .standing > .icon { flex-shrink: 0; color: var(--warn); }
 .standing p { flex: 1; min-width: 0; }
 .standing strong { color: var(--text); font-weight: 600; }

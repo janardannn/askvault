@@ -6,6 +6,7 @@ import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { useActions } from "@/lib/use-actions";
 import { useAccount } from "@/lib/use-account";
 import { useVault } from "@/lib/use-vault";
+import { useInstead } from "@/lib/use-workspace";
 import { ContextRing } from "../ContextRing";
 import { Gem } from "../Gem";
 import { EffortSwitcher, type EffortProps } from "../EffortSwitcher";
@@ -79,10 +80,10 @@ function Person() {
 function VaultStatus() {
   const { label, status } = useVault();
   const { openSettings } = useActions();
-  const { text, short, tone } = describeStatus(status);
+  const { text, short, tone } = describeStatus(status, useInstead());
   return (
-    <button type="button" className="vault-status" onClick={() => openSettings(settingsForStatus(status))} title={`${label}: ${text.replace(/\.$/, "")}. askvault can only read it.`}>
-      <span className="vault-name">{label}</span>
+    <button type="button" className="vault-status" onClick={() => openSettings(settingsForStatus(status))} title={label ? `${label}: ${text.replace(/\.$/, "")}. askvault can only read it.` : text}>
+      {label && <span className="vault-name">{label}</span>}
       <span className={`vault-text tone-${tone}`}>
         <span className="dot" aria-hidden />
         <span>{short ?? text}</span>

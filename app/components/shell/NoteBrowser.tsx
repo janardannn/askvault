@@ -7,6 +7,7 @@ import { tokenFor } from "@/lib/attach/links";
 import type { Filters, NoteMeta } from "@/lib/engine/protocol";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
+import { useInstead } from "@/lib/use-workspace";
 import { useNoteIndex } from "../chat/NoteLinks";
 import { Empty, Loading } from "../ui/controls";
 import { Icon, IconButton } from "../ui/Icon";
@@ -18,7 +19,8 @@ const TAGS = 18;
 
 export function NoteBrowser({ filters }: { filters: Filters }) {
   const { notes, facets } = useVault();
-  const { openNote, toggleTag } = useActions();
+  const { openNote, openNotes, toggleTag } = useActions();
+  const without = useInstead() === "no notes";
   const tree = useMemo(() => folderTree(facets, notes ?? []), [facets, notes]);
   const recent = useMemo(
     () => [...(notes ?? [])].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 6),
@@ -27,6 +29,14 @@ export function NoteBrowser({ filters }: { filters: Filters }) {
   const [allTags, setAllTags] = useState(false);
 
   if (!notes) return <Loading label="Reading your notes" />;
+  if (without)
+    return (
+      <Empty title="No notes open here">
+        <button type="button" className="text-btn" onClick={openNotes}>
+          Open notes
+        </button>
+      </Empty>
+    );
   if (!notes.length) return <Empty title="No notes here">askvault reads files that end in .md. Check the folder in Settings.</Empty>;
   const tags = allTags ? facets.tags : facets.tags.slice(0, TAGS);
 

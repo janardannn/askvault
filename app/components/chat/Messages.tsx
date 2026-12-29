@@ -20,6 +20,7 @@ import { providerIconSrc } from "@/lib/models";
 import { TRIES } from "@/lib/steady";
 import { isThorough, thoroughIn } from "@/lib/thorough";
 import { isMarkdown } from "@/lib/vault-browser";
+import { useInstead } from "@/lib/use-workspace";
 import { useActions } from "@/lib/use-actions";
 import { Gem } from "../Gem";
 import { ThoroughAnswer, type ThoroughTools } from "../thorough/ThoroughAnswer";
@@ -275,6 +276,7 @@ const Answer = memo(function Answer({
   reply?: string; // what the person said next
 }) {
   const idx = useNoteIndex();
+  const without = useInstead() === "no notes";
   const { model, createdAt, usage, effort, cut, recalled } = metaOf(message);
   const level = asChoice(effort);
   const reused = reusedPart(usage);
@@ -321,7 +323,7 @@ const Answer = memo(function Answer({
             )}
             {!!recalled?.length && <Recalled ids={recalled} />}
             {text && <CopyButton text={text} className="foot-btn" />}
-            {question && !suggested && !askedBack && (
+            {question && !without && !suggested && !askedBack && (
               <button
                 type="button"
                 className="foot-btn"

@@ -9,7 +9,7 @@ import { meaningIsOn, useMeaningOffer, useSettings } from "@/lib/settings";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { useSpotlight } from "@/lib/use-spotlight";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useInstead, useWorkspace } from "@/lib/use-workspace";
 import { Gem } from "../Gem";
 import { ReportState } from "../thorough/ReportState";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -31,7 +31,8 @@ export function StartPage({
 }) {
   const { label, notes, facets, status } = useVault();
   const { openNote, openChat, openReport, draft, openSettings } = useActions();
-  const thorough = mode === "thorough";
+  const without = useInstead() === "no notes";
+  const thorough = mode === "thorough" && !without;
   useSpotlight();
   const recent = [...(notes ?? [])].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, RECENT);
   const starters = thorough ? thoroughStarters(facets) : askStarters(facets, recent);
@@ -46,13 +47,15 @@ export function StartPage({
           <p>
             {thorough
               ? "Every note you choose is read in full, and every quote is checked against it. You get a report that says what it covered."
-              : `Ask about ${label} the way you’d ask a friend who has read it all. You’ll see exactly where every answer comes from.`}
+              : without
+                ? "Your chats, reports and memory are here, and you can go on with any of them. Only your notes can’t be looked up in this browser."
+                : `Ask about ${label} the way you’d ask a friend who has read it all. You’ll see exactly where every answer comes from.`}
           </p>
         </div>
       </header>
 
       {!notes && status?.state !== "error" && <Loading label="Reading your notes for the first time. You can already type a question." />}
-      {notes?.length === 0 && (
+      {notes?.length === 0 && !without && (
         <Empty title="No notes found in this folder">
           askvault reads Markdown files, which end in .md.{" "}
           <button type="button" className="text-btn" onClick={() => openSettings("vault")}>

@@ -96,9 +96,9 @@
 .secret-box .secret::placeholder { -webkit-text-security: none; }
 .secret-box.one textarea { padding-right: 48px; font-family: inherit; font-size: 14px; }
 .secret-box .icon-btn { position: absolute; top: 6px; right: 6px; }
-.form .tick { flex-direction: row; align-items: flex-start; gap: 10px; color: var(--text); }
-.form .tick input { margin-top: 1px; }
-.form .tick small { display: block; color: var(--faint); font-size: 12px; font-weight: 400; }
+.tick, .form .tick { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; color: var(--text); }
+.tick input { margin-top: 1px; }
+.tick small { display: block; color: var(--faint); font-size: 12px; font-weight: 400; }
 .secret-box .ghost-sm { position: absolute; top: 6px; right: 6px; background: var(--bg-3); }
 
 .found-db { display: flex; gap: 13px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--well); }
@@ -184,4 +184,4 @@
 .old-data .setup-row { flex-direction: row; flex-wrap: wrap; }
 
 .dialog.open-notes { width: min(480px, calc(100vw - 24px)); max-height: min(760px, calc(100dvh - 24px)); padding: 26px 24px; overflow-y: auto; }
-.open-notes .primary { width: 100%; min-height: 44px; }
+.open-notes .form .primary { width: 100%; }

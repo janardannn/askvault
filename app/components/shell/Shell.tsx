@@ -148,7 +148,8 @@ export function Shell(props: ShellProps) {
   const [memoryOpen, setMemoryOpen] = useState(false);
 
   // ---- what is shown
-  const [mode, setMode] = useState<Mode>("ask");
+  const [chosen, setMode] = useState<Mode>("ask");
+  const mode = hasNotes(workspace.engine) ? chosen : "ask"; // there is nothing to go through
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<NoteTarget | null>(null);
   const [chosenTab, setTab] = useState<PanelTab>("sources");
@@ -336,7 +337,7 @@ export function Shell(props: ShellProps) {
 
   const commands: Command[] = [
     { label: "New chat", icon: "plus", run: actions.newChat },
-    { label: "Ask in Thorough", icon: "report", hint: "Reads every chosen note in full, and writes a report", run: actions.goThorough },
+    ...(hasNotes(workspace.engine) ? [{ label: "Ask in Thorough", icon: "report", hint: "Reads every chosen note in full, and writes a report", run: actions.goThorough } as Command] : []),
     { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters(() => ({})) },
     { label: "Check for changed notes", icon: "retry", run: sync },
     ...(wide && !wideReport ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
