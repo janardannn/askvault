@@ -58,6 +58,17 @@ function useIds(infos: Record<string, ChatInfo>, is: (info: ChatInfo) => boolean
   return useMemo(() => new Set(ids ? ids.split(",") : []), [ids]);
 }
 
+/** What outlives the notes that are open, so that opening others loses nothing. */
+export interface Unfinished {
+  /** What isn't sent yet, by chat. */
+  drafts: Map<string, KeptDraft>;
+  /** The chats made for reports without one. */
+  made: Map<string, string>;
+  /** The chat that was in front. */
+  front: string | null;
+}
+export const nothingYet = (): Unfinished => ({ drafts: new Map(), made: new Map(), front: null });
+
 export interface ShellProps {
   workspace: Workspace;
   vaultLabel: string;
@@ -69,6 +80,8 @@ export interface ShellProps {
   onOpenNotes: () => void;
   /** Settings to show right away. */
   openAt?: SettingsSection | null;
+  /** From the notes that were open before, and for the ones that come after these. */
+  unfinished?: Unfinished;
 }
 
 export function Shell(props: ShellProps) {
@@ -91,9 +104,20 @@ export function Shell(props: ShellProps) {
     [],
   );
   const busy = useIds(infos, (i) => i.busy);
-  const { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort, setMemory } = useSessions(useIds(infos, (i) => i.busy || i.sending !== null));
-  const drafts = useRef(new Map<string, KeptDraft>()).current;
-  const made = useRef(new Map<string, string>()).current; // the chats made for reports without one
+  const unfinished = useRef(props.unfinished ?? nothingYet()).current;
+  const { drafts, made } = unfinished;
+  const [before] = useState(() => {
+    const id = unfinished.front;
+    return id === null ? null : { id, draft: drafts.get(id) };
+  });
+  const { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort, setMemory } = useSessions(
+    useIds(infos, (i) => i.busy || i.sending !== null),
+    before?.draft?.fresh && { id: before.id, filters: before.draft.filters, ...before.draft.fresh },
+  );
+  useEffect(() => {
+    if (before && !before.draft?.fresh) void getChat(before.id).then((chat) => chat && open(chat, before.draft?.filters), () => {});
+  }, [before, open]);
+  useEffect(() => void (unfinished.front = active), [unfinished, active]);
   const { filters, pref: own, effort: ownEffort } = sessions.find((s) => s.id === active)!;
   const { effort: sharedEffort } = useSettings();
   const chatPref = own ?? pref;
@@ -148,7 +172,7 @@ export function Shell(props: ShellProps) {
   const [memoryOpen, setMemoryOpen] = useState(false);
 
   // ---- what is shown
-  const [chosen, setMode] = useState<Mode>("ask");
+  const [chosen, setMode] = useState<Mode>(before?.draft?.mode ?? "ask");
   const mode = hasNotes(workspace.engine) ? chosen : "ask"; // there is nothing to go through
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<NoteTarget | null>(null);

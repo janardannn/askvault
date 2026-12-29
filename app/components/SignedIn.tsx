@@ -26,7 +26,7 @@ import { OldData } from "./gate/OldData";
 import { OpenNotes, WhichVault } from "./gate/OpenNotes";
 import { LeaveOut, SetUp } from "./gate/SetUp";
 import { MemoryProvider } from "./memory/MemoryProvider";
-import { Shell } from "./shell/Shell";
+import { nothingYet, Shell } from "./shell/Shell";
 import { Loading } from "./ui/controls";
 import { Dialog } from "./ui/Dialog";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
@@ -172,6 +172,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
   const [known, setKnown] = useState(NONE);
   const [last, setLast] = useState<FileSystemDirectoryHandle | null>(null);
   const [chosen, setChosen] = useState<{ source: FolderSource; found: ChosenFolder } | null>(null);
+  const unfinished = useRef(nothingYet()).current;
   const pref = useModel();
   const prefRef = useRef(pref);
   prefRef.current = pref;
@@ -300,13 +301,25 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
 
   if (opened)
     return (
-      <ErrorBoundary key={opened.workspace.vaultId} fallback={(err, retry) => <ErrorPage error={err} onRetry={retry} />}>
+      <ErrorBoundary
+        key={opened.workspace.vaultId}
+        fallback={(err, retry) => (
+          <ErrorPage
+            error={err}
+            onRetry={() => {
+              unfinished.front = null; // that chat may be what can't be drawn
+              retry();
+            }}
+          />
+        )}
+      >
         <Shell
           workspace={opened.workspace}
           vaultLabel={opened.label}
           pref={pref}
           onPref={saveModel}
           openAt={openAt}
+          unfinished={unfinished}
           onAllow={async () => {
             const { folder } = opened.workspace;
             return folder?.kind === "handle" && ensureReadPermission(folder.handle, { prompt: true });

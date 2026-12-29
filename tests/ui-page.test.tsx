@@ -15,7 +15,7 @@ import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-serv
 import { FakeFolder } from "./fake-vault";
 import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, control, MODELS, press, resetApp, type } from "./ui-app";
+import { $, $$, ask, control, MODELS, press, resetApp, type } from "./ui-app";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -268,6 +268,47 @@ test("without notes the chats are there, and it always says that the model can't
   await until(() => $(".app"));
   expect(calls()[0].folder).toBeNull();
   expect((await until(() => $(".standing"))).textContent).toContain("The model can’t read your notes here");
+});
+
+// ---- what isn't sent yet, when notes are opened -----------------------------------------
+
+const box = () => $<HTMLTextAreaElement>(".view:not([hidden]) .composer textarea")!;
+async function openNotesInstead() {
+  const before = calls().length;
+  await press("Open notes", await until(() => $(".view:not([hidden]) .standing")));
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => calls().length > before && !$(".open-notes") && box());
+}
+const berths = { id: "berths", title: "Berths", model: "nvidia/super:free", vaultLabel: "Fjord notes", createdAt: 1, updatedAt: 1, messages: [{ id: "b1", role: "user", parts: [{ type: "text", text: "Berths?" }] }, { id: "b2", role: "assistant", parts: [{ type: "text", text: "Four are free." }] }] };
+
+test("a first question that is being typed is still there after opening notes, in the same chat", async () => {
+  show();
+  await press(/^Go on without notes/);
+  await until(() => $(".app .starter"));
+  type(box(), "What did I plan for the garden?");
+  await openNotesInstead();
+  await until(() => box().value === "What did I plan for the garden?");
+  // it is one chat, not a copy of it
+  await ask("What did I plan for the garden?");
+  await until(() => $(".row-assistant"));
+  await press("New chat", $(".sidebar")!);
+  await until(() => $(".app .starter") && box().value === "");
+});
+
+test("a chat that was open is open again after opening notes, with what was typed in it and in others", async () => {
+  serverInUse().put("chat", "berths", berths);
+  show();
+  await press(/^Go on without notes/);
+  await until(() => $(".app .starter"));
+  type(box(), "Something for later");
+  await press(/^Berths/, $(".sidebar")!);
+  await until(() => $(".view:not([hidden])")?.textContent!.includes("Four are free."));
+  type(box(), "And which ones?");
+  await openNotesInstead();
+  await until(() => $(".view:not([hidden])")?.textContent!.includes("Four are free."));
+  await until(() => box().value === "And which ones?");
+  await press("New chat", $(".sidebar")!);
+  await until(() => box().value === "Something for later");
 });
 
 test("while the settings can't be loaded no folder is opened, and nothing looks as if nothing were left out", async () => {
