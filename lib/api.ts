@@ -1,0 +1,139 @@
+/** What the browser and the askvault server say to each other. Only shapes and limits, so both sides can use it. */
+
+// ---- the person -------------------------------------------------------------
+
+export const DATABASE_KINDS = ["postgresql", "mysql", "sqlserver", "sqlite"] as const;
+/** "mysql" is MariaDB as well, and "sqlite" is Turso. */
+export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+
+/** GET /api/me. Secrets never come back, only enough to recognise them. */
+export interface Me {
+  /** Names of values that are missing in the server's settings. Nobody can sign in until it is empty. */
+  missing: string[];
+  /** Whether new people can join. */
+  open: boolean;
+  /** Null when nobody is signed in. */
+  person: { name: string; email: string; /** The account belongs to an employer or school, which can close it. */ work: boolean } | null;
+  database: { kind: DatabaseKind; host: string } | null;
+  key: { last4: string; /** Made by "Connect OpenRouter". */ connected: boolean; expiresAt: number | null } | null;
+  /** Kinds of database this server has been tested with. */
+  offers: DatabaseKind[];
+}
+
+/** Every answer that isn't 2xx, apart from those passed on from OpenRouter. */
+export interface Problem {
+  /** For code. "signed-out", "no-database" and "no-key" send the person to that step. */
+  code: "signed-out" | "no-database" | "no-key" | "database" | "refused" | "too-large" | "too-often" | "not-set-up" | "failed";
+  /** A sentence for the person. Never holds an address, a key or a database's own words. */
+  message: string;
+}
+
+/** POST /api/me/database/check {address} */
+export type DatabaseCheck =
+  | {
+      ok: true;
+      kind: DatabaseKind;
+      host: string;
+      /** "other" holds the data of another account, or of one that was deleted. It can't be opened, only erased. */
+      holds: "nothing" | "yours" | "other";
+      /** What will be run to add the table. Empty when it is there. */
+      statements: string[];
+      /** False when the connection is encrypted but nobody vouches for who is on the other side. */
+      certified: boolean;
+    }
+  | { ok: false; message: string };
+
+/** PUT /api/me/database. Answers with Me. */
+export interface DatabaseChoice {
+  address: string;
+  /** Needed when `holds` is "other". */
+  erase?: boolean;
+  /** Copy everything from the database that is connected now. Answers with NDJSON: MoveStep lines, then {me: Me} or {problem: Problem}. */
+  move?: boolean;
+}
+export interface MoveStep {
+  done: number;
+  total: number;
+}
+
+/** GET /api/me/key. Asks OpenRouter about the key that is saved. */
+export interface KeyCheck {
+  ok: boolean;
+  /** OpenRouter doesn't know the key, or it has ended. */
+  rejected: boolean;
+  summary: string;
+}
+
+// ---- items --------------------------------------------------------------------
+
+export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+export const SAFE_ID = /^[A-Za-z0-9_.-]{1,80}$/;
+
+export interface ItemVersion {
+  kind: ItemKind;
+  id: string;
+  /** 1 for the first save, and one more for every other. A deletion counts as a save. */
+  version: number;
+  /** When it was saved, by the server's clock. */
+  at: number;
+  /** Deleted. The mark stays, so nothing brings it back by accident. */
+  gone?: true;
+}
+export interface Item extends ItemVersion {
+  /** Null when it is gone. */
+  data: unknown;
+}
+
+/** GET /api/items?kinds=setting,vault. NDJSON: this first, then every item that isn't gone, the last saved first. With &only=versions just this. */
+export interface ItemList {
+  versions: ItemVersion[];
+  /** The server's clock. */
+  now: number;
+}
+
+/** POST /api/items/read {items}. NDJSON: one Item for each that exists. */
+export const MOST_READ = 200;
+
+/** PUT /api/items. Answers with ItemVersion, or with 409 and ItemClash when `base` isn't the latest version. */
+export interface ItemSave {
+  kind: ItemKind;
+  id: string;
+  /** The version this builds on. 0 when there is none yet. */
+  base: number;
+  /** Null deletes it. */
+  data: unknown;
+  /** Random. The same save sent twice, because its answer was lost, counts once. */
+  token: string;
+}
+export interface ItemClash {
+  /** What is there now. Null when there is nothing. */
+  now: Item | null;
+}
+
+// ---- embeddings ---------------------------------------------------------------
+
+/**
+ * Packs of embeddings by model. What is in a pack is the browser's business.
+ * GET /api/vectors?model=…            every pack, each as its length (uint32, big-endian), the length of its id (uint8), the id, and the bytes
+ * PUT /api/vectors?model=…&pack=…     the bytes. A pack never changes
+ * DELETE /api/vectors?model=…         {packs: string[]}, or every pack of the model without a body
+ */
+export const LARGEST_PACK = 3_500_000;
+
+// ---- requests -----------------------------------------------------------------
+
+/**
+ * A body may be compressed with gzip, which this header tells with "gzip". Vercel takes 4.5 MB at most.
+ * "Content-Encoding" isn't used, because servers in between act on it.
+ */
+export const PACKED = "x-askvault-packed";
+export const LARGEST_BODY = 4_400_000;
+
+/** Where the calls to OpenRouter go. The server adds the key. */
+export const OPENROUTER = "/api/openrouter";
+/** The only ones it passes on. */
+export const PASSED_ON = ["chat/completions", "responses", "embeddings", "rerank"] as const;
+/** GET /api/models is OpenRouter's list, and GET /api/models/<id> what it says about who runs one. Both as OpenRouter gives them. */
+export const MODELS = "/api/models";
