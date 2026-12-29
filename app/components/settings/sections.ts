@@ -1,7 +1,9 @@
+/** The parts of Settings, for its own list and for the command menu. */
+
 import type { SettingsSection } from "@/lib/use-actions";
 import type { IconName } from "../ui/Icon";
 
-export const SECTIONS: { id: SettingsSection; label: string; icon: IconName; about: string }[] = [
+const SECTIONS: { id: SettingsSection; label: string; icon: IconName; about: string }[] = [
   { id: "account", label: "Account", icon: "user", about: "Who is signed in, signing out, and deleting the account" },
   { id: "key", label: "Key", icon: "key", about: "The OpenRouter key that pays for the models" },
   { id: "models", label: "Models", icon: "sliders", about: "Which model answers, how long it thinks, and data training" },
@@ -15,3 +17,6 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconName; abo
   { id: "advanced", label: "Advanced", icon: "gauge", about: "Prompt caching, steps, how much is sent, and the longest answer" },
   { id: "usage", label: "People", icon: "chart", about: "How many people use this askvault" },
 ];
+
+/** Only whoever runs askvault has the last one. */
+export const sectionsFor = (owner: boolean) => SECTIONS.filter((s) => s.id !== "usage" || owner);
