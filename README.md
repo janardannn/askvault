@@ -69,7 +69,7 @@ database that belongs to you.
   or import chats and reports as a file.
 - **A memory you can look at.** With a passphrase, askvault learns from your chats what
   matters to you, and keeps it as a graph of themes with what belongs to them. You can
-  correct, move and forget anything in it, and keep it out of a single chat.
+  correct and forget anything in it, and keep it out of a single chat.
 - **Your notes in any browser.** With a passphrase, a copy of your notes, cut into chunks, is
   locked in your browser and saved in your database. In a browser that doesn't have the
   folder, the passphrase opens it. A line above the message box always says when the model

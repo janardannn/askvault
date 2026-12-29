@@ -109,7 +109,7 @@ export function AboutContent() {
           <li>
             <strong>A memory you can look at.</strong> With a passphrase, askvault learns
             from your chats what matters to you, and keeps it as a graph of themes with
-            what belongs to them. You can correct, move and forget anything in it, see
+            what belongs to them. You can correct and forget anything in it, see
             what it learned when, and keep it out of a single chat. Once a chat is quiet, a
             small model reads what is new in it to learn from.
           </li>
