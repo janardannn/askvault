@@ -16,8 +16,8 @@ export function MemoryProvider({ remote, person, children }: { remote: Remote; p
   const [problem, setProblem] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const value = useMemo(
-    () => ({ safe, memory, problem, learning: false, meaning: null, tryAgain: () => setTries((n) => n + 1) }),
-    [safe, memory, problem],
+    () => ({ remote, safe, memory, problem, learning: false, meaning: null, tryAgain: () => setTries((n) => n + 1) }),
+    [remote, safe, memory, problem],
   );
 
   useEffect(() => {

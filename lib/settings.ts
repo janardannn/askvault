@@ -67,6 +67,12 @@ export interface Settings {
     /** Learn from chats once they are quiet. */
     learn: boolean;
   };
+  /** Vaults whose notes are also saved in the database, locked with the passphrase, by id. */
+  copies: string[];
+  /** Vaults where search by meaning was offered and turned down. */
+  declined: string[];
+  /** The page for setting up was finished, so it doesn't come again. */
+  ready: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -81,6 +87,9 @@ export const DEFAULT_SETTINGS: Settings = {
   effort: "usual",
   helps: { suggest: true, askBack: true, name: true },
   memory: { use: true, learn: true },
+  copies: [],
+  declined: [],
+  ready: false,
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -102,7 +111,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 const settings = stored<Settings>("askvault.settings.v1", (saved) => {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, helps, memory } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, helps, memory, copies, declined, ready } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -115,6 +124,9 @@ const settings = stored<Settings>("askvault.settings.v1", (saved) => {
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
     helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
     memory: { use: memory?.use !== false, learn: memory?.learn !== false },
+    copies: texts(copies),
+    declined: texts(declined),
+    ready: ready === true,
   };
 });
 

@@ -6,6 +6,7 @@ import { noNotes } from "./engine/none";
 import type { Engine } from "./engine/protocol";
 import { asHandle, folderName, type FolderSource } from "./folder";
 import { keepFolder, vaultIn } from "./folder-store";
+import type { SavedCopy } from "./saved-copy";
 import { excludedIn, followOthers, getSettings } from "./settings";
 import { mayHaveFolder, walkNotes } from "./vault-browser";
 import { createVaultFiles, type VaultFiles } from "./vault-files";
@@ -18,6 +19,8 @@ export const NO_VAULT = "none";
 export interface WorkspaceOptions {
   /** Null opens askvault without notes. */
   folder: FolderSource | null;
+  /** Opens these saved notes instead of a folder. */
+  copy?: SavedCopy;
   /** Every vault the person has opened, on any computer. */
   known: KnownVault[];
   saveVault: (vault: KnownVault) => void | Promise<void>;
@@ -31,7 +34,8 @@ export interface WorkspaceOptions {
 
 /** The settings have to be loaded before this: they say which folders are left out. */
 export async function createWorkspace(opts: WorkspaceOptions): Promise<Workspace> {
-  const { folder } = opts;
+  const { folder, copy } = opts;
+  if (copy) return openedCopy(copy, opts);
   if (!folder) return { vaultId: NO_VAULT, engine: noNotes, analysis: analysisFor(noNotes, NO_VAULT, "", opts), files: NO_FILES, folder: null };
 
   let root = asHandle(folder);
@@ -60,6 +64,14 @@ export async function createWorkspace(opts: WorkspaceOptions): Promise<Workspace
   };
   workspace.analysis = analysisFor(workspace.engine, vault.id, vault.name, opts);
   return workspace;
+}
+
+/** The vault is known, and nothing about it is saved, since this isn't its folder. */
+async function openedCopy({ vaultId, source, at, missing }: SavedCopy, opts: WorkspaceOptions): Promise<Workspace> {
+  const root = asHandle(source);
+  const engine = await createEngine(source, vaultId);
+  const files = createVaultFiles(() => root, () => excludedIn(getSettings(), vaultId));
+  return { vaultId, engine, files, folder: source, copy: { at, missing }, analysis: analysisFor(engine, vaultId, source.name, opts) };
 }
 
 /** Finds out which vault this is, and saves that before anything in it is read. */

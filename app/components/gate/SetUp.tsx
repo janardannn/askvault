@@ -7,15 +7,17 @@ import { BEHAVIOR_PRESETS } from "@/lib/agent-config";
 import { EFFORT_NAMES, type EffortChoice } from "@/lib/effort";
 import type { FolderSource } from "@/lib/folder";
 import { saveSettings, useSettings } from "@/lib/settings";
+import { useMemory, useSafeState } from "@/lib/use-memory";
 import { ModelSwitcher } from "../ModelSwitcher";
 import { OwnInstructions, PresetPills } from "../settings/AssistantSection";
 import { FolderList, type ListedFolder } from "../settings/FolderList";
-import { Segmented, Toggle } from "../ui/controls";
+import { Loading, Segmented, Toggle } from "../ui/controls";
 import { Icon, type IconName } from "../ui/Icon";
 import { ChooseFolder } from "./ChooseFolder";
 import { ConnectDatabase, KIND_NAMES } from "./ConnectDatabase";
 import { ConnectKey } from "./ConnectKey";
-import { GateBrand } from "./GateFrame";
+import { ErrorText, GateBrand } from "./GateFrame";
+import { PassphraseForm } from "./Passphrase";
 
 /** The folder as it was found when it was chosen. No note has been read yet. */
 export interface ChosenFolder {
@@ -36,12 +38,12 @@ export interface SetUpProps {
   onLeaveOut: (folders: string[]) => void;
   pref: string;
   onPref: (model: string) => void;
-  /** `meaning`: ask about search by meaning as soon as the notes are there. */
-  onDone: (choice: { meaning: boolean }) => void;
+  /** `meaning`: ask about search by meaning as soon as the notes are there. `copy`: also save them, locked. */
+  onDone: (choice: { meaning: boolean; copy: boolean }) => void;
   busy: boolean;
 }
 
-const STEPS = ["database", "key", "notes", "answers"] as const;
+const STEPS = ["database", "key", "notes", "lock", "answers"] as const;
 type Step = (typeof STEPS)[number];
 const LEVELS: EffortChoice[] = ["usual", "low", "medium", "high"];
 
@@ -52,8 +54,10 @@ export function SetUp(props: SetUpProps) {
   const [chosen, setChosen] = useState<Step | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [meaning, setMeaning] = useState(false);
+  const [copy, setCopy] = useState(true);
+  const safe = useSafeState();
 
-  const done: Record<Step, boolean> = { database: !!me.database, key: !!me.key, notes: !!folder && !leaving, answers: false };
+  const done: Record<Step, boolean> = { database: !!me.database, key: !!me.key, notes: !!folder && !leaving, lock: safe.is === "open", answers: false };
   const needed = !me.database ? "database" : !me.key ? "key" : null;
   const next = needed ?? STEPS.find((s) => !done[s] && !skipped.includes(s)) ?? "answers";
   // nothing after a needed step can be opened before that one is done
@@ -125,9 +129,19 @@ export function SetUp(props: SetUpProps) {
             </ChooseFolder>
           )}
         </Part>
-        <Part {...frame("answers")} n={4} icon="wand" tone="report" title="How it should answer" about="Model, thinking and tone">
+        <Part
+          {...frame("lock")}
+          n={4}
+          icon="lock"
+          tone="web"
+          title="Your passphrase"
+          about={done.lock ? (folder && copy ? "Set. A locked copy of your notes will be saved" : "Set") : skipped.includes("lock") ? "Skipped for now. There is no memory without it" : "For a memory of what matters to you, and your notes in any browser"}
+        >
+          <Lock folder={folder} copy={copy} onCopy={setCopy} onDone={() => go(null)} onSkip={() => skip("lock")} />
+        </Part>
+        <Part {...frame("answers")} n={5} icon="wand" tone="report" title="How it should answer" about="Model, thinking and tone">
           <Answers {...props} meaning={meaning} onMeaning={setMeaning} />
-          <button type="button" className="primary" disabled={props.busy} onClick={() => props.onDone({ meaning })}>
+          <button type="button" className="primary" disabled={props.busy} onClick={() => props.onDone({ meaning, copy: copy && done.lock && !!folder })}>
             {props.busy ? "Opening askvault" : "Open askvault"}
           </button>
         </Part>
@@ -190,6 +204,64 @@ const Settled = ({ text, onNext }: { text: string; onNext: () => void }) => (
     </button>
   </div>
 );
+
+/** What the passphrase is for, a yes to the copy of the notes, and the passphrase. */
+function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder | null; copy: boolean; onCopy: (on: boolean) => void; onDone: () => void; onSkip: () => void }) {
+  const { safe, problem, tryAgain } = useMemory();
+  const state = useSafeState();
+  const again = (
+    <button type="button" className="ghost" onClick={onSkip}>
+      Skip for now
+    </button>
+  );
+  return (
+    <>
+      <p className="lead">It locks things here in your browser before they are saved, so that neither the askvault server nor your database can read them. Only you can open them.</p>
+      <ul className="locks">
+        <li>
+          <Icon name="memory" size={18} />
+          <span>
+            <strong>A memory across chats</strong>
+            <small>What you decide, plan and care about, as a graph you can look at and correct.</small>
+          </span>
+        </li>
+        {folder && (
+          <li>
+            <Icon name="note" size={18} />
+            <span>
+              <strong>Your notes in any browser</strong>
+              <small>
+                All {plural(folder.notes, "note")} are cut into chunks, locked here, and saved in your database{folder.leftOut.length ? ", without the folders you left out" : ""}. The files themselves stay on this computer.
+              </small>
+            </span>
+            <Toggle on={copy} label="Save a locked copy of my notes" onChange={onCopy} />
+          </li>
+        )}
+      </ul>
+      {problem ? (
+        <>
+          <ErrorText text={problem} />
+          <div className="setup-row">
+            {again}
+            <button type="button" className="primary" onClick={tryAgain}>
+              Try again
+            </button>
+          </div>
+        </>
+      ) : !safe || state.is === "unknown" ? (
+        <Loading label="Looking for your passphrase" />
+      ) : state.is === "open" ? (
+        <button type="button" className="ghost-sm" onClick={onDone}>
+          Go on
+        </button>
+      ) : (
+        <PassphraseForm key={state.is} safe={safe} mode={state.is === "none" ? "create" : "open"} onDone={onDone}>
+          {again}
+        </PassphraseForm>
+      )}
+    </>
+  );
+}
 
 /** Asked before a single note is read, so nothing private is read by accident. */
 function LeaveOut({ folder, onDone, onAgain }: { folder: ChosenFolder; onDone: (folders: string[]) => void; onAgain: (source: FolderSource) => Promise<void> }) {

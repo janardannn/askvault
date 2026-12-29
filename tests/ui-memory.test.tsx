@@ -41,7 +41,7 @@ function Stage({ value, onLearnNotes = null }: { value: MemoryContextValue; onLe
     </ActionsContext.Provider>
   );
 }
-const show = async (value: Partial<MemoryContextValue>) => act(async () => root.render(<Stage value={{ safe: null, memory: null, problem: null, learning: false, meaning: null, ...value }} />));
+const show = async (value: Partial<MemoryContextValue>) => act(async () => root.render(<Stage value={{ remote: null, safe: null, memory: null, problem: null, learning: false, meaning: null, ...value }} />));
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

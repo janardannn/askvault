@@ -4,9 +4,12 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { EMPTY, type Graph } from "./memory/graph";
 import type { Meaning } from "./memory/meaning";
 import type { Memory } from "./memory/memory";
+import type { Remote } from "./remote";
 import type { Safe, SafeState } from "./safe";
 
 export interface MemoryContextValue {
+  /** Where what is locked is saved. */
+  remote: Remote | null;
   safe: Safe | null;
   /** Null until the passphrase was given. */
   memory: Memory | null;
@@ -19,7 +22,7 @@ export interface MemoryContextValue {
   /** Set where a problem can be tried away. */
   tryAgain?: () => void;
 }
-export const MemoryContext = createContext<MemoryContextValue>({ safe: null, memory: null, problem: null, learning: false, meaning: null });
+export const MemoryContext = createContext<MemoryContextValue>({ remote: null, safe: null, memory: null, problem: null, learning: false, meaning: null });
 export const useMemory = () => useContext(MemoryContext);
 
 const nothing = () => () => {};

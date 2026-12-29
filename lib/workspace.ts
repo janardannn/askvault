@@ -12,4 +12,6 @@ export interface Workspace {
   files: VaultFiles;
   /** Null without notes. */
   folder: FolderSource | null;
+  /** Set when these are the notes as they were saved in the database, and not the folder itself. */
+  copy?: { at: number; missing: number };
 }
