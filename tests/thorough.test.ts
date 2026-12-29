@@ -6,7 +6,7 @@ import { quotesNotFound } from "@/app/lib/quote-check";
 import { finish, withoutCoverage } from "@/lib/analysis/compose";
 import { limitsOf } from "@/lib/chats";
 import { countTokens } from "@/lib/engine/parse";
-import { checkChat } from "@/lib/storage/records";
+import { checkChat } from "@/lib/records";
 import { chatFor, isWhole, keepReports, onlyIn, reportsIn, thoroughIn, thoroughTurn, withReports, withThorough } from "@/lib/thorough";
 import { report } from "./storage-samples";
 

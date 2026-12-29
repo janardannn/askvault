@@ -6,11 +6,12 @@ import type { Me } from "@/lib/api";
 import { BEHAVIOR_PRESETS } from "@/lib/agent-config";
 import { EFFORT_NAMES, type EffortChoice } from "@/lib/effort";
 import type { FolderSource } from "@/lib/folder";
+import type { ChosenFolder } from "@/lib/look-into";
 import { saveSettings, useSettings } from "@/lib/settings";
 import { useMemory, useSafeState } from "@/lib/use-memory";
 import { ModelSwitcher } from "../ModelSwitcher";
 import { OwnInstructions, PresetPills } from "../settings/AssistantSection";
-import { FolderList, type ListedFolder } from "../settings/FolderList";
+import { FolderList } from "../settings/FolderList";
 import { Loading, Segmented, Toggle } from "../ui/controls";
 import { Icon, type IconName } from "../ui/Icon";
 import { ChooseFolder } from "./ChooseFolder";
@@ -18,14 +19,6 @@ import { ConnectDatabase, KIND_NAMES } from "./ConnectDatabase";
 import { ConnectKey } from "./ConnectKey";
 import { ErrorText, GateBrand } from "./GateFrame";
 import { PassphraseForm } from "./Passphrase";
-
-/** The folder as it was found when it was chosen. No note has been read yet. */
-export interface ChosenFolder {
-  name: string;
-  notes: number;
-  folders: ListedFolder[];
-  leftOut: string[];
-}
 
 export interface SetUpProps {
   me: Me;
@@ -41,6 +34,10 @@ export interface SetUpProps {
   /** `meaning`: ask about search by meaning as soon as the notes are there. `copy`: also save them, locked. */
   onDone: (choice: { meaning: boolean; copy: boolean }) => void;
   busy: boolean;
+  /** Why it couldn't be opened. */
+  error?: string | null;
+  /** Leaves the page, for OpenRouter. */
+  go?: (url: string) => void;
 }
 
 const STEPS = ["database", "key", "notes", "lock", "answers"] as const;
@@ -95,7 +92,7 @@ export function SetUp(props: SetUpProps) {
           {me.database ? <Settled text="It is connected. You can move everything to another database in Settings." onNext={() => go(null)} /> : <ConnectDatabase me={me} onDone={saved} />}
         </Part>
         <Part {...frame("key")} n={2} icon="key" tone="memory" title="OpenRouter" needed about={me.key ? `Key ending in ${me.key.last4}` : "The models that answer, paid with your own key"}>
-          <ConnectKey onDone={saved} problem={props.keyProblem} />
+          <ConnectKey onDone={saved} problem={props.keyProblem} go={props.go} />
         </Part>
         <Part
           {...frame("notes")}
@@ -141,6 +138,7 @@ export function SetUp(props: SetUpProps) {
         </Part>
         <Part {...frame("answers")} n={5} icon="wand" tone="report" title="How it should answer" about="Model, thinking and tone">
           <Answers {...props} meaning={meaning} onMeaning={setMeaning} />
+          <ErrorText text={props.error ?? null} />
           <button type="button" className="primary" disabled={props.busy} onClick={() => props.onDone({ meaning, copy: copy && done.lock && !!folder })}>
             {props.busy ? "Opening askvault" : "Open askvault"}
           </button>

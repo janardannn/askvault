@@ -1,6 +1,9 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { forOnce } from "@/lib/caching";
-import { chooseBestFree, ensureCatalog, findModel, parseCatalog, refreshCatalog, resetCatalogForTests, type BestFreeState, type Uptime } from "@/lib/catalog";
+import {
+  chooseBestFree, dismissNotice, ensureCatalog, findModel, getCatalogState, markRefused, parseCatalog, refreshCatalog, resetCatalogForTests, type BestFreeState, type Uptime,
+} from "@/lib/catalog";
+import { allSaved, startDesk, stopDesk, type FakeServer } from "./fake-server";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-27T00:00:00Z");
@@ -60,48 +63,82 @@ test("the longest answer comes from the list, when it says so", () => {
   expect([longest({ max_completion_tokens: 8000 }), longest({ max_completion_tokens: null }), longest(undefined)]).toEqual([8000, undefined, undefined]);
 });
 
-test("a list from before pictures is used at first, and fetched again at once", async () => {
-  const seeing = raw("a/sees", { architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } });
-  const [{ sees: _, efforts: __, ...old }] = parseCatalog([seeing]);
-  const best = { ...none, current: "a/sees" };
-  const saved = {
-    "askvault.catalog.v1": JSON.stringify({ models: [old], fetchedAt: Date.now() }),
-    "askvault.bestFree.v1": JSON.stringify({ best, notice: null, refused: {} }),
-  } as Record<string, string>;
-  vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null, setItem: (key: string, value: string) => void (saved[key] = value) });
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", async (url: string) => {
-    asked.push(url);
-    return Response.json({ data: url.includes("/endpoints") ? { endpoints: [] } : [seeing] });
+describe("the list and Best free, as they are saved", () => {
+  const free = [raw("a/new:free"), raw("a/old:free")];
+  let asked: string[];
+  let list: object[] | null;
+  const saved = (server: FakeServer) => server.data("setting", "best-free");
+  const best = () => getCatalogState().best.current;
+
+  beforeEach(async () => {
+    asked = [];
+    list = free;
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      if (!list) throw new TypeError("Failed to fetch");
+      return Response.json({ data: url === "/api/models" ? list : { endpoints: [{ uptime_last_1d: 100, uptime_last_30m: 100 }] } });
+    });
+    resetCatalogForTests();
   });
-  const lists = () => asked.filter((url) => !url.includes("/endpoints")).length;
+  afterEach(async () => {
+    await stopDesk();
+    vi.unstubAllGlobals();
+  });
 
-  resetCatalogForTests();
-  await ensureCatalog();
-  expect(findModel("a/sees")?.label).toBe("a/sees");
-  await vi.waitFor(() => expect(findModel("a/sees")?.sees).toBe(true));
-  expect(lists()).toBe(1);
-  // the new list was saved, and is young enough to keep
-  await vi.waitFor(() => expect(saved["askvault.catalog.v1"]).toContain('"sees":true'));
-  resetCatalogForTests();
-  await ensureCatalog();
-  await refreshCatalog();
-  expect(findModel("a/sees")?.sees).toBe(true);
-  expect(lists()).toBe(1);
-  vi.unstubAllGlobals();
-});
+  test("the list comes from the askvault server and isn't saved, but the choice is", async () => {
+    const { server } = await startDesk();
+    await refreshCatalog();
+    await allSaved();
+    expect(asked.sort()).toEqual(["/api/models", "/api/models/a/new:free", "/api/models/a/old:free"]);
+    expect(saved(server)).toMatchObject({ best: { current: "a/new:free" }, notice: null });
+    expect(server.ids("setting")).toEqual(["best-free"]);
+    // looking again changes nothing, so nothing is saved
+    await refreshCatalog(true);
+    await allSaved();
+    expect(server.saves).toHaveLength(1);
+  });
 
-test("a list saved by an earlier version, which says neither, means no", async () => {
-  const [{ fixedForm: _, paidStorage: __, ...old }] = parseCatalog([raw("openai/new", { pricing: { prompt: "0.000001", completion: "0.000002" } })]);
-  const saved = { "askvault.catalog.v1": JSON.stringify({ models: [old], fetchedAt: Date.now() }) } as Record<string, string>;
-  vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null, setItem: () => {} });
-  vi.stubGlobal("fetch", async () => Promise.reject(new TypeError("Failed to fetch")));
-  resetCatalogForTests();
-  await ensureCatalog();
-  expect(findModel("openai/new")?.label).toBe("openai/new");
-  expect(findModel("openai/new")?.fixedForm).toBeFalsy();
-  expect(forOnce("openai/new")).toEqual({});
-  vi.unstubAllGlobals();
+  test("another browser goes on with the same model, and hears of a change", async () => {
+    const { server } = await startDesk();
+    server.put("setting", "best-free", { best: { ...none, current: "a/old:free" }, notice: null, refused: {} });
+    await startDesk(server);
+    expect(best()).toBe("a/old:free");
+    await refreshCatalog();
+    expect(best()).toBe("a/old:free"); // the other one has to lead for three days first
+    expect(await markRefused("a/old:free")).toBe("a/new:free");
+    await allSaved();
+    expect(saved(server)).toMatchObject({ best: { current: "a/new:free" }, notice: { from: "a/old:free", reason: "refused" }, refused: { "a/old:free": expect.any(Number) } });
+    resetCatalogForTests();
+    await startDesk(server);
+    expect(getCatalogState().notice).toMatchObject({ to: "a/new:free" });
+    dismissNotice();
+    await allSaved();
+    expect(saved(server).notice).toBeNull();
+  });
+
+  test("nobody goes on with the choice of the person before them", async () => {
+    await startDesk();
+    await refreshCatalog();
+    expect(best()).toBe("a/new:free");
+    await stopDesk();
+    expect(best()).toBeNull();
+  });
+
+  test("without a connection the last list stays, and it says so", async () => {
+    await startDesk();
+    await ensureCatalog();
+    list = null;
+    await refreshCatalog(true);
+    expect(findModel("a/new:free")).toBeDefined();
+    expect(getCatalogState().failed).toBe(true);
+  });
+
+  test("a model the list says little about can do little", async () => {
+    list = [raw("openai/new", { pricing: { prompt: "0.000001", completion: "0.000002" } })];
+    await ensureCatalog();
+    expect(findModel("openai/new")?.fixedForm).toBeFalsy();
+    expect(forOnce("openai/new")).toEqual({});
+  });
 });
 
 test("the most used free model is skipped when down, expiring, or too small", () => {

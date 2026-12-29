@@ -5,8 +5,10 @@ import { vi } from "vitest";
 import { MemoryProvider } from "@/app/components/memory/MemoryProvider";
 import { Shell, type ShellProps } from "@/app/components/shell/Shell";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
-import { deleteChat, listChats } from "@/lib/chats";
+import type { Me } from "@/lib/api";
 import type { Remote } from "@/lib/remote";
+import { AccountContext, type Account } from "@/lib/use-account";
+import { startDesk } from "./fake-server";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { freeModel, stubBrowser, until } from "./helpers";
 
@@ -18,7 +20,7 @@ export async function resetApp() {
   Element.prototype.setPointerCapture = () => {};
   localStorage.clear();
   resetCatalogForTests();
-  for (const c of await listChats()) await deleteChat(c.id);
+  await startDesk();
   vi.spyOn(console, "error").mockImplementation(() => {});
 }
 export async function closeApp() {
@@ -36,14 +38,21 @@ export const MODELS = [
 export function listCompanies(byModel: Record<string, [name: string, tag: string][]>) {
   const rest = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: string | Request, init?: RequestInit) => {
-    const model = /\/api\/models\/(.+)$/.exec(typeof url === "string" ? url : url.url)?.[1];
+    const model = /models\/(.+?)(?:\/endpoints)?$/.exec(typeof url === "string" ? url : url.url)?.[1];
     const list = model ? byModel[model] : undefined;
     if (!list) return rest(url, init);
     return Response.json({ data: { endpoints: list.map(([provider_name, tag]) => ({ provider_name, tag, uptime_last_1d: 100, uptime_last_30m: 100 })) } });
   });
 }
 
-export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void; /** Where the passphrase and the memory are saved. Without it there is neither. */ remote?: Remote } = {}) {
+/** Somebody who is signed in, with everything set up. */
+export const ADA: Me = {
+  missing: [], open: true, person: { name: "Ada Holm", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
+  key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"], owner: false,
+};
+export const accountOf = (over: Partial<Account> = {}): Account => ({ me: ADA, onMe: () => {}, leaveFor: () => {}, startAgain: () => {}, signOut: async () => {}, onDeleted: () => {}, ...over });
+
+export async function openApp(opts: FakeOptions & { account?: Partial<Account>; props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void; /** Where the passphrase and the memory are saved. Without it there is neither. */ remote?: Remote } = {}) {
   await refreshCatalog(true);
   const fake = createFakeWorkspace(opts);
   opts.prepare?.(fake);
@@ -53,19 +62,18 @@ export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>;
     <Shell
       workspace={fake.workspace}
       vaultLabel="Fjord notes"
-      secrets={{ openrouter: "sk-or-test" }}
-      onSecrets={() => {}}
       pref={AUTO_FREE}
       onPref={() => {}}
-      onLock={() => {}}
       onAllow={async () => true}
-      onChangeVault={async () => {}}
-      onRemoveKey={() => {}}
-      onRemoveAll={async () => {}}
+      onOpenNotes={() => {}}
       {...opts.props}
     />
   );
-  root.render(opts.remote ? <MemoryProvider remote={opts.remote} person="ada">{shell}</MemoryProvider> : shell);
+  root.render(
+    <AccountContext.Provider value={accountOf(opts.account)}>
+      {opts.remote ? <MemoryProvider remote={opts.remote} person="ada">{shell}</MemoryProvider> : shell}
+    </AccountContext.Provider>,
+  );
   await until(() => $(".app"));
   await until(() => $(".starter"));
   return fake;

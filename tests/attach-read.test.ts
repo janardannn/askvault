@@ -18,6 +18,7 @@ import type { Workspace } from "@/lib/workspace";
 import { useLinked, type LinkedNow } from "@/lib/use-linked";
 import { WorkspaceContext } from "@/lib/use-workspace";
 import { engineFor } from "./engine-fakes";
+import { startDesk } from "./fake-server";
 import { createFakeFiles, createFakeWorkspace } from "./fake-workspace";
 import { freeModel, stubOpenRouter } from "./helpers";
 
@@ -42,7 +43,10 @@ vi.mock("@/lib/attach/documents", async (original) => ({
   }),
 }));
 
-beforeEach(() => void vi.clearAllMocks());
+beforeEach(async () => {
+  vi.clearAllMocks();
+  await startDesk();
+});
 afterEach(() => vi.unstubAllGlobals());
 
 const lines = (n: number, word = "word") => Array.from({ length: n }, (_, i) => `${word} ${i} of a line that goes on for a while, so that it takes some room.`).join("\n");

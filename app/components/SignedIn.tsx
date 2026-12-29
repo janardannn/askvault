@@ -1,0 +1,313 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { go, signOut } from "@/lib/account";
+import type { Me } from "@/lib/api";
+import { resolveModel } from "@/lib/catalog";
+import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
+import { Desk, desk, setDesk } from "@/lib/desk";
+import { folderName, type FolderSource } from "@/lib/folder";
+import { ensureReadPermission, lastFolder } from "@/lib/folder-store";
+import { dropKept } from "@/lib/lock-store";
+import { lookInto, type ChosenFolder } from "@/lib/look-into";
+import { remote, ServerProblem } from "@/lib/remote";
+import { openCopy, startCopy } from "@/lib/saved-copy";
+import { excludedAnywhere, getSettings, saveModel, saveSettings, useModel } from "@/lib/settings";
+import { AccountContext, type Account } from "@/lib/use-account";
+import type { SettingsSection } from "@/lib/use-actions";
+import { closeWorkspace } from "@/lib/use-workspace";
+import type { KnownVault } from "@/lib/vaults";
+import type { Workspace } from "@/lib/workspace";
+import { ErrorPage } from "./ErrorPage";
+import { GateFrame, messageOf } from "./gate/GateFrame";
+import { LoadFailed } from "./gate/LoadFailed";
+import { OldData } from "./gate/OldData";
+import { OpenNotes, WhichVault } from "./gate/OpenNotes";
+import { SetUp } from "./gate/SetUp";
+import { MemoryProvider } from "./memory/MemoryProvider";
+import { Shell } from "./shell/Shell";
+import { Loading } from "./ui/controls";
+import { Dialog } from "./ui/Dialog";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
+
+const NONE: KnownVault[] = [];
+const nothing = () => {};
+
+/** Everything after signing in: loading what is saved, setting up, choosing the notes, and the app. */
+export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => void; keyProblem: string | null }) {
+  const place = me.database && `${me.database.kind} ${me.database.host}`;
+  const [state, setState] = useState<"loading" | "loaded" | { failed: string; code: ServerProblem["code"] }>("loading");
+  const [tries, setTries] = useState(0);
+  const open = useRef<Workspace | null>(null);
+
+  /** Nothing is read or sent before the settings are here: they say which folders to leave out. */
+  useEffect(() => {
+    if (!place) return setState("loaded");
+    let live = true;
+    const next = new Desk(remote);
+    setState("loading");
+    next
+      .open()
+      .then(() => {
+        if (!live) return;
+        setDesk(next);
+        excludedAnywhere(getSettings()); // throws when they are there but can't be read
+        setState("loaded");
+      })
+      .catch((err) => live && setState({ failed: messageOf(err), code: err instanceof ServerProblem ? err.code : "failed" }));
+    return () => {
+      live = false;
+      void next.close();
+    };
+  }, [place, tries]);
+
+  /** Lets go of the notes, and saves what is still on its way. */
+  const close = useCallback(async () => {
+    const was = open.current;
+    open.current = null;
+    if (was) await closeWorkspace(was);
+    if (place) await desk().close();
+  }, [place]);
+
+  const account = useMemo<Account>(
+    () => ({
+      me,
+      onMe,
+      leaveFor: (url) => void close().catch(nothing).then(() => go.to(url)),
+      startAgain: () => void close().catch(nothing).then(go.again),
+      onDeleted: () => void dropKept().then(go.again),
+      signOut: async () => {
+        await close().catch(nothing);
+        await dropKept();
+        await signOut();
+        go.to("/");
+      },
+    }),
+    [me, onMe, close],
+  );
+  const leave = () => void account.signOut().catch(go.again);
+
+  let content: React.ReactNode;
+  if (state === "loading")
+    content = (
+      <GateFrame active>
+        <Loading label="Loading your chats and settings" />
+      </GateFrame>
+    );
+  else if (state !== "loaded")
+    content = (
+      <GateFrame>
+        <LoadFailed what="Your chats and settings couldn’t be loaded, so no notes were opened." why={state.failed} onRetry={() => setTries((n) => n + 1)}>
+          {state.code === "database" && <p className="fineprint">Free databases can be switched off after a while without use. The company that runs it shows whether it is on.</p>}
+          <button type="button" className="ghost" onClick={leave}>
+            Sign out
+          </button>
+        </LoadFailed>
+      </GateFrame>
+    );
+  else {
+    const inner = <Notes key={place} account={account} keyProblem={keyProblem} open={open} onSignOut={leave} hasDatabase={!!place} />;
+    content = place ? (
+      <MemoryProvider remote={remote} person={me.person!.email}>
+        {inner}
+      </MemoryProvider>
+    ) : (
+      inner
+    );
+  }
+  return <AccountContext.Provider value={account}>{content}</AccountContext.Provider>;
+}
+
+interface Opened {
+  workspace: Workspace;
+  label: string;
+}
+interface Question {
+  name: string;
+  maybe: KnownVault[];
+  answer: (vault: KnownVault | null) => void;
+}
+
+function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account: Account; keyProblem: string | null; open: React.RefObject<Workspace | null>; onSignOut: () => void; hasDatabase: boolean }) {
+  const { me, onMe } = account;
+  const [settingUp, setSettingUp] = useState(() => !hasDatabase || !getSettings().ready);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [openAt, setOpenAt] = useState<SettingsSection | null>(keyProblem ? "key" : null);
+  const [choosing, setChoosing] = useState(false); // while other notes are open
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [step, setStep] = useState<string | null>("Looking for your notes");
+  const [error, setError] = useState<string | null>(null);
+  const [known, setKnown] = useState(NONE);
+  const [last, setLast] = useState<FileSystemDirectoryHandle | null>(null);
+  const [chosen, setChosen] = useState<{ source: FolderSource; found: ChosenFolder } | null>(null);
+  const pref = useModel();
+  const prefRef = useRef(pref);
+  prefRef.current = pref;
+
+  const release = useCallback(async () => {
+    const was = open.current;
+    open.current = null;
+    setOpened(null);
+    if (was) await closeWorkspace(was);
+  }, [open]);
+  useEffect(() => () => void release(), [release]);
+
+  /** Opens notes, or none, in place of what is open. */
+  const openWith = useCallback(
+    async (opts: Pick<WorkspaceOptions, "folder" | "copy" | "leftOut">, label: string, then?: (workspace: Workspace) => void) => {
+      setError(null);
+      setStep(label ? `Opening ${label}` : "Opening askvault");
+      try {
+        await release();
+        const vaults = await desk().list<KnownVault>("vault");
+        const workspace = await createWorkspace({
+          ...opts,
+          known: vaults,
+          saveVault: async (vault) => void (await desk().change<KnownVault>("vault", vault.id, () => vault)),
+          askWhich: (maybe) => new Promise((answer) => setQuestion({ name: label, maybe, answer })),
+          getModel: () => resolveModel(prefRef.current),
+        });
+        then?.(workspace);
+        open.current = workspace;
+        setOpened({ workspace, label });
+        setChoosing(false);
+        setSettingUp(false);
+      } catch (err) {
+        setError(`Your notes couldn’t be opened. ${messageOf(err)}`);
+      } finally {
+        setQuestion(null);
+        setStep(null);
+      }
+    },
+    [release],
+  );
+  const openFolder = useCallback((source: FolderSource) => openWith({ folder: source }, folderName(source)), [openWith]);
+
+  // a folder that may be read already opens by itself
+  useEffect(() => {
+    if (settingUp) return setStep(null);
+    let live = true;
+    void (async () => {
+      const [vaults, kept] = await Promise.all([desk().list<KnownVault>("vault").catch(() => NONE), lastFolder().catch(() => null)]);
+      if (!live) return;
+      setKnown(vaults);
+      setLast(kept?.handle ?? null);
+      if (kept && (await ensureReadPermission(kept.handle).catch(() => false))) {
+        if (live) await openFolder({ kind: "handle", handle: kept.handle });
+      } else if (live) setStep(null);
+    })();
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function choose(source: FolderSource) {
+    const now = open.current;
+    // the same folder chosen again only has to be read again, and the chats go on
+    if (now?.folder && !now.copy) {
+      try {
+        await now.engine.setFolder(source);
+        return setChoosing(false);
+      } catch (err) {
+        if (!(err instanceof OtherVault)) throw err;
+      }
+    }
+    await openFolder(source);
+  }
+  async function openLast() {
+    if (!last) return;
+    setError(null);
+    if (await ensureReadPermission(last, { prompt: true }).catch(() => false)) await openFolder({ kind: "handle", handle: last });
+    else setError(`Your browser didn’t allow access to ${last.name}. Try again, or choose the folder below.`);
+  }
+  async function useCopyOf(vaultId: string, key: CryptoKey) {
+    setError(null);
+    setStep("Opening your saved notes");
+    try {
+      const copy = await openCopy(remote, key, vaultId, (done, total) => setStep(`Opening your saved notes, ${done} of ${total} parts`));
+      if (!copy) return setError("There is nothing in this copy any more. Save a new one from the browser that has the folder.");
+      await openWith({ folder: null, copy }, copy.source.name);
+    } catch (err) {
+      setError(`The saved notes couldn’t be opened. ${messageOf(err)}`);
+    } finally {
+      setStep(null);
+    }
+  }
+
+  const which = question && (
+    <WhichVault
+      name={question.name}
+      maybe={question.maybe}
+      onChoose={(vault) => {
+        setQuestion(null);
+        question.answer(vault);
+      }}
+    />
+  );
+  const notes = (
+    <OpenNotes known={known} last={opened ? null : (last?.name ?? null)} busy={!!step} error={error} onFolder={choose} onLast={() => void openLast()} onCopy={(id, key) => void useCopyOf(id, key)} onWithout={() => void openWith({ folder: null }, "")} onSignOut={onSignOut} isOpen={!!opened} />
+  );
+
+  if (opened)
+    return (
+      <ErrorBoundary key={opened.workspace.vaultId} fallback={(err, retry) => <ErrorPage error={err} onRetry={retry} />}>
+        <Shell
+          workspace={opened.workspace}
+          vaultLabel={opened.label}
+          pref={pref}
+          onPref={saveModel}
+          openAt={openAt}
+          onAllow={async () => {
+            const { folder } = opened.workspace;
+            return folder?.kind === "handle" && ensureReadPermission(folder.handle, { prompt: true });
+          }}
+          onOpenNotes={() => {
+            setError(null);
+            setChoosing(true);
+            void desk().list<KnownVault>("vault").then(setKnown, nothing);
+          }}
+        />
+        {choosing && (
+          <Dialog label="Open notes" className="open-notes" onClose={() => setChoosing(false)}>
+            {notes}
+          </Dialog>
+        )}
+      </ErrorBoundary>
+    );
+  if (step || which)
+    return (
+      <GateFrame active={!which}>
+        {which ?? <Loading label={step!} />}
+      </GateFrame>
+    );
+  if (settingUp)
+    return (
+      <GateFrame wide>
+        <SetUp
+          me={me}
+          onMe={onMe}
+          onSignOut={onSignOut}
+          keyProblem={keyProblem}
+          go={account.leaveFor}
+          folder={chosen?.found ?? null}
+          onFolder={async (source) => setChosen({ source, found: await lookInto(source) })}
+          onLeaveOut={(leftOut) => setChosen((now) => now && { ...now, found: { ...now.found, leftOut } })}
+          pref={pref}
+          onPref={saveModel}
+          busy={false}
+          error={error}
+          onDone={({ meaning, copy }) => {
+            saveSettings({ ready: true });
+            if (meaning) setOpenAt("search");
+            void openWith({ folder: chosen?.source ?? null, ...(chosen && { leftOut: chosen.found.leftOut }) }, chosen?.found.name ?? "", (workspace) => copy && startCopy(workspace.vaultId));
+          }}
+        />
+        <OldData />
+      </GateFrame>
+    );
+  return (
+    <GateFrame>
+      {notes}
+      <OldData />
+    </GateFrame>
+  );
+}

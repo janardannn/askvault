@@ -1,17 +1,20 @@
-import "fake-indexeddb/auto";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { makeBackup, readBackup } from "@/lib/backup";
 import { deleteChat, getChat, listChats, putChat } from "@/lib/chats";
-import { listDeletions } from "@/lib/db";
 import { deleteReport, getReport, listReports, putReport } from "@/lib/reports";
 import { chatFor } from "@/lib/thorough";
+import { allSaved, startDesk, stopDesk, type FakeServer } from "./fake-server";
 import { chat, report } from "./storage-samples";
 
 const empty = async () => {
   for (const c of await listChats()) await deleteChat(c.id);
   for (const r of await listReports()) await deleteReport(r.id);
 };
-beforeEach(empty);
+let server: FakeServer;
+beforeEach(async () => {
+  ({ server } = await startDesk());
+});
+afterEach(stopDesk);
 const file = async () => JSON.parse(JSON.stringify(await makeBackup()));
 
 test("a chat travels with the report it points to", async () => {
@@ -24,7 +27,8 @@ test("a chat travels with the report it points to", async () => {
   expect((await getReport(r.id))?.markdown).toBe(r.markdown);
   expect(await getChat("c1")).not.toBeNull();
   // both were deleted before, and having them back sticks
-  expect((await listDeletions()).filter((d) => d.id === r.id || d.id === "c1")).toEqual([]);
+  await allSaved();
+  expect([...server.rows.values()].filter((row) => row.gone)).toEqual([]);
   expect(await readBackup(saved)).toEqual({ chats: 0, reports: 0, damaged: 0 });
 });
 

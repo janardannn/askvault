@@ -39,6 +39,9 @@ export async function bodyOf(init: RequestInit): Promise<any> {
   return new Response((init.body as Blob).stream().pipeThrough(new DecompressionStream("gzip"))).json();
 }
 
+/** What was asked for the name of a chat, which happens by itself after its first answer. Empty it before a test that looks. */
+export const namings: any[] = [];
+
 /** Routes catalogue and uptime calls, and hands chat calls to `chat`. */
 export function stubOpenRouter(models: object[], chat: (body: any) => Response | Promise<Response>) {
   const bodies: any[] = [];
@@ -48,6 +51,10 @@ export function stubOpenRouter(models: object[], chat: (body: any) => Response |
       return Response.json({ data: { endpoints: [{ uptime_last_1d: 100, uptime_last_30m: 100 }] } });
     if (u.includes("/models")) return Response.json({ data: models });
     const body = await bodyOf(init);
+    if (String(body?.messages?.[0]?.content).startsWith("You name chats")) {
+      namings.push(body);
+      return new Response(null, { status: 500 });
+    }
     bodies.push(body);
     return chat(body);
   });

@@ -7,7 +7,7 @@ import type { Engine } from "./engine/protocol";
 import { asHandle, folderName, type FolderSource } from "./folder";
 import { keepFolder, vaultIn } from "./folder-store";
 import type { SavedCopy } from "./saved-copy";
-import { excludedIn, followOthers, getSettings } from "./settings";
+import { excludedIn, followOthers, getSettings, leaveOut } from "./settings";
 import { mayHaveFolder, walkNotes } from "./vault-browser";
 import { createVaultFiles, type VaultFiles } from "./vault-files";
 import { decide, describeVault, leftOutElsewhere, recognise, type KnownVault } from "./vaults";
@@ -15,6 +15,9 @@ import type { Workspace } from "./workspace";
 
 /** Stands for the vault where there is none, so nothing said there looks as if it were about a vault. */
 export const NO_VAULT = "none";
+
+/** A folder was given as the one that is open, but it is another. */
+export class OtherVault extends Error {}
 
 export interface WorkspaceOptions {
   /** Null opens askvault without notes. */
@@ -29,6 +32,8 @@ export interface WorkspaceOptions {
    * this the folder counts as a new vault, and everything that any vault leaves out is left out.
    */
   askWhich?: (maybe: KnownVault[]) => Promise<KnownVault | null>;
+  /** Chosen just now, before anything was read. Missing keeps what was chosen before. */
+  leftOut?: string[];
   getModel: () => string;
 }
 
@@ -52,7 +57,7 @@ export async function createWorkspace(opts: WorkspaceOptions): Promise<Workspace
         const nextRoot = asHandle(next);
         const paths = await pathsIn(nextRoot);
         if (paths && "new" in recognise(folderName(next), paths, [vault]))
-          throw new Error(`"${folderName(next)}" doesn't look like the vault "${vault.name}". Open it as another vault instead.`);
+          throw new OtherVault(`"${folderName(next)}" doesn't look like the vault "${vault.name}". Open it as another vault instead.`);
         root = nextRoot;
         workspace.folder = next;
         files.refresh();
@@ -75,7 +80,7 @@ async function openedCopy({ vaultId, source, at, missing }: SavedCopy, opts: Wor
 }
 
 /** Finds out which vault this is, and saves that before anything in it is read. */
-async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, { known, askWhich, saveVault }: WorkspaceOptions): Promise<KnownVault> {
+async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, { known, askWhich, saveVault, leftOut }: WorkspaceOptions): Promise<KnownVault> {
   const name = folderName(folder);
   const paths = await pathsIn(root);
   const linked = folder.kind === "handle" ? await vaultIn(folder.handle).catch(() => null) : null;
@@ -89,6 +94,7 @@ async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, {
   const id = old ?? crypto.randomUUID();
   // before the vault is saved, or closing the tab in between would lose the list
   followOthers(id, await leftOutElsewhere(here, known, getSettings()));
+  if (leftOut) leaveOut(id, leftOut);
   const before = known.find((v) => v.id === id);
   const vault = paths
     ? describeVault(id, name, paths, excludedIn(getSettings(), id))

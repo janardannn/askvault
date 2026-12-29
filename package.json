@@ -25,6 +25,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
+    "@vercel/analytics": "^2.0.1",
     "ai": "^6.0.194",
     "better-auth": "^1.7.32",
     "mariadb": "^3.5.4",

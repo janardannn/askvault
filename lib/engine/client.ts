@@ -94,5 +94,6 @@ export function connect(port: EnginePort): Engine {
       await Promise.race([send("close", []), new Promise((r) => setTimeout(r, CLOSING_TIME))]).catch(() => {});
       port.terminate();
     },
+    recall: ask("recall"),
   };
 }

@@ -2,7 +2,7 @@
 import { convertToModelMessages } from "ai";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { Messages } from "@/app/components/chat/Messages";
 import { SourcesPanel } from "@/app/components/shell/SourcesPanel";
 import { chatCost } from "@/app/lib/cost";
@@ -11,11 +11,12 @@ import { deriveTitle, type StoredChat } from "@/lib/chats";
 import type { Engine } from "@/lib/engine/protocol";
 import { vaultTools } from "@/lib/engine/tools";
 import { modernTools, repairHistory, withoutLeftOut } from "@/lib/history";
-import { checkChat, isSound } from "@/lib/storage/records";
+import { checkChat, checkReport } from "@/lib/records";
 import { withReports } from "@/lib/thorough";
 import { ActionsContext, type Actions } from "@/lib/use-actions";
 import { WorkspaceContext } from "@/lib/use-workspace";
 import { contextUsage } from "@/lib/usage";
+import { startDesk } from "./fake-server";
 import { createFakeWorkspace } from "./fake-workspace";
 import { stubBrowser } from "./helpers";
 import { chat, report, uuid } from "./storage-samples";
@@ -23,6 +24,7 @@ import { chat, report, uuid } from "./storage-samples";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 stubBrowser();
+beforeEach(() => startDesk());
 
 const done = (tool: string, input: unknown, output: unknown) => ({ type: `tool-${tool}`, toolCallId: uuid(), state: "output-available", input, output });
 const answer = (parts: any[], metadata: any = {}) => ({ id: uuid(), role: "assistant", metadata, parts });
@@ -201,7 +203,6 @@ test.each([
 ])("%s is refused", (_, message) => {
   const bad = withMessages(question(), message);
   expect(checkChat(bad)).toBeNull();
-  expect(isSound({ kind: "chat", id: bad.id, at: 100, data: bad })).toBe(false);
 });
 
 test("how much of an answer's input was reused may be missing, but has to be a number", () => {
@@ -215,7 +216,7 @@ test("things that aren't chats are refused quietly", () => {
 });
 
 test("what a report says about its coverage is checked too", () => {
-  const sound = (over: object) => isSound({ kind: "report", id: "r1", at: 100, data: report({ id: "r1", ...over }) });
+  const sound = (over: object) => checkReport(report({ id: "r1", ...over })) !== null;
   expect(sound({})).toBe(true);
   expect(sound({ unsure: ["a.md"] })).toBe(true);
   expect(sound({ unsure: undefined })).toBe(true);

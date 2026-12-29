@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { UIMessage } from "ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { loadPrompts, ownPrompts } from "@/lib/prompts";
 import { Messages } from "@/app/components/chat/Messages";
 import { NoteIndexContext } from "@/app/components/chat/NoteLinks";
 import { StartPage } from "@/app/components/chat/StartPage";
@@ -221,7 +221,7 @@ test("a question can be kept as a prompt, under a name of its own", async () => 
   type(field, "Loose ends");
   await press("Save");
   await until(() => !$(".question-save"));
-  expect(localStorage.getItem("askvault.prompts.v1")).toContain("Loose ends");
+  expect(ownPrompts(loadPrompts()).map((p) => p.name)).toEqual(["Loose ends"]);
 });
 
 // ---- sources ------------------------------------------------------------------

@@ -79,7 +79,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
   return {
     app: {
       name: "askvault",
-      what: "A website that answers questions from an Obsidian vault. The notes stay on the user's computer. Its server passes requests on, and keeps what has to be kept in the user's own database, encrypted.",
+      what: "A website that answers questions from an Obsidian vault. The notes stay on the user's computer. Its server signs the user in, passes requests on to OpenRouter, and keeps what has to be kept in the user's own database, encrypted.",
       canDo: CAN_DO,
       cannotDo: "Change, create or delete anything in the vault, open a website by itself, or remember one chat in another unless the user links it.",
     },
@@ -109,7 +109,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
         ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${searches} in one answer.`
         : "Off for this question, so nothing goes to a search company.",
       companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
-      stored: "Chats, reports, settings and what search by meaning needs are in the user's own database, encrypted. The notes stay on the computer, and the search index is only in memory while askvault is open.",
+      stored: "Chats, reports, prompts, settings and what search by meaning needs are saved in the user's own database, encrypted. Saved chats hold no text that was read in notes, only where it was found. The notes stay on the computer, and the search index is only in memory while askvault is open.",
     },
     notes: {
       total: status.notes,

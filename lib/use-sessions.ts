@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { UIMessage } from "ai";
 import { filtersOf, getChat, lastQuestion, newChatId, type MetaEvt, type StoredChat } from "./chats";
-import { editedAt } from "./db";
 import { asChoice, type EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
+import { editedAt } from "./records";
 
 export interface Session {
   key: string; // a new one every time the chat is loaded
@@ -96,7 +96,7 @@ export function useSessions(busy: ReadonlySet<string>) {
     [show, catchUp],
   );
 
-  /** A sync brought in a newer version of a chat that is open here. */
+  /** A newer version of a chat that is open here came in. */
   const reload = useCallback((chat: StoredChat) => {
     const session = { ...from(chat), again: true };
     set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...session, filters: x.filters } : x)) }));

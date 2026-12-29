@@ -2,6 +2,7 @@
 
 import type { Analysis, NextRun, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
 import type { Engine, EngineConfig, Filters, IndexStatus, NoteMeta, RelatedNote, SectionHit } from "@/lib/engine/protocol";
+import { recalled } from "@/lib/engine/recall";
 import type { VaultFile, VaultFiles } from "@/lib/vault-files";
 import type { Workspace } from "@/lib/workspace";
 import { FAKE_NOTES, type FakeNote } from "./fake-notes";
@@ -56,7 +57,7 @@ export interface FakeOptions {
   maybe?: string[];
   notes?: Record<string, FakeNote>;
   vaultId?: string;
-  /** Ids of this browser's other vaults. */
+  /** Ids of the person's other vaults. */
   otherVaults?: string[];
   failed?: string[];
   /** Notes a plan reports as impossible to open. */
@@ -213,6 +214,10 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     async close() {
       log("close");
     },
+    async recall(places) {
+      log("recall", places);
+      return places.map((p) => (visible().includes(p.path) ? recalled(notes[p.path].text, p) : null));
+    },
   };
   return { engine, calls, setStatus: set, named: (name: string) => calls.filter((c) => c.name === name), get config() { return config; } };
 }
@@ -333,9 +338,6 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
   return { analysis, started, proceeded, paused, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
 }
 
-/** Another tab or another device changed a chat or a report. The lists are read again when the window is looked at. */
-const incoming = () => void document.dispatchEvent(new Event("visibilitychange"));
-
 /** Pictures and PDFs by path. Their contents are whatever a test puts in. */
 export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFiles {
   const all = (): VaultFile[] => Object.keys(files).sort().map((path) => ({ path, kind: /\.pdf$/i.test(path) ? "pdf" : "picture" }));
@@ -353,6 +355,6 @@ export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFile
 export function createFakeWorkspace(opts: FakeOptions = {}) {
   const engine = createFakeEngine(opts);
   const analysis = createFakeAnalysis(engine.engine, opts);
-  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, files: createFakeFiles(opts.files), folder: null };
-  return { workspace, engine, analysis, storage: { incoming } };
+  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, files: createFakeFiles(opts.files), folder: { kind: "files", name: "Fjord notes", files: [] } };
+  return { workspace, engine, analysis };
 }

@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /** Next puts React on `document` itself (node_modules/next/dist/client/app-index.js:30 and 221), not on a div inside body. */
-import "fake-indexeddb/auto";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, test } from "vitest";
 import { Shell } from "@/app/components/shell/Shell";
 import { refreshCatalog } from "@/lib/catalog";
+import { AccountContext } from "@/lib/use-account";
 import { createFakeWorkspace } from "./fake-workspace";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, control, key, press, resetApp, type } from "./ui-app";
+import { $, $$, accountOf, control, key, press, resetApp, type } from "./ui-app";
 
 let root: Root | null = null;
 beforeEach(async () => {
@@ -22,8 +22,9 @@ async function openLikeNext(notes?: Record<string, { text: string; date: string 
   root = createRoot(document);
   root.render(
     <html lang="en"><body>
-      <Shell workspace={fake.workspace} vaultLabel="Fjord notes" secrets={{ openrouter: "sk-or-test" }} onSecrets={() => {}} pref="maker/steady" onPref={() => {}} onLock={() => {}}
-        onAllow={async () => true} onChangeVault={async () => {}} onRemoveKey={() => {}} onRemoveAll={async () => {}} />
+      <AccountContext.Provider value={accountOf()}>
+        <Shell workspace={fake.workspace} vaultLabel="Fjord notes" pref="maker/steady" onPref={() => {}} onAllow={async () => true} onOpenNotes={() => {}} />
+      </AccountContext.Provider>
     </body></html>,
   );
   await until(() => $(".starter"));

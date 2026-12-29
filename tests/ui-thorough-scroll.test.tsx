@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /** Where the chat is scrolled to while plans and reports come and go in it. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { getChat, putChat, setThorough } from "@/lib/chats";
+import { comesFromElsewhere } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { answers, box, card, front, newChat, openOld, plan, questions, report, saved, say, steady, wait } from "./thorough-kit";
 import { $, closeApp, key, MODELS, openApp, press, resetApp, toolCall } from "./ui-app";
@@ -476,29 +476,28 @@ const more = [
   { id: "n1", role: "user", parts: [{ type: "text", text: "From my phone" }] },
   { id: "n2", role: "assistant", parts: [{ type: "text", text: "The newest answer" }] },
 ];
-/** Another device went on in this chat, and it was copied here. */
-async function fromElsewhere(id: string, storage: { incoming: () => void }) {
+/** Another device goes on in this chat. */
+async function fromElsewhere(id: string) {
   const now = (await getChat(id))!;
-  await putChat({ ...now, messages: [...now.messages, ...more] as never, updatedAt: Date.now() + 1000 });
-  storage.incoming();
+  await comesFromElsewhere("chat", id, { ...now, messages: [...now.messages, ...more], updatedAt: Date.now() + 1000 });
   await until(() => questions().includes("From my phone"));
   await wait(50);
 }
 
 test("a newer version of the chat doesn't lead back to a report that was opened before", async () => {
-  const { storage } = await withReport(report());
+  await withReport(report());
   await openOld();
   await say("And since?");
   await until(() => answers() === 1);
   const { id } = await saved();
   await wait(50);
-  await fromElsewhere(id, storage);
+  await fromElsewhere(id);
   // the newest answer is the one whose sources are shown, and where the chat is
   expect([...front().querySelectorAll(".msg-body")].map((b) => b.classList.contains("selected"))).toEqual([false, false, true]);
 });
 
 test("typing under the wide view goes on when a newer version of the chat comes in", async () => {
-  const { storage } = await withReport(report());
+  await withReport(report());
   await openOld();
   await say("And since?");
   await until(() => answers() === 1);
@@ -508,7 +507,7 @@ test("typing under the wide view goes on when a newer version of the chat comes 
   await until(() => $(".wide"));
   expect(document.activeElement).toBe($(".wide button"));
   box().focus();
-  await fromElsewhere(id, storage);
+  await fromElsewhere(id);
   expect($(".wide")).toBeTruthy();
   expect(document.activeElement).toBe(box());
   await press("Back to the chat");
@@ -518,7 +517,7 @@ test("typing under the wide view goes on when a newer version of the chat comes 
 });
 
 test("a menu keeps the caret when a newer version of the chat comes in", async () => {
-  const { storage } = await openApp(steady);
+  await openApp(steady);
   await say("How many berths are there?");
   await until(() => answers() === 1);
   const { id } = await saved();
@@ -526,7 +525,7 @@ test("a menu keeps the caret when a newer version of the chat comes in", async (
   key("k", { metaKey: true });
   const search = await until(() => $("[role=dialog] input"));
   expect(document.activeElement).toBe(search);
-  await fromElsewhere(id, storage);
+  await fromElsewhere(id);
   expect(document.activeElement).toBe(search);
 });
 

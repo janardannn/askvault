@@ -1,10 +1,11 @@
 /** How long a model is asked to think, how long its answer may get, and what the request says. */
 import { beforeEach, expect, test } from "vitest";
+import { startDesk } from "./fake-server";
 import { refreshCatalog } from "@/lib/catalog";
 import { effortFor, effortText, type EffortChoice } from "@/lib/effort";
 import { explainError } from "@/lib/errors";
 import { repairHistory } from "@/lib/history";
-import { checkChat } from "@/lib/storage/records";
+import { checkChat } from "@/lib/records";
 import { DEFAULT_SETTINGS, getSettings, saveSettings, type ChatOptions } from "@/lib/settings";
 import { ask, script, sent, user } from "./fake-chat";
 
@@ -105,9 +106,8 @@ test("an answer cut off while thinking after a lookup isn't sent back with an em
   expect(said[3].content).toContain("cut off");
 });
 
-test("settings keep a level that is known, and only that", () => {
-  const saved: Record<string, string> = {};
-  Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved[k] ?? null, setItem: (k: string, v: string) => void (saved[k] = v) } });
+test("settings keep a level that is known, and only that", async () => {
+  await startDesk();
   saveSettings({ effort: "high" });
   expect(getSettings().effort).toBe("high");
   saveSettings({ effort: "warp" as never });

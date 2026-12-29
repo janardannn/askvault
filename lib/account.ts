@@ -47,3 +47,9 @@ export const checkKey = async (): Promise<KeyCheck> => (await call("/api/me/key"
 export const removeKey = async (): Promise<Me> => (await call("/api/me/key", { method: "DELETE" })).json();
 /** Goes to OpenRouter, where the person makes a key for askvault, and comes back with it saved. */
 export const CONNECT_OPENROUTER = "/api/connect/openrouter";
+
+/** Leaving the page. In one place, so that tests can watch it. */
+export const go = {
+  to: (url: string) => location.assign(url),
+  again: () => location.reload(),
+};

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Folders left out in one vault stay private when a chat or a report about it is used while another vault is open. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { putChat, type StoredChat } from "@/lib/chats";

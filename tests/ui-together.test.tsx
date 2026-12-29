@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** What only works when the parts of the window pass things on to each other. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { findNotes } from "@/app/lib/find";
 import type { Attached } from "@/lib/attach/types";
@@ -127,7 +126,7 @@ test("pictures and PDFs are looked for again whenever the notes are", async () =
   await openApp({ prepare: ({ workspace }) => void (workspace.files.refresh = () => void times++) });
   await until(() => times === 1);
   window.dispatchEvent(new Event("focus"));
-  expect(times).toBe(2);
+  await until(() => times === 2);
 });
 
 test("a name is found however its accents are stored", () => {

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /** One model for all chats, and a chat that has its own. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AUTO_FREE } from "@/lib/catalog";
 import { listChats, putChat, saveTurn, setChatModel, type StoredChat } from "@/lib/chats";
-import { checkChat } from "@/lib/storage/records";
+import { checkChat } from "@/lib/records";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, closeApp, eventually, MODELS, openApp, press, resetApp } from "./ui-app";
 

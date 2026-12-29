@@ -1,4 +1,3 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getReport, putReport } from "@/lib/reports";
 import {
@@ -220,6 +219,8 @@ test("when nothing is left, it says why, and goes on once a folder is taken back
   await expect(analysis.preview(report.id, "resume")).rejects.toThrow(why);
   fake.leftOut = ["Private"];
   await go(analysis, report.id, "resume");
-  expect(await settled(analysis, report.id)).toMatchObject({ state: "done", leftOut: 2, error: undefined });
+  const ended = await settled(analysis, report.id);
+  expect(ended).toMatchObject({ state: "done", leftOut: 2 });
+  expect(ended.error).toBeUndefined();
   expect(secrets(model.requests)).toBe(0);
 });

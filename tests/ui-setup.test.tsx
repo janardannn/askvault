@@ -4,10 +4,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SetUp, type ChosenFolder, type SetUpProps } from "@/app/components/gate/SetUp";
+import { SetUp, type SetUpProps } from "@/app/components/gate/SetUp";
 import { SignIn } from "@/app/components/gate/SignIn";
 import type { DatabaseCheck, Me } from "@/lib/api";
+import type { ChosenFolder } from "@/lib/look-into";
 import { getSettings } from "@/lib/settings";
+import { MemoryProvider } from "@/app/components/memory/MemoryProvider";
+import { FakeRemote } from "./fake-remote";
+import { startDesk } from "./fake-server";
 import { $, control, press, type } from "./ui-app";
 import { until } from "./helpers";
 
@@ -17,12 +21,15 @@ const ready: Me = { ...withDatabase, key: { last4: "9f2c", connected: false, exp
 const folder: ChosenFolder = { name: "Fjord", notes: 12, leftOut: [], folders: [{ path: "Journal", notes: 8 }, { path: "Private", notes: 4 }] };
 const ADDRESS = "postgresql://ingrid:a-made-up-word@db.example.org/askvault";
 
+let remote: FakeRemote;
 let root: Root;
 let asked: { path: string; method: string; body: any }[];
 let answers: Record<string, () => Response>;
 const json = (value: unknown, status = 200) => () => new Response(JSON.stringify(value), { status });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await startDesk();
+  remote = new FakeRemote();
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   asked = [];
@@ -45,8 +52,9 @@ const show = (node: React.ReactNode) => act(async () => root.render(node));
 async function setUp(props: Partial<SetUpProps> = {}) {
   const told = { onMe: vi.fn(), onSignOut: vi.fn(), onFolder: vi.fn(async () => {}), onLeaveOut: vi.fn(), onPref: vi.fn(), onDone: vi.fn() };
   const all = { me: nobody, folder: null, pref: "auto:free", busy: false, ...told, ...props } as SetUpProps;
-  await show(<SetUp {...all} />);
-  return { ...told, again: (more: Partial<SetUpProps>) => show(<SetUp {...all} {...more} />) };
+  const drawn = (more: Partial<SetUpProps> = {}) => show(<MemoryProvider remote={remote} person="ingrid">{<SetUp {...all} {...more} />}</MemoryProvider>);
+  await drawn();
+  return { ...told, again: drawn };
 }
 const openStep = () => $(".setup-part.open strong")!.textContent;
 const page = () => document.body.textContent!;
@@ -76,7 +84,7 @@ test("nothing after a needed step can be opened before it is done", async () => 
   await setUp();
   expect(openStep()).toContain("Your database");
   const titles = [...document.querySelectorAll<HTMLButtonElement>(".setup-title")];
-  expect(titles.map((b) => b.disabled)).toEqual([false, true, true, true]);
+  expect(titles.map((b) => b.disabled)).toEqual([false, true, true, true, true]);
 });
 
 test("a database is only connected after its owner has seen what will be added", async () => {
@@ -159,8 +167,9 @@ test("folders are asked about before the vault opens", async () => {
   await act(() => press("Leave out 1 folder"));
   expect(onLeaveOut).toHaveBeenCalledWith(["Private"]);
   await again({ folder: { ...folder, leftOut: ["Private"] } });
-  await until(() => openStep()!.includes("How it should answer"));
+  await until(() => openStep()!.includes("Your passphrase"));
   expect(page()).toContain("Fjord, 12 notes, 1 folder left out");
+  expect(page()).toContain("All 12 notes are cut into chunks, locked here, and saved in your database, without the folders you left out");
   expect(onDone).not.toHaveBeenCalled();
 });
 const $$labels = (text: string) => [...document.querySelectorAll<HTMLElement>("label")].find((l) => l.textContent!.includes(text))!.querySelector("input")!;
@@ -180,21 +189,26 @@ test("a folder without notes is refused with a reason", async () => {
 test("without notes it can be opened too, and choices are saved as they are made", async () => {
   const { onDone } = await setUp({ me: ready });
   await act(() => press("Skip for now"));
-  expect(openStep()).toContain("How it should answer");
+  await until(() => openStep()!.includes("Your passphrase"));
+  expect(page()).not.toContain("Save a locked copy"); // there is nothing to copy
+  await act(() => press("Skip for now"));
+  await until(() => openStep()!.includes("How it should answer"));
   expect(page()).not.toContain("Search by meaning"); // there is nothing to search
   await act(async () => $$labels("High").click());
   expect(getSettings().effort).toBe("high");
   await act(() => press("Open askvault"));
-  expect(onDone).toHaveBeenCalledWith({ meaning: false });
+  expect(onDone).toHaveBeenCalledWith({ meaning: false, copy: false });
 });
 
 test("search by meaning is asked for, never just switched on", async () => {
   const { onDone, again } = await setUp({ me: ready, folder });
   await again({});
+  await act(() => press("Skip for now"));
+  await until(() => openStep()!.includes("How it should answer"));
   await act(async () => $<HTMLElement>("[role=switch]")!.click());
   expect(getSettings().meaning.enabled).toBe(false);
   await act(() => press("Open askvault"));
-  expect(onDone).toHaveBeenCalledWith({ meaning: true });
+  expect(onDone).toHaveBeenCalledWith({ meaning: true, copy: false });
 });
 
 test("a work account gets a word of warning", async () => {

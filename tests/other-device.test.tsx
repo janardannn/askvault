@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 /** A chat that is open here while another device renames it, pins it or chooses another model for it. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { getChat, putChat, type StoredChat } from "@/lib/chats";
-import { syncRecords } from "@/lib/storage/sync";
-import { toRecord } from "@/lib/storage/records";
-import { applyLocal } from "@/lib/storage/local";
+import { allSaved, comesFromElsewhere, serverInUse } from "./fake-server";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, eventually, key, openApp, press, resetApp, type } from "./ui-app";
 
@@ -33,11 +30,7 @@ async function open(chat: StoredChat = base) {
   await press(new RegExp("^" + chat.title), $(".sidebar")!);
   await until(() => answers() === 1);
 }
-/** What a sync does with a version from another device. */
-async function arrives(chat: StoredChat) {
-  await applyLocal(toRecord("chat", chat.id, JSON.parse(JSON.stringify(chat)))!);
-  fake.storage.incoming();
-}
+const arrives = (chat: StoredChat) => comesFromElsewhere("chat", chat.id, chat);
 
 test("typed text and an open menu survive what another device chose", async () => {
   await open();
@@ -78,19 +71,18 @@ test("while an answer is written: it goes on, and is saved with the new choice",
   expect(bodies[1].model).toBe("maker/other");
 });
 
-test("a model chosen here isn't undone by an older copy that was only pinned", async () => {
+test("a model chosen here isn't undone by a pin on the other device, whichever is saved first", async () => {
   await open();
+  await allSaved();
+  // the other device pins the chat before it hears of what is chosen here
+  serverInUse().put("chat", "c1", { ...base, pinned: true, editedAt: Date.now() + 60_000 });
   $(".topbar .switcher-trigger")!.click();
   await press(/Other/);
   await until(() => model()?.includes("Other"));
-  const mine = await eventually(async () => { const c = await getChat("c1"); return c!.pref === "maker/other" && c; });
-  // the other device still has the version from before, and pins it a minute later
-  const theirs: StoredChat = { ...base, pinned: true, editedAt: mine.editedAt! + 60_000 };
-  const rec = (c: StoredChat) => toRecord("chat", c.id, JSON.parse(JSON.stringify(c)))!;
-  const { toLocal } = syncRecords([rec(mine)], [rec(theirs)]);
-  expect(toLocal).toHaveLength(1);
-  await arrives(theirs);
-  await pause(200);
+  await eventually(async () => { const c = await getChat("c1"); return c!.pref === "maker/other" && c!.pinned; });
+  await allSaved();
+  expect(serverInUse().data("chat", "c1")).toMatchObject({ pref: "maker/other", pinned: true });
+  await pause(100);
   type(box(), "go"); key("Enter", {}, box());
   await until(() => bodies.length === 1);
   expect(bodies[0].model).toBe("maker/other");
@@ -107,8 +99,8 @@ test.each([[0, 120], [5, 120], [0, 0]])("an answer that ends %i ms after a renam
   await pause(100); // onSaved has read the lists again
   const list = fake.workspace.analysis.list.bind(fake.workspace.analysis);
   fake.workspace.analysis.list = async () => { const l = await list(); if (slow) await pause(slow); return l; };
-  await applyLocal(toRecord("chat", "c1", { ...asked, title: "Renamed", titleCustom: true, editedAt: asked.updatedAt + 5 })!);
-  if (ms) { fake.storage.incoming(); await pause(ms); go(); } else { go(); fake.storage.incoming(); }
+  const renamed = { ...asked, title: "Renamed", titleCustom: true, editedAt: asked.updatedAt + 5 };
+  if (ms) { await arrives(renamed); await pause(ms); go(); } else { go(); await arrives(renamed); }
   await pause(600);
   const shown = answers();
   const db = (await getChat("c1"))!.messages.length;

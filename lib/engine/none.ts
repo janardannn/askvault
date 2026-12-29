@@ -27,6 +27,7 @@ export const noNotes: Engine = {
   related: async () => [],
   facets: async () => ({ folders: [], tags: [] }),
   estimateEmbedding: async () => ({ sections: 0, tokens: 0, ready: true }),
+  recall: async (places) => places.map(() => null),
   close: async () => {},
 };
 

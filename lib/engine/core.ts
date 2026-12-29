@@ -10,7 +10,8 @@ import { CHOOSE_AGAIN, EngineError, LOST_ACCESS, notLoaded, notSaved, readingTro
 import { removeNotes, syncIndex } from "./indexer";
 import { readHeading } from "./parse";
 import { Prepared } from "./prepared";
-import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, RelevantNote, SectionHit } from "./protocol";
+import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, NotePlace, RelatedNote, RelevantNote, SectionHit } from "./protocol";
+import { recalled } from "./recall";
 import { inOrder, RERANKED, Reranker, rerankTexts } from "./rerank";
 import { count, getMeta, prepareDb, rows, type Db } from "./schema";
 import { findRelevant } from "./relevant";
@@ -506,6 +507,28 @@ export class EngineCore {
     this.reranker?.stop();
     this.tabs.close();
     await Promise.all([...this.prepared.values()].map(({ saver }) => saver.close(CLOSING_TIME)));
+  }
+
+  /** From the files, since the index can be behind them. */
+  async recall(places: NotePlace[]): Promise<(string | null)[]> {
+    const notes = new Map<string, Promise<string | null>>();
+    const read = async (path: string) => {
+      try {
+        // the index also knows notes by a part of their path, but that would be another place
+        return this.checkPath(path) === path ? await (await openNote(this.root, path)).text() : null;
+      } catch {
+        return null;
+      }
+    };
+    return Promise.all(
+      places.map(async (place) => {
+        const { path } = place;
+        if (!notes.has(path)) notes.set(path, read(path));
+        const text = await notes.get(path)!;
+        // its folder can have been left out while it was read
+        return text === null || isLeftOut(path, this.config.excluded) ? null : recalled(text, place);
+      }),
+    );
   }
 }
 

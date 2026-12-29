@@ -69,6 +69,8 @@ export interface Report {
   estimatedCost: number | null;
   cost: number;
   error?: string;
+  /** The last run that worked on it. Tells two browsers apart, so that they never work on it both. */
+  by?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -105,7 +107,7 @@ export interface Analysis {
   get(id: string): Promise<Report | null>;
   /** Whether a report is about the open vault, also when that was moved or got another name since. */
   isHere(report: Report): Promise<boolean>;
-  /** Whether this id is one of this browser's other vaults. */
+  /** Whether this id is one of the person's other vaults. */
   isOtherVault(id: string): Promise<boolean>;
   rename(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;

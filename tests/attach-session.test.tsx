@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import type { UIMessage } from "ai";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ATTACHED, type AttachedGroup, type AttachedNote, type Outgoing } from "@/lib/attach/types";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
-import { deleteChat, getChat, listChats, type MetaEvt } from "@/lib/chats";
+import { getChat, type MetaEvt } from "@/lib/chats";
 import type { Filters } from "@/lib/engine/protocol";
 import { useChatSession } from "@/lib/use-chat-session";
+import { startDesk } from "./fake-server";
 import { createFakeWorkspace } from "./fake-workspace";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";
 import { eventually, toolCall } from "./ui-app";
@@ -27,7 +27,7 @@ beforeEach(async () => {
   localStorage.clear();
   resetCatalogForTests();
   props = { pref: "maker/one", filters: {} };
-  for (const c of await listChats()) await deleteChat(c.id);
+  await startDesk();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {

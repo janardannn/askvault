@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Report } from "./analysis/types";
 import { deleteChat, listChats, renameChat, setChatPinned, type StoredChat } from "./chats";
-import { editedAt } from "./db";
+import { desk } from "./desk";
+import { editedAt } from "./records";
 import type { Workspace } from "./workspace";
 
 export interface Library {
@@ -18,7 +19,7 @@ export interface Library {
   removeReport: (id: string) => Promise<void>;
 }
 
-/** `onChanged` hears about chats that a file or another tab brought in or changed. */
+/** `onChanged` hears about chats that a file, another tab or another browser brought in or changed. */
 export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: boolean) => void): Library {
   const { analysis } = ws;
   const [chats, setChats] = useState<StoredChat[] | null>(null);
@@ -51,13 +52,32 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
   }, [analysis]);
 
   // whatever the reason to look, another tab can have changed something as well
-  const saved = useCallback(async (own?: string) => (await refresh()).forEach(({ chat, said }) => changedRef.current(chat, said && chat.id !== own)), [refresh]);
+  const takeIn = useCallback(async (own?: string) => (await refresh()).forEach(({ chat, said }) => changedRef.current(chat, said && chat.id !== own)), [refresh]);
+  const saved = takeIn;
 
   useEffect(() => {
     const state = looks.current;
     state.taken = state.begun;
-    void refresh();
-    const onShown = () => document.visibilityState === "visible" && void saved().catch(() => {});
+    let isLoaded = false;
+    let isLooking = false;
+    let again = false;
+    /** Many changes can come at once, so one look at a time, and one more when something came meanwhile. */
+    const look = async () => {
+      again = isLooking;
+      if (isLooking) return;
+      isLooking = true;
+      // until the lists have loaded, `unsaved` says why they aren't here
+      await (isLoaded ? takeIn() : refresh()).then(() => (isLoaded = true), () => {});
+      isLooking = false;
+      if (again) await look();
+    };
+    void look();
+    const mine = desk();
+    const offChange = mine.onChange((kind, _, from) => from === "elsewhere" && (kind === "chat" || kind === "report") && void look());
+    // a list that didn't load tries again by itself, and says so this way
+    const offUnsaved = mine.onUnsaved(() => !isLoaded && void look());
+    // without an answer everything stays as it is, and the desk says so
+    const onShown = () => document.visibilityState === "visible" && void mine.refresh().catch(() => {}).then(look);
     document.addEventListener("visibilitychange", onShown);
     const offReports = analysis.subscribe((r) => {
       heardAt.current.set(r.id, state.begun);
@@ -65,10 +85,12 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
     });
     return () => {
       state.taken = Infinity;
+      offChange();
+      offUnsaved();
       document.removeEventListener("visibilitychange", onShown);
       offReports();
     };
-  }, [analysis, refresh, saved]);
+  }, [analysis, refresh, takeIn]);
 
   return useMemo(() => {
     const then = (work: Promise<unknown>) => work.then(() => saved());

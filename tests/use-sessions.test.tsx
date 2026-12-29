@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /** Opening a chat from a list that is a moment behind what was saved. */
-import "fake-indexeddb/auto";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { deleteChat, listChats, putChat, type StoredChat } from "@/lib/chats";
+import { putChat, type StoredChat } from "@/lib/chats";
 import { useSessions } from "@/lib/use-sessions";
+import { startDesk } from "./fake-server";
 import { until } from "./helpers";
 
 const said = (id: string) => ({ id, role: "user" as const, parts: [{ type: "text" as const, text: id }] });
@@ -21,7 +21,7 @@ const Chats = () => ((now = useSessions(busy)), null);
 const front = () => now.sessions.find((s) => s.id === now.active)!;
 
 beforeEach(async () => {
-  for (const c of await listChats()) await deleteChat(c.id);
+  await startDesk();
   await putChat(newer);
   busy = NONE;
   root = createRoot(document.createElement("div"));

@@ -122,6 +122,7 @@ export function useChatSession(opts: SessionOptions) {
 
   const messagesRef = useRef<UIMessage[]>(opts.initialMessages);
   const setMessagesRef = useRef<(change: (all: UIMessage[]) => UIMessage[]) => void>(() => {});
+  const held = useRef(new Set<string>()).current; // every message that was ever shown here
   // markers shown between messages, never sent to the model
   const [events, setEventState] = useState<MetaEvt[]>(opts.initialEvents);
   const eventsRef = useRef(events);
@@ -196,10 +197,10 @@ export function useChatSession(opts: SessionOptions) {
   const persist = useCallback(
     async (messages: UIMessage[], { late }: { late: boolean }) => {
       const { model: used, vaultLabel, own, effort, remembers, onSaved } = live.current;
-      takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, late }));
+      takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, held, late }));
       onSaved(id);
     },
-    [id, takeReports],
+    [id, held, takeReports],
   );
 
   const { messages, sendMessage, regenerate, stop, status, setMessages } = useChat({
@@ -239,6 +240,7 @@ export function useChatSession(opts: SessionOptions) {
     },
   });
   messagesRef.current = messages;
+  for (const { id } of messages) held.add(id);
   setMessagesRef.current = setMessages as never;
 
   // save the question as soon as it is sent, so closing the tab can't lose it

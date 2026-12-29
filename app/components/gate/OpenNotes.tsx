@@ -25,10 +25,12 @@ export interface OpenNotesProps {
   onCopy: (vaultId: string, key: CryptoKey) => void;
   onWithout: () => void;
   onSignOut: () => void;
+  /** askvault is open behind this. */
+  isOpen: boolean;
 }
 
 /** For everybody who is set up: which notes to open, or none. */
-export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, onWithout, onSignOut }: OpenNotesProps) {
+export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, onWithout, onSignOut, isOpen }: OpenNotesProps) {
   const { remote } = useMemory();
   const safe = useSafeState();
   const [copies, setCopies] = useState<{ vaultId: string; at: number }[]>([]);
@@ -56,10 +58,12 @@ export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, 
   return (
     <>
       <div className="setup-head">
-        <GateBrand>Welcome back</GateBrand>
-        <button type="button" className="text-btn" onClick={onSignOut}>
-          Sign out
-        </button>
+        <GateBrand>{isOpen ? "Open other notes" : "Welcome back"}</GateBrand>
+        {!isOpen && (
+          <button type="button" className="text-btn" onClick={onSignOut}>
+            Sign out
+          </button>
+        )}
       </div>
       {last && (
         <div className="form">

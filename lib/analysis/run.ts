@@ -2,9 +2,9 @@
 
 import type { Engine } from "../engine/protocol";
 import { markRefused } from "../catalog";
-import { nextEdit, writeState } from "../db";
+import { desk } from "../desk";
 import { isPrivacyRefusal } from "../errors";
-import { putReport } from "../reports";
+import { nextEdit } from "../records";
 import { isLeftOut } from "../vault-browser";
 import { FormRefused, problemWith, Unfinished, type Ask, type AskReply, type AskRequest } from "./ask";
 import { finish, piecesOf, writeText, type Written } from "./compose";
@@ -60,10 +60,9 @@ export const unread = (path: string): NoteResult => ({ path, hash: "", status: "
 export const keyForText = (findings: Finding[]) => hashOf(JSON.stringify(findings));
 export const keyForPieces = (pieces: Piece[], model: string) => hashOf(JSON.stringify([model, pieces.map((p) => p.text)]));
 
-export const progressKey = (id: string) => `run:${id}`;
-
 export interface Stop {
-  state: "paused" | "over-budget" | "failed" | "removed";
+  /** "removed" is deleted here. "elsewhere" is deleted or gone on with in another browser. */
+  state: "paused" | "over-budget" | "failed" | "removed" | "elsewhere";
   error?: string;
 }
 
@@ -88,32 +87,50 @@ export class Run {
   private cutting = new AbortController();
   private cooling: Promise<void> | null = null;
   private waits = 0;
-  /** Settles when everything up to now is saved. */
+  /** Settles when the last change is saved. */
   saving: Promise<void> = Promise.resolve();
-  private written: Report | null = null;
+  /** The name when it was last saved, to tell when it got another one elsewhere. */
+  private title: string;
 
   constructor(
     public report: Report,
     public progress: Progress,
     private deps: RunDeps,
-  ) {}
+  ) {
+    this.title = report.title;
+  }
 
   // ---- saving ----
 
+  /** Counts here at once. Resolves when it is saved, and stops the run when it can't be: what isn't saved could have to be paid for again. */
   save(patch: Partial<Report> = {}): Promise<void> {
     this.report = { ...this.report, ...patch, updatedAt: nextEdit(this.report.updatedAt) };
     this.deps.onChange(this.report);
-    // one write at a time, so an older version can never land on top of a newer one
-    this.saving = this.saving
-      .catch(() => {})
-      .then(async () => {
-        if (this.written === this.report || this.stop?.state === "removed") return;
-        const latest = this.report;
-        await writeState(progressKey(latest.id), this.progress);
-        await putReport(latest);
-        this.written = latest;
-      });
+    if (this.isLost) return Promise.resolve();
+    this.saving = this.write(this.report, this.progress).catch((err) => {
+      this.halt({ state: "paused", error: `The reading stopped, because it couldn't be saved. ${(err as Error).message}` });
+      throw err;
+    });
+    this.saving.catch(() => {}); // for those who don't wait for it
     return this.saving;
+  }
+
+  private async write(report: Report, progress: Progress): Promise<void> {
+    const { id, by, title } = report;
+    const was = this.title;
+    this.title = title;
+    const isMine = (now: Report | undefined) => !now?.by || now.by === by;
+    const sure = { sure: true };
+    const [isSaved] = await Promise.all([
+      desk().change<Report>("report", id, (now, gone) => (gone || !isMine(now) ? null : { ...report, title: now && now.title !== was ? now.title : title }), sure),
+      desk().change<Progress>("progress", id, (_, gone) => (gone ? null : progress), sure),
+    ]);
+    if (!isSaved) return this.drop("elsewhere");
+    const saved = await desk().get<Report>("report", id);
+    if (!saved || saved.title === this.title || this.report.title !== title) return;
+    this.title = saved.title;
+    this.report = { ...this.report, title: saved.title };
+    this.deps.onChange(this.report);
   }
 
   // ---- stopping ----
@@ -124,11 +141,15 @@ export class Run {
     this.stopping.abort();
   }
 
-  /** The report is being deleted, so nothing more is wanted. */
-  drop() {
-    this.stop = { state: "removed" };
+  /** The report is deleted or somebody else's, so nothing more is wanted. */
+  drop(state: "removed" | "elsewhere" = "removed") {
+    this.stop = { state };
     this.stopping.abort();
     this.cutting.abort();
+  }
+
+  get isLost() {
+    return this.stop?.state === "removed" || this.stop?.state === "elsewhere";
   }
 
   restart() {
@@ -287,7 +308,7 @@ export class Run {
       const { [note.path]: _, ...partly } = this.progress.partly;
       this.progress = { ...this.progress, partly };
       const notes = this.report.notes.map((n) => (n.path === done.path ? done : n));
-      await this.save(withNotes(this.report, notes)).catch((err) => this.halt({ state: "failed", error: reasonFor(err) }));
+      await this.save(withNotes(this.report, notes)).catch(() => {}); // it stops by itself then
     });
   }
 

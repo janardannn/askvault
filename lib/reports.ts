@@ -1,82 +1,55 @@
-/** Finished and unfinished analysis reports, kept beside chats in IndexedDB. */
+/** Finished and unfinished reports, saved beside the chats. */
 
 import type { Report } from "./analysis/types";
-import { announceChange, deleteItem, DELETIONS_STORE, nextEdit, putItem, REPORTS_STORE, transact, type Deletion } from "./db";
-import { toRecord } from "./storage/records";
+import { desk } from "./desk";
+import { checkReport, nextEdit } from "./records";
 
-/** Newest first. */
+/** Newest first. Rejects when they can't be loaded. */
 export async function listReports(): Promise<Report[]> {
-  const all = await transact<Report[]>([REPORTS_STORE], "readonly", (tx) =>
-    tx.objectStore(REPORTS_STORE).getAll(),
-  );
-  return all.sort((a, b) => b.createdAt - a.createdAt);
+  return (await desk().list<Report>("report")).sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export async function getReport(id: string): Promise<Report | null> {
-  const found = await transact<Report | undefined>([REPORTS_STORE], "readonly", (tx) =>
-    tx.objectStore(REPORTS_STORE).get(id),
-  );
-  return found ?? null;
+/** Null when there is none. Rejects when it can't be loaded. */
+export const getReport = (id: string): Promise<Report | null> => desk().get<Report>("report", id);
+
+export async function putReport(report: Report): Promise<void> {
+  await desk().change<Report>("report", report.id, () => report);
 }
 
-/** Progress isn't announced: copying a report elsewhere waits until the run stops. */
-export function putReport(report: Report): Promise<void> {
-  return putItem("report", report, { announce: report.state !== "running" });
-}
-
-export function deleteReport(id: string): Promise<void> {
-  return deleteItem("report", id);
-}
+export const deleteReport = (id: string): Promise<void> => desk().remove("report", id);
 
 /**
  * Changes a report in one step, so nothing saved in between is lost. `change`
- * may return null to leave it. Resolves with the report as it is afterwards.
+ * may return null to leave it, and can run more than once. Resolves with the
+ * report as it is afterwards, or null when there is none. With `sure` it waits
+ * until that is saved, and rejects when it can't be.
  */
-export async function updateReport(
-  id: string,
-  change: (report: Report) => Report | null,
-): Promise<Report | null> {
-  let result: Report | null = null;
-  let changed = false;
-  await transact([REPORTS_STORE], "readwrite", (tx) => {
-    const store = tx.objectStore(REPORTS_STORE);
-    const req = store.get(id);
-    req.onsuccess = () => {
-      const now = (req.result as Report | undefined) ?? null;
+export async function updateReport(id: string, change: (report: Report) => Report | null, opts?: { sure?: boolean }): Promise<Report | null> {
+  await desk().change<Report>(
+    "report",
+    id,
+    (now) => {
       const next = now && change(now);
-      result = now;
-      if (!now || !next) return;
-      result = { ...next, updatedAt: nextEdit(now.updatedAt) };
-      changed = true;
-      store.put(result);
-    };
-  });
-  if (changed) announceChange();
-  return result;
+      return next ? { ...next, updatedAt: nextEdit(now.updatedAt) } : null;
+    },
+    opts,
+  );
+  return getReport(id);
 }
 
 /** Adds reports from an export file, merging by id. The newer of two versions stays, and so does one that is being written. */
 export async function importReports(list: unknown): Promise<{ added: number; damaged: number }> {
   if (!Array.isArray(list)) throw new Error("There are no reports in this file.");
-  const sound = list.filter((r) => toRecord("report", (r as Partial<Report> | null)?.id ?? "", r)) as Report[];
+  await desk().loaded("report"); // or what is saved already could be taken for new
+  const sound = list.flatMap((r) => checkReport(r) ?? []);
   let added = 0;
-  await transact([REPORTS_STORE, DELETIONS_STORE], "readwrite", (tx) => {
-    const reports = tx.objectStore(REPORTS_STORE);
-    const deletions = tx.objectStore(DELETIONS_STORE);
-    for (const report of sound) {
-      const now: IDBRequest<Report | undefined> = reports.get(report.id);
-      const gone: IDBRequest<Deletion | undefined> = deletions.get(["report", report.id]);
-      // requests finish in order, so both are known by now
-      gone.onsuccess = () => {
-        if (now.result && (now.result.state === "running" || now.result.updatedAt >= report.updatedAt)) return;
-        // importing a report that was deleted since is a request to have it back
-        const isBack = gone.result && gone.result.at >= report.updatedAt;
-        reports.put(isBack ? { ...report, updatedAt: nextEdit(gone.result!.at) } : report);
-        if (gone.result) deletions.delete(["report", report.id]);
-        added++;
-      };
-    }
-  });
-  if (added) announceChange();
+  for (const report of sound) {
+    const saved = await desk().change<Report>("report", report.id, (now, gone) => {
+      if (now && (now.state === "running" || now.updatedAt >= report.updatedAt)) return null;
+      // importing a report that was deleted since is a request to have it back
+      return gone && gone.at >= report.updatedAt ? { ...report, updatedAt: nextEdit(gone.at) } : report;
+    });
+    if (saved) added++;
+  }
   return { added, damaged: list.length - sound.length };
 }

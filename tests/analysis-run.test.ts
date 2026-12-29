@@ -1,13 +1,13 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
-import { HANDLES_STORE, listDeletions, transact } from "@/lib/db";
+import { desk } from "@/lib/desk";
 import { getReport } from "@/lib/reports";
 import {
-  careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply, run,
+  careful, decisions, everything, findings, freshStart, go, httpError, later, noteIn, notesEngine, open, pathIn, readCount, reply, run,
   scriptedModel, settled, waits, when, type chromeLocks,
   GONE,
 } from "./analysis-fakes";
+import { allSaved, serverInUse } from "./fake-server";
 
 const never = () => new Promise<never>(() => {});
 let locks: ReturnType<typeof chromeLocks>;
@@ -260,7 +260,8 @@ test("after the chosen model is refused, continuing uses the model chosen since"
   current = "a/free:free";
   await go(analysis, id, "resume");
   const report = await settled(analysis, id);
-  expect(report).toMatchObject({ state: "done", model: "a/free:free", error: undefined });
+  expect(report).toMatchObject({ state: "done", model: "a/free:free" });
+  expect(report.error).toBeUndefined();
 });
 
 test("a chat model picked later doesn't change what a paused run costs", async () => {
@@ -357,6 +358,7 @@ test("a closed tab loses only the notes in flight: the rest is not read again", 
   const id = await before.start(await before.plan("Q?", everything));
   await vi.waitFor(async () => expect(readCount((await getReport(id))!)).toBe(9), { timeout: 4000 });
   locks.closeTab();
+  await later();
 
   const second = scriptedModel();
   const after = open(fake, second.ask);
@@ -557,7 +559,7 @@ test("retrying reads only the notes that failed", async () => {
 });
 
 /** The vaults Chrome knows, as saved by lib/store.ts. */
-const knows = (...ids: string[]) => transact([HANDLES_STORE], "readwrite", (tx) => tx.objectStore(HANDLES_STORE).put(ids.map((id) => ({ id })), "vaults"));
+const knows = (...ids: string[]) => Promise.all(ids.map((id) => desk().change("vault", id, () => ({ id }))));
 
 test("a report goes on after its vault was moved or renamed", async () => {
   const fake = notesEngine(decisions(4));
@@ -609,7 +611,8 @@ test("renaming and removing work in the middle of a run", async () => {
   await analysis.remove(two);
   await new Promise((r) => setTimeout(r, 40));
   expect((await analysis.list()).map((r) => r.id)).toEqual([one]);
-  expect((await listDeletions()).map((d) => d.id)).toEqual([two]);
+  await allSaved();
+  expect(serverInUse().ids("report")).toEqual([one]);
 });
 
 test("subscribers see progress as separate snapshots", async () => {

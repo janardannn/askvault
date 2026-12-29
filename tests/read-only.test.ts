@@ -10,15 +10,23 @@ const sources = ["app", "lib"].flatMap((d) =>
     .map((f) => join(d, f)),
 );
 
-test("only the data-folder code can ask for write access or write files", () => {
-  const writers = sources.filter((f) =>
-    /\.createWritable\s*\(|mode:\s*["']readwrite/.test(readFileSync(join(root, f), "utf8")),
-  );
-  expect(writers.filter((f) => !f.startsWith(join("lib", "storage")))).toEqual([]);
+const using = (what: RegExp) => sources.filter((f) => what.test(readFileSync(join(root, f), "utf8")));
+
+test("nothing can ask for write access or write files", () => {
+  expect(using(/\.createWritable\s*\(|mode:\s*["']readwrite/)).toEqual([]);
+});
+
+test("the browser keeps the link to the folder and the look of the window, and nothing else", () => {
+  // the passphrase's key, for people who want this browser to remember it, and what the old version left, which is only read and deleted
+  expect(using(/\bindexedDB\b/).sort()).toEqual(["lib/folder-store.ts", "lib/lock-store.ts", "lib/old-data.ts"]);
+  // the one cookie says that this computer is shared, before Google is asked
+  expect(using(/\b(localStorage|sessionStorage)\.|document\.cookie|\bcaches\./).sort()).toEqual(["lib/account.ts", "lib/old-data.ts", "lib/use-stored.ts"]);
+  expect(readFileSync(join(root, "lib/old-data.ts"), "utf8")).not.toMatch(/setItem|"readwrite"|\.put\(|\.add\(/);
+  expect(using(/\bkept\b.*from "\.\/use-stored"/)).toEqual(["lib/use-layout.ts"]);
 });
 
 test("the vault is opened for reading only", () => {
-  expect(readFileSync(join(root, "app/page.tsx"), "utf8")).toMatch(/mode: "read"/);
+  expect(readFileSync(join(root, "app/components/gate/ChooseFolder.tsx"), "utf8")).toMatch(/showDirectoryPicker!\(\{ mode: "read"/);
 });
 
 test("the fake vault refuses writes, so other tests catch them too", async () => {

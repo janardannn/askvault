@@ -11,6 +11,7 @@ import { ensureReadPermission, forgetFolders, keepFolder, keptFolders, lastFolde
 import { excludedIn, getSettings, leaveOut } from "@/lib/settings";
 import { decide, describeVault, recognise, sampleOf, type KnownVault } from "@/lib/vaults";
 import { fileList } from "./chosen-folder";
+import { startDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -112,7 +113,8 @@ const open = async (path: string, way: Way = "handles", askWhich?: (maybe: Known
 const leftOut = (id: string) => [...excludedIn(getSettings(), id)].sort();
 const told = (id: string) => getSettings().carriedOver[id] ?? [];
 
-function clean() {
+async function clean() {
+  await startDesk();
   globalThis.indexedDB = new IDBFactory();
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
@@ -120,10 +122,10 @@ function clean() {
   handles.clear();
   known = [];
 }
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal("structuredClone", (v: unknown) => v); // Chrome can save folder handles, but these can't be copied
   vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {}, dispatchEvent() {} });
-  clean();
+  await clean();
 });
 
 const PRIVATE = ["Private", "Health", "Money", "Work/Secret", "Journal"];
@@ -237,7 +239,7 @@ describe.each(["handles", "lists"] as const)("with %s", (way) => {
     let seed = 3;
     const random = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
     for (let round = 0; round < 25; round++) {
-      clean();
+      await clean();
       make("/V0", notesOf(size, ...PRIVATE));
       make("/Other", [...paths(0, size, "Else"), ...PRIVATE.map((f) => `${f}/c.md`)]);
       const steps: string[] = [];

@@ -13,7 +13,7 @@ test("every method answers, and only opening a note fails", async () => {
     configure: [{ excluded: [], embedding: { model: "a/b", providers: ["x"], allowTraining: false } }],
     sync: [], rebuild: [], status: [], facets: [], close: [],
     setFolder: [folder], search: ["harbour"], relevant: ["harbour"], findExact: ["harbour"], listNotes: [{}], related: ["a.md"], readNote: ["a.md"],
-    estimateEmbedding: ["a/b"],
+    estimateEmbedding: ["a/b"], recall: [[{ path: "a.md", was: "1" }]],
   };
   vi.stubGlobal("fetch", () => expect.fail("nothing is sent"));
   const answers: Record<string, unknown> = {};
@@ -22,7 +22,7 @@ test("every method answers, and only opening a note fails", async () => {
   expect(answers).toEqual({
     configure: undefined, close: undefined, sync: status, rebuild: status, status, setFolder: status,
     facets: { folders: [], tags: [] }, search: [], relevant: [], related: [], findExact: { matches: 0, notes: 0, hits: [] }, listNotes: { total: 0, notes: [] },
-    readNote: "Your notes aren't open here.", estimateEmbedding: { sections: 0, tokens: 0, ready: true },
+    readNote: "Your notes aren't open here.", estimateEmbedding: { sections: 0, tokens: 0, ready: true }, recall: [null],
   });
   expect(Object.keys(noNotes).sort()).toEqual([...Object.keys(calls), "onStatus"].sort());
   expect(noNotes.onStatus(() => {})()).toBeUndefined();

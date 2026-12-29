@@ -9,10 +9,11 @@ import { closeWorkspace } from "@/lib/use-workspace";
 import type { KnownVault } from "@/lib/vaults";
 import type { Workspace } from "@/lib/workspace";
 import { fileList } from "./chosen-folder";
+import { device } from "./device";
 import { fakeLocks, OFF, ON, sentTexts, stubEmbeddings } from "./engine-fakes";
+import { allSaved, startDesk, type FakeServer } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
 import { stubVectors } from "./fake-vectors";
-import { device } from "./storage-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -49,12 +50,14 @@ class InProcess {
 
 const NOTES = { "Work/plan.md": "# Launch\nWe launch the harbour app in spring.", "Private/diary.md": "I dreamt of the harbour." };
 let vault: FakeFolder;
+let server: FakeServer;
 let locks: ReturnType<typeof fakeLocks>;
 let known: KnownVault[] = [];
 let open: Workspace[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
   device()();
+  ({ server } = await startDesk());
   known = [];
   vault = new FakeFolder({ ...NOTES }, "Garden");
   locks = fakeLocks();
@@ -100,13 +103,20 @@ test.each([["a folder that Chrome keeps", inChrome], ["a list of files", asList]
   expect((await ws.engine.search("harbour")).map((h) => h.path)).toEqual(["Work/plan.md"]);
   expect((await ws.engine.readNote("Work/plan.md")).content).toContain("in spring");
   expect(await ws.analysis.list()).toEqual([]);
+
   const id = crypto.randomUUID();
   await say(id, "When do we launch?");
-  expect(await getChat(id)).toMatchObject({ title: "When do we launch?" });
+  await say(id, "And who tests it?");
+  await allSaved();
+  expect(server.data("chat", id)).toEqual(await getChat(id));
+  expect(JSON.stringify(server.data("chat", id))).toContain("And who tests it?");
 
   await closeWorkspace(ws);
   await expect(ws.engine.search("harbour")).rejects.toThrow(/closed/);
   expect(locks.held.size).toBe(0);
+  await say(crypto.randomUUID(), "Said after closing"); // chats don't need the vault
+  await allSaved();
+  expect(server.ids("chat")).toHaveLength(2);
   expect(vault.files.size).toBe(2); // and nothing was written to it
 });
 
@@ -130,7 +140,8 @@ test("closing at any moment while things are going on ends quietly", async () =>
   for (let i = 0; i < 400; i++) vault.write(`Many/${i}.md`, `note ${i} about the harbour`);
   for (const wait of [0, 1, 5, 20]) {
     const ws = await openVault();
-    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour"), say(crypto.randomUUID(), "hello")];
+    await say(crypto.randomUUID(), "hello");
+    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour")];
     const results = Promise.allSettled(busy);
     await new Promise((r) => setTimeout(r, wait));
     await closeWorkspace(ws);

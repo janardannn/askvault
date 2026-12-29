@@ -6,7 +6,7 @@ import { webPagesIn } from "@/app/lib/web-pages";
 import { mayUseWeb } from "@/lib/attach/send";
 import { refreshCatalog, resetCatalogForTests, type CatalogModel } from "@/lib/catalog";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { checkChat } from "@/lib/storage/records";
+import { checkChat } from "@/lib/records";
 import { resultOf, searchModels, searchWeb, WEB_SEARCHES } from "@/lib/web-search";
 import { ask, found, script, sent, user, web } from "./fake-chat";
 import { chat } from "./storage-samples";

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** What can be seen of Thorough: the list of notes, where the chat is scrolled to, notices, and where the focus goes. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { leaveOut } from "@/lib/settings";

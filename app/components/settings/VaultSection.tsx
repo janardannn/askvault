@@ -2,16 +2,19 @@
 
 import { useMemo, useState } from "react";
 import { companyName } from "@/app/lib/companies";
+import { hasNotes } from "@/lib/engine/none";
 import { ago, anyOf, plural } from "@/app/lib/format";
 import { describeStatus } from "@/app/lib/status-text";
 import { excludedIn, leaveOut, meaningIsOn, useSettings } from "@/lib/settings";
+import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { FolderList } from "./FolderList";
-import { failure, ResultLine, Row, type Result } from "./parts";
+import { ResultLine, Row, type Result } from "./parts";
 
-export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<void> }) {
-  const { engine, vaultId } = useWorkspace();
+export function VaultSection() {
+  const { engine, vaultId, copy } = useWorkspace();
+  const { openNotes } = useActions();
   const excluded = excludedIn(useSettings(), vaultId);
   const { label, status, sync } = useVault();
   const [busy, setBusy] = useState(false);
@@ -31,12 +34,26 @@ export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<v
     }
   }
 
+  if (!hasNotes(engine))
+    return (
+      <>
+        <h3>Notes</h3>
+        <Row title="No notes are open here" hint="Chats, reports and the memory work without them, but the model can’t look anything up in your notes.">
+          <button type="button" className="ghost-sm" onClick={openNotes}>
+            Open notes
+          </button>
+        </Row>
+      </>
+    );
   return (
     <>
-      <h3>Vault</h3>
-      <Row title={label} hint="askvault can only read this folder. It has no way to change your notes.">
-        <button type="button" className="ghost-sm" onClick={() => onChangeVault().catch((err) => setResult(failure(err)))}>
-          Change folder
+      <h3>Notes</h3>
+      <Row
+        title={label}
+        hint={copy ? `This is the saved copy, from ${ago(copy.at)}. It is only in memory here.` : "askvault can only read this folder. It has no way to change your notes, and no file of it is ever uploaded."}
+      >
+        <button type="button" className="ghost-sm" onClick={openNotes}>
+          Open others
         </button>
       </Row>
       <Row

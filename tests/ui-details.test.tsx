@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /** Small things that go wrong without anyone noticing: what a screen reader hears, where the focus goes, what a key closes. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getChat, putChat, type StoredChat } from "@/lib/chats";
 import { addPrompt, loadPrompts, ownPrompts } from "@/lib/prompts";
+import { comesFromElsewhere } from "./fake-server";
 import { FAKE_NOTES } from "./fake-notes";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, eventually, key, openApp, press, resetApp, type } from "./ui-app";
@@ -204,11 +204,10 @@ test.each([{ pref: "maker/other" }, { effort: "high" }])("a chat that is open fo
     messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "berths?" }] }, { id: "a1", role: "assistant", parts: [{ type: "text", text: "Four." }] }],
   };
   await putChat(base);
-  const { storage } = await open();
+  await open();
   await press(/^Berths/, $(".sidebar")!);
   await until(() => answers() === 1);
-  await putChat({ ...base, ...chosen, editedAt: 9 } as StoredChat);
-  storage.incoming();
+  await comesFromElsewhere("chat", "c1", { ...base, ...chosen, editedAt: 9 });
   await until(() => ("pref" in chosen ? $(".switcher-own") : $(".topbar .effort .switcher-trigger")?.textContent?.startsWith("High")));
   write("and now?");
   key("Enter", {}, box());

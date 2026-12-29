@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 /** Thorough inside the chat: the plan, the reading and the report are all the answer to a question. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report, RunPlan } from "@/lib/analysis/types";
 import { getChat, listChats, putChat, type StoredChat } from "@/lib/chats";
 import { leaveOut } from "@/lib/settings";
-import { applyLocal } from "@/lib/storage/local";
-import { toRecord } from "@/lib/storage/records";
 import { thoroughIn } from "@/lib/thorough";
+import { comesFromElsewhere } from "./fake-server";
 import { FAKE_NOTES } from "./fake-notes";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, eventually, key, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
@@ -336,13 +334,12 @@ test("deleting a chat pauses its reading and keeps the report", async () => {
 });
 
 test("a reading that was started on another device isn't started here again", async () => {
-  const fake = await openApp({ prepare: ({ analysis }) => void analysis.put(report({ title: "From the laptop" })) });
+  await openApp({ prepare: ({ analysis }) => void analysis.put(report({ title: "From the laptop" })) });
   await plan();
   const chat = await saved();
   const [question, answer] = chat.messages;
   const theirs = { ...chat, editedAt: chat.updatedAt + 5, messages: [question, { ...answer, parts: [{ type: "data-thorough", data: { ...thoroughIn(answer)!, report: "old" } }] }] };
-  await applyLocal(toRecord("chat", chat.id, JSON.parse(JSON.stringify(theirs)))!);
-  fake.storage.incoming();
+  await comesFromElsewhere("chat", chat.id, theirs);
   await until(() => card()?.querySelector(".coverage"));
   expect(control("Start reading")).toBeUndefined();
 });

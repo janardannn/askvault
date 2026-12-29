@@ -21,7 +21,7 @@ export function ErrorPage({ error, onRetry }: { error: Error; onRetry: () => voi
     <main className="error-page">
       <Gem size={40} />
       <h1>askvault ran into a problem</h1>
-      <p>Your notes are safe, because askvault can only read them. Your chats and reports are still in this browser.</p>
+      <p>Your notes are safe, because askvault can only read them. Your chats and reports are saved in your database.</p>
       <div className="broken-actions">
         <button type="button" className="primary" onClick={onRetry}>
           Try again

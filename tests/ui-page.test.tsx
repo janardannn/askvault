@@ -1,144 +1,234 @@
 // @vitest-environment jsdom
+/** The way in: signing in, setting up, opening notes, and what stands in the way. */
 import "fake-indexeddb/auto";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
+import { go } from "@/lib/account";
 import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
+import { deskIfOpen } from "@/lib/desk";
 import { folderName } from "@/lib/folder";
-import { saveSecrets } from "@/lib/secrets";
-import { forgetFolders, keepFolder } from "@/lib/folder-store";
-import { loadKeyBlob, saveModel } from "@/lib/store";
-import { createFakeWorkspace } from "./fake-workspace";
+import { forgetFolders, keepFolder, lastFolder } from "@/lib/folder-store";
+import { DEFAULT_SETTINGS, getSettings, leaveOut } from "@/lib/settings";
+import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
+import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, control, MODELS, press, resetApp, type } from "./ui-app";
+import { $, $$, control, MODELS, press, resetApp } from "./ui-app";
 
-vi.mock("@/lib/create-workspace", () => ({ createWorkspace: vi.fn() }));
+vi.mock("@/lib/remote", async (original) => ({
+  ...(await original<typeof import("@/lib/remote")>()),
+  get remote() {
+    return serverInUse().remote;
+  },
+}));
+vi.mock("@/lib/create-workspace", async (original) => ({ ...(await original<typeof import("@/lib/create-workspace")>()), createWorkspace: vi.fn() }));
 
 let root: Root;
 let folder: FileSystemDirectoryHandle;
 const picker = vi.fn(async () => folder);
 let opened: ReturnType<typeof createFakeWorkspace>[] = [];
+const calls = () => vi.mocked(createWorkspace).mock.calls.map((c) => c[0]);
+const page = () => document.body.textContent!;
 
 function openFake({ folder }: WorkspaceOptions) {
-  const fake = createFakeWorkspace({ vaultId: `id of ${folderName(folder!)}` });
+  const fake = createFakeWorkspace({ vaultId: folder ? `id of ${folderName(folder)}` : "none" });
   opened.push(fake);
-  return fake;
+  return Object.assign(fake, { workspace: { ...fake.workspace, folder: folder ?? null } });
 }
-const named = (name: string) => new FakeFolder({}, name).handle;
+const named = (name: string) => new FakeFolder({ "Health/a.md": "x", "Work/b.md": "x" }, name).handle;
 
 beforeEach(async () => {
   await resetApp();
+  await stopDesk(); // the page opens its own
   stubOpenRouter(MODELS, () => sse("ok"));
   opened = [];
   folder = named("Fjord notes");
   picker.mockClear();
   Object.assign(window, { showDirectoryPicker: picker });
   vi.stubGlobal("structuredClone", (v: unknown) => v); // a real browser can store folder handles, but these can't be copied
+  history.replaceState(null, "", "/");
   await forgetFolders();
-  await keepFolder("before", folder);
+  serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
   vi.mocked(createWorkspace).mockReset().mockImplementation(async (opts) => openFake(opts).workspace);
+  vi.spyOn(go, "to").mockImplementation(() => {});
+  vi.spyOn(go, "again").mockImplementation(() => {});
 });
 afterEach(() => {
   root.unmount();
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
 });
 
 function show() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(<Page />);
 }
-async function unlock(pass = "my pass") {
-  type(await until(() => $("input[autocomplete=current-password]")), pass);
-  await press("Unlock");
+async function openByHand() {
+  show();
+  await press(/^Choose (the|your|a) ?.*folder/);
+  await until(() => $(".app .starter"));
 }
 
-test("setting up asks for the folder read-only, then opens it", async () => {
+test("nobody is signed in: Google is the only way in, and what went wrong there is said once", async () => {
+  serverInUse().me = { ...serverInUse().me, person: null, database: null, key: null };
+  history.replaceState(null, "", "/?problem=sign-in");
+  const before = serverInUse().count("items");
   show();
-  type(await until(() => $("input[autocomplete=off]")), "sk-or-test");
-  type($("input[autocomplete=new-password]")!, "my pass");
-  await press("Choose vault folder and continue");
-  await until(() => $(".app .starter"));
+  await until(() => control("Continue with Google"));
+  expect($("[role=alert]")!.textContent).toContain("Google didn’t sign you in");
+  expect(location.search).toBe("");
+  expect(deskIfOpen()).toBeNull();
+  expect(serverInUse().count("items")).toBe(before);
+});
+
+test("words in the address that askvault doesn't know are never shown", async () => {
+  serverInUse().me = { ...serverInUse().me, person: null };
+  history.replaceState(null, "", "/?problem=Call%20this%20number");
+  show();
+  await until(() => control("Continue with Google"));
+  expect(page()).not.toContain("Call this number");
+});
+
+test("a server that isn't there is said, and can be tried again", async () => {
+  serverInUse().offline = true;
+  show();
+  await until(() => $("[role=alert]"));
+  serverInUse().offline = false;
+  await press("Try again");
+  await until(() => page().includes("Welcome back"));
+});
+
+test("the folder is asked for read-only, and the next time it opens by itself", async () => {
+  await openByHand();
   expect(picker).toHaveBeenCalledWith(expect.objectContaining({ mode: "read" }));
-  expect(vi.mocked(createWorkspace).mock.calls[0][0].folder).toEqual({ kind: "handle", handle: folder });
-});
+  expect(calls()[0].folder).toEqual({ kind: "handle", handle: folder });
 
-test("a wrong passphrase opens nothing", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+  root.unmount();
+  await keepFolder("id of Fjord notes", folder); // createWorkspace does it, which is played here
+  expect((await lastFolder())?.handle).toBe(folder);
+  picker.mockClear();
   show();
-  await unlock("not it");
-  await until(() => $(".error"));
-  expect(createWorkspace).not.toHaveBeenCalled();
-});
-
-test("locking lets go of the vault, and so does changing it", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
-  show();
-  await unlock();
   await until(() => $(".app .starter"));
+  expect(picker).not.toHaveBeenCalled();
+});
 
+test("somebody new sets things up first, and the folders to leave out are known before a note is read", async () => {
+  serverInUse().put("setting", "settings", DEFAULT_SETTINGS);
+  show();
+  await until(() => page().includes("Set up your askvault"));
+  await press(/^Choose (the|your|a) ?.*folder/);
+  const health = await until(() => $$("label").find((l) => l.textContent!.includes("Health")));
+  health!.querySelector("input")!.click();
+  await press("Leave out 1 folder");
+  expect(createWorkspace).not.toHaveBeenCalled();
+  await press("Skip for now"); // the passphrase
+  await press("Open askvault");
+  await until(() => $(".app .starter"));
+  expect(calls()[0]).toMatchObject({ folder: { kind: "handle" }, leftOut: ["Health"] });
+  await allSaved();
+  expect(serverInUse().data("setting", "settings").ready).toBe(true);
+});
+
+test("without notes the chats are there, and it always says that the model can't read any", async () => {
+  show();
+  await press(/^Go on without notes/);
+  await until(() => $(".app"));
+  expect(calls()[0].folder).toBeNull();
+  expect((await until(() => $(".standing"))).textContent).toContain("The model can’t read your notes here");
+});
+
+test("while the settings can't be loaded no folder is opened, and nothing looks as if nothing were left out", async () => {
+  const server = serverInUse();
+  await keepFolder("id of Fjord notes", folder);
+  server.put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true, excluded: { "id of Fjord notes": ["Health"] } });
+  const { items } = server.remote;
+  server.remote.items = async () => {
+    throw new Error("Made up: the database is asleep.");
+  };
+  show();
+  expect((await until(() => $("[role=alert]"))).textContent).toContain("asleep");
+  expect(page()).toContain("no notes were opened");
+  expect(createWorkspace).not.toHaveBeenCalled();
+
+  server.remote.items = items;
+  await press("Try again");
+  await until(() => $(".app .starter"));
+  const configured = opened[0].engine.named("configure").map((c) => (c.args[0] as { excluded: string[] }).excluded.join());
+  expect(configured.length).toBeGreaterThan(0);
+  expect(new Set(configured)).toEqual(new Set(["Health"]));
+});
+
+test("damaged settings open no folder either, and are left as they are", async () => {
+  const server = serverInUse();
+  await keepFolder("id of Fjord notes", folder);
+  server.damaged.add("setting/settings");
+  show();
+  await until(() => $("[role=alert]"));
+  expect(createWorkspace).not.toHaveBeenCalled();
+  expect(server.saves).toEqual([]);
+});
+
+test("other notes take the place of the ones that are open", async () => {
+  await openByHand();
   folder = named("Other notes");
   await press("Settings");
-  await press("Vault", await until(() => $(".settings-nav")));
-  await press("Change folder");
+  await press("Notes", await until(() => $(".settings-nav")));
+  await press("Open others");
+  opened[0].workspace.engine.setFolder = async () => {
+    const { OtherVault } = await import("@/lib/create-workspace");
+    throw new OtherVault("made up");
+  };
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
   await until(() => opened.length === 2 && $(".app .starter"));
   expect(opened[0].engine.named("close")).toHaveLength(1);
   expect(opened[1].workspace.vaultId).toBe("id of Other notes");
-
-  await press("Lock");
-  await until(() => control("Unlock") ?? $("input[autocomplete=current-password]"));
-  await until(() => opened[1].engine.named("close").length === 1);
-  expect($(".app")).toBeNull();
 });
 
-test("removing the key closes the vault and keeps nothing to unlock", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
-  show();
-  await unlock();
-  await until(() => $(".app .starter"));
-  await press("Settings");
-  await press("Reset", await until(() => $(".settings-nav")));
-  await press("Remove key");
-  expect(loadKeyBlob()).not.toBeNull();
-  await press("Yes, remove it");
-  await until(() => $("input[autocomplete=new-password]"));
-  expect(loadKeyBlob()).toBeNull();
-  await until(() => opened[0].engine.named("close").length === 1);
+test("signing out saves what is left, lets go of the notes, and leaves", async () => {
+  await openByHand();
+  const asked: string[] = [];
+  const rest = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("sign-out")) return rest(url, init);
+    asked.push(url);
+    return Response.json({ success: true });
+  });
+  leaveOut("another vault", ["Work"]);
+  await press("Account");
+  await press("Sign out", await until(() => $(".settings-body")));
+  await until(() => vi.mocked(go.to).mock.calls.length);
+  expect(asked).toHaveLength(1);
+  expect(serverInUse().data("setting", "settings").excluded["another vault"]).toEqual(["Work"]);
+  expect(opened[0].engine.named("close")).toHaveLength(1);
 });
 
-test("removing everything in another tab closes the vault here", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
-  show();
-  await unlock();
-  await until(() => $(".app .starter"));
-  localStorage.clear(); // what the other tab does
-  window.dispatchEvent(new StorageEvent("storage", { key: "askvault.keyBlob" }));
-  await until(() => $("input[autocomplete=new-password]"));
-  await until(() => opened[0].engine.named("close").length === 1);
+test("leaving the page saves what isn't saved yet", async () => {
+  await openByHand();
+  await allSaved();
+  serverInUse().slow = 30;
+  leaveOut("another vault", ["Work"]);
+  root.unmount();
+  await until(() => serverInUse().data("setting", "settings")?.excluded["another vault"]);
+  root = createRoot(document.createElement("div"));
 });
 
-test("a vault that can't be opened is explained, and can be chosen again", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+test("notes that can't be opened are explained, and can be chosen again", async () => {
   vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
   show();
-  await unlock();
-  expect((await until(() => $(".error"))).textContent).toContain("The search engine stopped working.");
-  await press("Choose vault folder");
+  await press(/^Choose (the|your|a) ?.*folder/);
+  expect((await until(() => $("[role=alert]"))).textContent).toContain("The search engine stopped working.");
+  await press(/^Choose (the|your|a) ?.*folder/);
   await until(() => $(".app .starter"));
 });
 
 test("a model chosen in another tab is used here too", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
-  show();
-  await unlock();
-  await until(() => $(".app .starter"));
-  saveModel("maker/steady"); // what the other tab writes
-  window.dispatchEvent(new StorageEvent("storage", { key: "askvault.model" }));
+  await openByHand();
+  await comesFromElsewhere("setting", "model", "maker/steady");
   await until(() => $(".topbar .switcher-label")?.textContent === "Steady");
 });
 
-test("if the whole window can't be drawn, the vault stays open for another try", async () => {
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
+test("if the whole window can't be drawn, the notes stay open for another try", async () => {
   let broken = true;
   vi.mocked(createWorkspace).mockImplementation(async (opts) => {
     const fake = openFake(opts);
@@ -150,10 +240,25 @@ test("if the whole window can't be drawn, the vault stays open for another try",
     return fake.workspace;
   });
   show();
-  await unlock();
+  await press(/^Choose (the|your|a) ?.*folder/);
   await until(() => $(".error-page"));
   broken = false;
   await press("Try again");
   await until(() => $(".app .starter"));
   expect(opened).toHaveLength(1);
+  expect(getSettings().ready).toBe(true);
+});
+
+test("signed out while working: it says so, and nothing that was done gets lost", async () => {
+  await openByHand();
+  await allSaved();
+  const server = serverInUse();
+  server.problem = "signed-out";
+  leaveOut("another vault", ["Work"]);
+  await until(() => page().includes("You’re signed out."));
+  expect(page()).toContain("keep it open");
+  server.problem = null;
+  document.dispatchEvent(new Event("visibilitychange")); // back from signing in, in another tab
+  await until(() => server.data("setting", "settings")?.excluded["another vault"]);
+  await until(() => !page().includes("You’re signed out."));
 });

@@ -7,7 +7,6 @@ import { keyOf } from "@/lib/attach/links";
 import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
 import { getChat, newChatId, setChatEffort, setChatMemory, setChatModel, type StoredChat } from "@/lib/chats";
-import type { Secrets } from "@/lib/secrets";
 import type { EffortChoice } from "@/lib/effort";
 import { chatFor, onlyIn, reportsIn } from "@/lib/thorough";
 import { embedBatch } from "@/lib/engine/embed";
@@ -19,9 +18,11 @@ import { engineConfig, getSettings, saveSettings, useSettings } from "@/lib/sett
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useCatalog } from "@/lib/use-catalog";
+import { CopyContext, useCopy } from "@/lib/use-copy";
 import { useLayout, useLimits, useMedia } from "@/lib/use-layout";
 import { useLibrary } from "@/lib/use-library";
 import { MemoryContext, useMemory } from "@/lib/use-memory";
+import { useNaming } from "@/lib/use-naming";
 import { useReportNews } from "@/lib/use-report-news";
 import { useSessions } from "@/lib/use-sessions";
 import { ThoroughContext } from "@/lib/use-thorough";
@@ -43,8 +44,10 @@ import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
 import { LeftOutNotice } from "./LeftOutNotice";
 import { LiveRegion } from "./LiveRegion";
+import { NotesNotice } from "./NotesNotice";
 import { NotSentNotice } from "./NotSentNotice";
 import { ReportNotice } from "./ReportNotice";
+import { SaveNotice } from "./SaveNotice";
 import { SidePanel, type PanelTab } from "./SidePanel";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -58,20 +61,18 @@ function useIds(infos: Record<string, ChatInfo>, is: (info: ChatInfo) => boolean
 export interface ShellProps {
   workspace: Workspace;
   vaultLabel: string;
-  secrets: Secrets;
-  onSecrets: (s: Secrets) => void;
   pref: string;
   onPref: (model: string) => void;
-  onLock: () => void;
-  /** Asks Chrome for the folder again, if it has withdrawn permission. */
+  /** Asks the browser for the folder again, if it has withdrawn permission. */
   onAllow: () => Promise<boolean>;
-  onChangeVault: () => Promise<void>;
-  onRemoveKey: () => void;
-  onRemoveAll: () => Promise<void>;
+  /** Asks which notes to open. */
+  onOpenNotes: () => void;
+  /** Settings to show right away. */
+  openAt?: SettingsSection | null;
 }
 
 export function Shell(props: ShellProps) {
-  const { workspace, vaultLabel, secrets, pref, onPref } = props;
+  const { workspace, vaultLabel, pref, onPref, onOpenNotes } = props;
   useCatalog(); // the model in use can change while the app is open
   const vault = useVaultView(workspace, vaultLabel);
   const { notes, status, sync } = vault;
@@ -99,10 +100,10 @@ export function Shell(props: ShellProps) {
   const model = resolveModel(chatPref);
   const info = infos[active] ?? emptyInfo(model);
   const library = useLibrary(workspace, (chat, said) => {
-    const shown = infos[chat.id];
-    if (!shown) return;
+    if (!sessions.some((s) => s.id === chat.id)) return;
+    const shown = infos[chat.id]; // missing for a moment when it was just opened
     const last = chat.messages.at(-1);
-    if (said && !(last && shown.ids.includes(last.id)) && !shown.busy && shown.sending !== "reading") load(chat);
+    if (said && !(last && shown?.ids.includes(last.id)) && !shown?.busy && shown?.sending !== "reading") load(chat);
     else follow(chat); // with the readings that were started elsewhere, which must not be started here again
   });
   /** Draws an open chat anew from what is stored. */
@@ -133,12 +134,14 @@ export function Shell(props: ShellProps) {
   // ---- the memory
   const held = useMemory();
   const { memory } = held;
-  const { learn } = useSettings().memory;
+  const { memory: { learn }, helps } = useSettings();
   const [mine, setMine] = useState<ReadonlySet<string>>(new Set()); // answered in this tab
   useEffect(() => {
     if (busy.size) setMine((all) => ([...busy].every((id) => all.has(id)) ? all : new Set([...all, ...busy])));
   }, [busy]);
   const learning = useLearning({ memory, on: learn, chats, mine, active, busy, teacher: teacherFor });
+  useNaming({ on: helps.name, chats, mine, busy, onNamed: onSaved });
+  const copyState = useCopy(workspace, vault);
   const meaning = useMemo(() => new Meaning(embedBatch, () => engineConfig(getSettings(), workspace.vaultId).embedding), [workspace.vaultId]);
   const remembering = useMemo(() => ({ ...held, learning, meaning }), [held, learning, meaning]);
   const [entry, setEntry] = useState<string | null>(null);
@@ -157,7 +160,7 @@ export function Shell(props: ShellProps) {
   /** A report over the whole window. The sidebar can still be called up. */
   const [asWide, setAsWide] = useState<{ report: string; sidebar: boolean } | null>(null);
   const wideReport = !memoryOpen && asWide && info.reports.includes(asWide.report) && reports?.some((r) => r.id === asWide.report && r.markdown) ? asWide : null;
-  const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [settings, setSettings] = useState<SettingsSection | null>(props.openAt ?? null);
   const [overlay, setOverlay] = useState<"menu" | "about" | null>(null);
   const agentConfig = useAgentConfig();
   const extra = useMemo(() => buildExtraInstructions(agentConfig), [agentConfig]);
@@ -281,12 +284,16 @@ export function Shell(props: ShellProps) {
       toggleTag: (tag) =>
         setFilters((f) => cleanFilters({ ...f, tags: f.tags?.includes(tag) ? f.tags.filter((t) => t !== tag) : [...(f.tags ?? []), tag] })),
       openSettings: setSettings,
+      openNotes: () => {
+        setSettings(null);
+        onOpenNotes();
+      },
       openAbout: () => {
         setSettings(null);
         setOverlay("about");
       },
     };
-  }, [chats, reports, infos, made, open, startNew, setFilters, active, unused, reading, drafts, showPanel]);
+  }, [chats, reports, infos, made, open, startNew, setFilters, active, unused, reading, drafts, showPanel, onOpenNotes]);
 
   const unsaved = useRef<(() => boolean) | null>(null); // in Settings, which the menu could close
   useEffect(() => {
@@ -337,7 +344,9 @@ export function Shell(props: ShellProps) {
     { label: "Show sources", icon: "stack", hint: "Notes behind the answer", run: showSources },
     { label: "Export or import chats and reports", icon: "download", run: () => setSettings("storage") },
     { label: "About askvault", icon: "info", run: actions.openAbout },
-    { label: "Lock", icon: "lock", run: props.onLock },
+    { label: "Open other notes", icon: "folder", hint: "A folder, a saved copy, or none", run: actions.openNotes },
+    ...(held.safe?.state.is === "open" ? [{ label: "Lock the memory", icon: "lock", hint: "Until you type your passphrase again", run: () => void held.safe?.close() } as Command] : []),
+    { label: "Account and signing out", icon: "user", run: () => setSettings("account") },
   ];
 
   const sidebar = <Sidebar library={shownLibrary} activeChat={active} activeReports={info.reports} busy={busy} filters={filters} entry={memoryOpen ? entry : null} />;
@@ -353,6 +362,7 @@ export function Shell(props: ShellProps) {
   return (
     <WorkspaceContext.Provider value={workspace}>
       <MemoryContext.Provider value={remembering}>
+      <CopyContext.Provider value={copyState}>
       <VaultContext.Provider value={vault}>
         <NoteIndexContext.Provider value={noteIndex}>
           <ActionsContext.Provider value={actions}>
@@ -392,7 +402,6 @@ export function Shell(props: ShellProps) {
                 panelOpen={panelShown}
                 onPanel={() => (panelShown ? closePanel() : wideReport ? showPanel() : wide ? changeLayout({ panelOpen: true }) : setDrawer("panel"))}
                 onMenu={() => setOverlay("menu")}
-                onLock={props.onLock}
               />
               <div className="columns">
                 {wide && sidebarOpen && (
@@ -458,7 +467,9 @@ export function Shell(props: ShellProps) {
                               />
                             )}
                             <LeftOutNotice />
-                            <EngineNotice onAllow={props.onAllow} onChangeVault={props.onChangeVault} />
+                            <EngineNotice onAllow={props.onAllow} />
+                            <SaveNotice />
+                            <NotesNotice onOpenNotes={actions.openNotes} />
                           </>
                         }
                         onSaved={onSaved}
@@ -499,20 +510,13 @@ export function Shell(props: ShellProps) {
                   section={settings}
                   unsaved={unsaved}
                   onClose={() => setSettings(null)}
-                  secrets={secrets}
-                  onSecrets={(next) => {
-                    props.onSecrets(next);
-                    sync(); // what a rejected key had stopped goes on
-                  }}
+                  onKey={sync}
                   modelPref={pref}
                   chatPref={chatPref}
                   onModel={onPref}
                   onAllow={props.onAllow}
-                  onChangeVault={props.onChangeVault}
                   usage={info.usage}
                   onSaved={() => saved()}
-                  onRemoveKey={props.onRemoveKey}
-                  onRemoveAll={props.onRemoveAll}
                 />
               )}
             </div>
@@ -521,6 +525,7 @@ export function Shell(props: ShellProps) {
           </ActionsContext.Provider>
         </NoteIndexContext.Provider>
       </VaultContext.Provider>
+      </CopyContext.Provider>
       </MemoryContext.Provider>
     </WorkspaceContext.Provider>
   );
