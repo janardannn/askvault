@@ -107,6 +107,8 @@ For search:
 
 ### 5. Your notes
 
+> **On hold, 29 December 2026.** The owner is deciding whether notes are copied to the database at all, or stay in the browser. Nothing in parts 5 to 8 that depends on it is built until then.
+
 - Two ways to pick up notes, behind one interface, and both only read:
   - **Chrome and Edge** keep a link to the folder. When askvault opens and when you return to the tab, changed notes are sent by themselves.
   - **Firefox, Zen and Safari** can't keep such a link. There you choose the folder with the ordinary folder upload, or drop it on the window, and choose it again when you want changes picked up. A button says when that last happened. Chrome's way isn't available there, and no website can change that.
