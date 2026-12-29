@@ -38,6 +38,9 @@ async function packed(body: string): Promise<{ body: BodyInit; headers: Record<s
   return { body: small, headers: { [PACKED]: "gzip" } };
 }
 
+const problemIn = (said: Partial<Problem> | null, status: number) =>
+  new ServerProblem(said?.code ?? "failed", said?.message ?? `The askvault server answered with an error (${status}).`, status);
+
 /** One of askvault's own addresses. Answers only when all went well, or with one of the `also` statuses. */
 export async function call(path: string, init: { method?: string; json?: unknown; body?: BodyInit; signal?: AbortSignal } = {}, also: number[] = []): Promise<Response> {
   const { json, body, ...rest } = init;
@@ -48,8 +51,23 @@ export async function call(path: string, init: { method?: string; json?: unknown
     throw new ServerProblem("offline", OFFLINE);
   });
   if (response.ok || also.includes(response.status)) return response;
-  const problem = (await response.json().catch(() => null)) as Partial<Problem> | null;
-  throw new ServerProblem(problem?.code ?? "failed", problem?.message ?? `The askvault server answered with an error (${response.status}).`, response.status);
+  throw problemIn(await response.json().catch(() => null), response.status);
+}
+
+/** What was sent between the two isn't what the server said: it was cut off, or something in between answered. */
+const garbled = () => new ServerProblem("offline", "The answer of the askvault server didn't arrive whole. Check your connection.");
+
+const jsonOf = (response: Response) =>
+  response.json().catch(() => {
+    throw garbled();
+  });
+
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    throw garbled();
+  }
 }
 
 /** Reads an answer that has one JSON value on each line. */
@@ -62,7 +80,7 @@ export async function eachLine(response: Response, use: (value: unknown) => void
     });
     const lines = (rest + (value ?? "")).split("\n");
     rest = done ? "" : lines.pop()!;
-    for (const line of lines) if (line) use(JSON.parse(line));
+    for (const line of lines) if (line) use(parsed(line));
     if (done) return;
   }
 }
@@ -70,7 +88,7 @@ export async function eachLine(response: Response, use: (value: unknown) => void
 const kindsIn = (kinds: ItemKind[]) => `/api/items?kinds=${kinds.join()}`;
 
 export const remote: Remote = {
-  me: async () => (await call("/api/me")).json(),
+  me: async () => jsonOf(await call("/api/me")),
 
   async items(kinds, onList, onItem) {
     let listed: ItemList | null = null;
@@ -86,7 +104,7 @@ export const remote: Remote = {
     if (expected === undefined || came < expected) throw new ServerProblem("offline", "Your chats didn't load completely.");
   },
 
-  versions: async (kinds) => (await call(`${kindsIn(kinds)}&only=versions`)).json(),
+  versions: async (kinds) => jsonOf(await call(`${kindsIn(kinds)}&only=versions`)),
 
   async read(items) {
     const found: Item[] = [];
@@ -96,16 +114,20 @@ export const remote: Remote = {
 
   async save(save) {
     const response = await call("/api/items", { method: "PUT", json: save }, [409]);
-    return response.status === 409 ? { clash: await response.json() } : { saved: await response.json() };
+    const said = await jsonOf(response);
+    if (response.status !== 409) return { saved: said };
+    // "no-database" may come with the same status
+    if ("code" in said) throw problemIn(said, response.status);
+    return { clash: said };
   },
 };
 
 /** `fetch` for everything that goes on to OpenRouter. The answer comes back as OpenRouter gave it, whatever its status. */
 export const askOpenRouter: typeof fetch = async (input, init = {}) => {
-  if (typeof init.body !== "string") return fetch(input, init);
-  const sent = await packed(init.body);
-  const headers = new Headers(init.headers);
+  const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.delete("authorization"); // the server has the key
+  if (typeof init.body !== "string") return fetch(input, { ...init, headers });
+  const sent = await packed(init.body);
   for (const [name, value] of Object.entries(sent.headers)) headers.set(name, value);
   return fetch(input, { ...init, body: sent.body, headers });
 };
