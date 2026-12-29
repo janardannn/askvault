@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { disconnectDatabase } from "@/lib/account";
+import { desk } from "@/lib/desk";
 import { useAccount } from "@/lib/use-account";
 import { ConnectDatabase, KIND_NAMES } from "../gate/ConnectDatabase";
 import { ConfirmButton } from "../ui/controls";
@@ -13,6 +14,17 @@ export function DatabaseSection({ children }: { children?: React.ReactNode }) {
   const [moving, setMoving] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const { database } = me;
+
+  async function disconnect() {
+    setResult(null);
+    try {
+      await desk().finish(); // afterwards there is nowhere to save it
+      await disconnectDatabase();
+      startAgain();
+    } catch (err) {
+      setResult(failure(err));
+    }
+  }
 
   return (
     <>
@@ -30,7 +42,7 @@ export function DatabaseSection({ children }: { children?: React.ReactNode }) {
       {moving && <ConnectDatabase me={me} moving onDone={startAgain} />}
       {children}
       <Row title="Disconnect it" hint="Everything stays in your database. askvault forgets its address, and asks for one when you go on. Connect the same one again to have it all back.">
-        <ConfirmButton confirm="Disconnect it?" onConfirm={() => void disconnectDatabase().then(startAgain, (err) => setResult(failure(err)))}>
+        <ConfirmButton confirm="Disconnect it?" onConfirm={() => void disconnect()}>
           Disconnect
         </ConfirmButton>
       </Row>
