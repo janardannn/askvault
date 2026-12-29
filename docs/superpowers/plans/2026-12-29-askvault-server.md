@@ -168,24 +168,13 @@ Better Auth: Google only, `prompt: "select_account"`, sessions of 7 days without
 
 ### Task B1: Remote and desk
 
-**Files:** `lib/remote.ts`, `lib/desk.ts`, `lib/use-stored.ts`, `lib/chats.ts`, `lib/reports.ts`, `lib/settings.ts`, `lib/prompts.ts`, `lib/agent-config.ts`, `lib/use-layout.ts`, `lib/catalog.ts`; delete `lib/db.ts`, `lib/storage/{database,folder,index,local,pick,places,seal,sync,turso,types}.ts`, `lib/crypto.ts`, `lib/secrets.ts`; tests `desk.test.ts`, `fake-server.ts`, and the ones that used IndexedDB or localStorage.
+**Files:** `lib/desk.ts`, `lib/use-stored.ts`, `lib/chats.ts`, `lib/reports.ts`, `lib/settings.ts`, `lib/prompts.ts`, `lib/agent-config.ts`, `lib/use-layout.ts`, `lib/catalog.ts`, `lib/use-library.ts`, `lib/analysis/{index,run,lock}.ts` (`lib/remote.ts` is written); delete `lib/db.ts`, `lib/storage/{database,folder,index,local,pick,places,seal,sync,turso,types}.ts`, `lib/crypto.ts`, `lib/secrets.ts`; tests `desk.test.ts`, `fake-server.ts`, and the ones that used IndexedDB or localStorage.
 
 **Consumes:** `lib/api.ts` only. `tests/fake-server.ts` is a small server in memory with the same answers.
 
 **Produces:**
 ```ts
-// remote.ts
-export class ServerProblem extends Error { code: Problem["code"]; status: number }
-export interface Remote {
-  me(): Promise<Me>;
-  items(kinds: ItemKind[], onList: (l: ItemList) => void, onItem: (i: Item) => void): Promise<void>;
-  versions(kinds: ItemKind[]): Promise<ItemList>;
-  read(items: { kind: ItemKind; id: string }[]): Promise<Item[]>;
-  save(s: ItemSave): Promise<{ saved: ItemVersion } | { clash: ItemClash }>;
-}
-export const remote: Remote;
-/** For everything that used to go to openrouter.ai. Packs bodies above 100 KB. */
-export const askOpenRouter: typeof fetch;
+// remote.ts is there already: Remote, remote, ServerProblem, call, eachLine, askOpenRouter
 // desk.ts
 export type Next<T> = (now: T | undefined, gone: { at: number } | undefined) => T | null;
 export class Desk {
@@ -211,7 +200,9 @@ export function desk(): Desk;                  // throws when none is open
 
 `stored(key, parse)` keeps its interface and lives in the item `setting/<key>`; before the desk is open `get` gives `empty` and `set` throws. On a clash, both changes are kept field by field, one level into records, and lists of left-out folders are joined. `kept(key, parse)` is the old localStorage one, for `use-layout.ts` alone. The chosen model becomes `stored("model", …)`, and the state of "Best free" `stored("best-free", …)`. The list of models is no longer saved.
 
-- [ ] Tests: the five in the review focus that belong here (1, 2, 3 and 5), `change` on something that isn't loaded yet, a clash with a deletion, two changes during one save, `list` while items still come, a damaged item is left out of the list, counted and never saved over, `refresh` brings changes and deletions.
+A reading saves a sign of life every 30 seconds. One that is "running", isn't locked in this browser, and was saved less than 90 seconds ago by the server's clock is being worked on elsewhere; an older one is paused. `run.ts` saves with `sure`, and stops with a sentence when that fails.
+
+- [ ] Tests (`analysis-elsewhere.test.ts` for the readings): the five in the review focus that belong here (1, 2, 3 and 5), `change` on something that isn't loaded yet, a clash with a deletion, two changes during one save, `list` while items still come, a damaged item is left out of the list, counted and never saved over, `refresh` brings changes and deletions.
 - [ ] `lib/storage/records.ts` moves to `lib/records.ts` and loses what only syncing needed. `lib/chats.ts` and `lib/reports.ts` keep their exported functions.
 - [ ] Commit.
 
@@ -239,7 +230,7 @@ Covers: `search_notes`, `find_exact`, `read_note`, and the old `search_vault`; a
 
 ### Task B3: The engine in memory, the folder, and saved embeddings
 
-**Files:** `lib/engine/{core,worker,client,serve,protocol,vectors,embed,rerank}.ts`, `lib/engine/{shelf,none}.ts`, `lib/folder.ts`, `lib/folder-store.ts`, `lib/vaults.ts`, `lib/create-workspace.ts`, `lib/workspace.ts`, `lib/use-workspace.ts`, `lib/use-vault.ts`, `lib/use-library.ts`, `lib/web-search.ts`, `lib/agent.ts`, `lib/analysis/{ask,index,run,lock}.ts`, `app/lib/companies.ts`; delete `lib/engine/{host,opfs}.ts`, `lib/store.ts`; tests `shelf.test.ts`, `folder.test.ts`, `vaults.test.ts`, `analysis-elsewhere.test.ts`.
+**Files:** `lib/engine/{core,worker,client,serve,protocol,vectors,embed,rerank}.ts`, `lib/engine/{shelf,none}.ts`, `lib/folder.ts`, `lib/folder-store.ts`, `lib/vaults.ts`, `lib/create-workspace.ts`, `lib/workspace.ts`, `lib/use-workspace.ts`, `lib/use-vault.ts`, `lib/web-search.ts`, `lib/agent.ts`, `lib/analysis/ask.ts`, `app/lib/companies.ts`; delete `lib/engine/{host,opfs}.ts`, `lib/store.ts`; tests `shelf.test.ts`, `folder.test.ts`, `vaults.test.ts`.
 
 **Produces:**
 ```ts
@@ -262,8 +253,6 @@ setFolder(source: FolderSource): Promise<IndexStatus>;            // the folder 
 ```
 The index lives in `:memory:`. "blocked", `takeOver` and the tab lock go. Embeddings are loaded before any are paid for; if loading fails, none are made and the status says why. They are saved in packs of 500, at the latest 10 seconds after the first. `recognise`: the same name and at least 60 % of the sample is the same vault; another name with 90 % too; the same name with 5 to 60 %, or fewer than 20 notes, asks; everything else is new. While asking, everything that any vault leaves out is left out. All calls use `OPENROUTER` and `askOpenRouter`, and `apiKey` disappears from every interface.
 
-A reading saves a sign of life every 30 seconds. One that is "running", isn't locked in this browser, and was saved less than 90 seconds ago by the server's clock is being worked on elsewhere; an older one is paused. `run.ts` saves with `sure`, and stops with a sentence when that fails.
-
 - [ ] Tests for each sentence above, the existing engine tests unchanged apart from tabs, `asHandle` against `FakeFolder` (same index from both), and `none.ts` (every method answers, none throws but `readNote`).
 - [ ] Commit.
 
@@ -273,9 +262,9 @@ A reading saves a sign of life every 30 seconds. One that is "running", isn't lo
 
 ### Task C1: Getting in
 
-**Files:** `app/page.tsx`, `app/components/gate/{Gate,SignIn,ConnectDatabase,ConnectKey,ChooseFolder,SameVault,OldData}.tsx`, `app/components/shell/{Shell,NotSaved}.tsx`; tests `ui-gate.test.tsx`, `ui-root.test.tsx`.
+**Files:** `app/page.tsx`, `app/components/gate/{Gate,SignIn,SetUp,ConnectDatabase,ConnectKey,ChooseFolder,HowToAnswer,SameVault,OldData}.tsx`, `app/components/shell/{Shell,NotSaved}.tsx`; tests `ui-gate.test.tsx`, `ui-root.test.tsx`.
 
-Steps: loading, not set up (names the missing values), sign in, database, key, folder, which vault, open. Each step can be reached again from settings. Sign in: what the server can see in three short lines, "This isn't my own computer", a link to `/about#privacy`. Database: one field (`<textarea autocomplete="off">`, so Chrome never offers to save it), what will be added, yes. Key: Connect OpenRouter first, paste second. Folder: the button for this browser, a drop area, "Continue without notes". While askvault is open without notes, a line above the message box stays: "The model can't read your notes here. Open askvault in Chrome on the computer that has them." In a browser without `showDirectoryPicker`, beside the button: "Your browser may call this an upload. Nothing is uploaded, askvault only reads the folder here." `NotSaved` shows while something isn't saved, with Try again and Download, and `beforeunload` asks then. Signed out while open: a dialog over the open chat, with "Continue with Google" in a new tab, and saving goes on afterwards.
+Phases: loading, server not set up (names the missing values), sign in, "Set up your askvault", which vault, opening, open. The set-up page is one page with steps that open one after another and show when they are done: database, OpenRouter, notes with folders to leave out, how it should answer (model, effort, answer style, search by meaning). The first two are needed, the others have "Skip for now". Each step saves by itself, and a person who comes back starts at the first one that isn't done. Later visits skip the page. The same forms are used in settings. (The passphrase step comes with stage 5.) Sign in: what the server can see in three short lines, "This isn't my own computer", a link to `/about#privacy`. Database: one field (`<textarea autocomplete="off">`, so Chrome never offers to save it), what will be added, yes. Key: Connect OpenRouter first, paste second. Folder: the button for this browser, a drop area, "Continue without notes". While askvault is open without notes, a line above the message box stays: "The model can't read your notes here. Open askvault in Chrome on the computer that has them." In a browser without `showDirectoryPicker`, beside the button: "Your browser may call this an upload. Nothing is uploaded, askvault only reads the folder here." `NotSaved` shows while something isn't saved, with Try again and Download, and `beforeunload` asks then. Signed out while open: a dialog over the open chat, with "Continue with Google" in a new tab, and saving goes on afterwards.
 
 ### Task C2: Settings, phone, words
 

@@ -72,6 +72,14 @@ Status: approved by the owner on 29 December 2026. Rewritten the same day after 
 ### 2. Accounts
 
 - "Continue with Google", through Better Auth. Only name and email address. Google's own tokens aren't kept.
+- **After the first sign-in comes "Set up your askvault",** one page with a step for each thing, and a mark on those that are done:
+  1. Your database: address, what will be added, yes.
+  2. OpenRouter: connect, or paste a key.
+  3. Your notes: the folder, and folders to leave out.
+  4. Your passphrase, for the chunks and the memory (comes with stage 5).
+  5. How it should answer: model, thinking effort, answer style, search by meaning.
+- Only 1 and 2 are needed to start, the rest can be skipped. Everything is saved to the account or your database at once, so closing the page loses nothing, and all of it can be changed in Settings.
+- The passphrase is the only thing that is never saved. The page says that it can't be recovered.
 - A work or school account gets a notice: its administrator can close it, so a personal account is better.
 - Signed in for 7 days. With "This isn't my own computer", 12 hours, or until the browser closes. "Sign out everywhere" in settings.
 - `SIGN_UPS=closed` in the server's settings stops new accounts.
