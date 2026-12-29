@@ -128,6 +128,7 @@ const MODEL = /^[\w.-]+\/[\w.:-]+$/;
 const [HOUR, FIVE_MINUTES, MINUTE] = [3_600_000, 300_000, 60_000];
 const MOST_KEPT = 500;
 const MOST_LOOKUPS = 120; // a minute, for all visitors of this server together
+const FOR_THE_LIST = 20; // of these, or somebody who asks for made-up models could keep it from everyone
 
 type Kept = { body: string; status: number; until: number };
 const kept = new Map<string, Kept>();
@@ -155,7 +156,8 @@ async function look(env: Where, path: string, time: number): Promise<Response> {
 
 async function fetchList(env: Where, path: string, time: number): Promise<Kept> {
   if (Date.now() - lookups.since > MINUTE) lookups = { since: Date.now(), count: 0 };
-  if (++lookups.count > MOST_LOOKUPS) throw new Trouble("too-often", "askvault is very busy right now. Try again in a minute.");
+  if (lookups.count >= MOST_LOOKUPS - (path === LIST ? 0 : FOR_THE_LIST)) throw new Trouble("too-often", "askvault is very busy right now. Try again in a minute.");
+  lookups.count++;
   const response = await ask(env, path, { signal: AbortSignal.timeout(PATIENCE) }).catch((): never => {
     throw new Trouble("failed", AWAY, 502);
   });

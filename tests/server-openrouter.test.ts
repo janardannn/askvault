@@ -182,6 +182,12 @@ describe("lists of models", () => {
     expect(openRouter.asked.length).toBeLessThanOrEqual(120);
     expect((await list.GET(ask(null, "GET", "/api/models"))).status).toBe(200);
   });
+
+  test("strangers who ask for made-up models can't keep the list from anybody", async () => {
+    const statuses = await Promise.all(Array.from({ length: 200 }, async (_, i) => (await one.GET(ask(null, "GET", `/api/models/x/z${i}`))).status));
+    expect(statuses).toContain(429);
+    expect((await list.GET(ask(null, "GET", "/api/models"))).status).toBe(200);
+  });
 });
 
 describe("Connect OpenRouter", () => {
