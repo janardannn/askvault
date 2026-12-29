@@ -519,14 +519,22 @@ export class Desk {
   }
 
   /** Tries to save what is left, for at most 5 seconds. */
-  async close(): Promise<void> {
+  async finish(): Promise<void> {
     if (this.closed) return;
     this.retry();
     const isOver = () => !this.last.count || !!this.stopped || [...this.entries.values()].every((e) => !e.changes.length || e.refused);
     if (!isOver()) {
-      const over = new Promise<void>((done) => this.onUnsaved(() => isOver() && done()));
+      let forget = () => {};
+      const over = new Promise<void>((done) => (forget = this.onUnsaved(() => isOver() && done())));
       await Promise.race([over, this.wait(LAST_CHANCE)]);
+      forget();
     }
+  }
+
+  /** Saves what it can, and then nothing any more. */
+  async close(): Promise<void> {
+    if (this.closed) return;
+    await this.finish();
     this.closed = true;
     this.opts.channel?.close();
     for (const entry of this.entries.values()) this.failSure(entry, new Error(CLOSED));
