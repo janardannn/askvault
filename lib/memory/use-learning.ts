@@ -46,7 +46,8 @@ export function useLearning({
 
   useEffect(() => {
     if (!memory || !on || !chats || learning) return;
-    const ready = chats.filter((c) => (failed.get(c.id) ?? 0) < Date.now());
+    for (const [id, until] of failed) if (until <= Date.now()) failed.delete(id); // also for a chat that is gone
+    const ready = chats.filter((c) => !failed.has(c.id));
     const next = nextToLearn(ready, graph, { mine, active, busy });
     const wait = next ? next.wait : failed.size ? Math.min(...failed.values()) - Date.now() : null;
     if (wait === null) return;

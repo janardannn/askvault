@@ -3,6 +3,7 @@
 
 import "fake-indexeddb/auto";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { putChat, type StoredChat } from "@/lib/chats";
@@ -10,6 +11,7 @@ import { dropKept, keepOpen } from "@/lib/lock-store";
 import { makeLock } from "@/lib/lock";
 import { LockedItems } from "@/lib/locked-items";
 import { Memory } from "@/lib/memory/memory";
+import { useLearning } from "@/lib/memory/use-learning";
 import { putReport } from "@/lib/reports";
 import { getSettings, leaveOut, saveSettings } from "@/lib/settings";
 import { FakeRemote } from "./fake-remote";
@@ -423,4 +425,31 @@ test("the page for leaving out folders says what the memory keeps", async () => 
   await press("Settings");
   await press("Notes", await until(() => $(".settings-nav")));
   await until(() => $(".settings-body")?.textContent?.includes("What the memory learned from them stays, and is sent when it fits a question, until you delete it there."));
+});
+
+test("a chat that is gone by the time it would be learned from is passed over, without asking again and again", async () => {
+  const memory = await Memory.open(new FakeRemote(), (await makeLock("a fine passphrase", 100_000)).key, 0);
+  let chats = [quiet({ id: "gone", messages: [said("user", "q", "I sail."), said("assistant", "a", "Nice.")] })];
+  const [mine, busy] = [new Set<string>(), new Set<string>()];
+  const asked = vi.fn();
+  const teacher = () => ({ ask: asked, model: "m", signal: new AbortController().signal });
+  let drawn = 0;
+  function Learns() {
+    drawn++;
+    useLearning({ memory, on: true, chats, mine, active: null, busy, teacher });
+    return null;
+  }
+  const time = vi.spyOn(Date, "now");
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<Learns />));
+  await pause();
+  time.mockReturnValue(new Date().getTime() + 5 * 60_000); // its wait is over
+  chats = []; // and the list has heard of it by now
+  await act(async () => root.render(<Learns />));
+  const before = drawn;
+  await pause(500);
+  root.unmount();
+  time.mockRestore();
+  expect(asked).not.toHaveBeenCalled();
+  expect(drawn - before).toBeLessThan(5);
 });
