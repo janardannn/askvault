@@ -2,11 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { companyName } from "@/app/lib/companies";
-import { ago, anyOf, count, plural } from "@/app/lib/format";
+import { ago, anyOf, plural } from "@/app/lib/format";
 import { describeStatus } from "@/app/lib/status-text";
 import { excludedIn, leaveOut, meaningIsOn, useSettings } from "@/lib/settings";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
+import { FolderList } from "./FolderList";
 import { failure, ResultLine, Row, type Result } from "./parts";
 
 export function VaultSection({ onChangeVault }: { onChangeVault: () => Promise<void> }) {
@@ -82,7 +83,6 @@ function LeaveOut({ saved }: { saved: string[] }) {
   const { facets } = useVault();
   const settings = useSettings();
   const [picked, setPicked] = useState(saved);
-  const [query, setQuery] = useState("");
 
   // folders already left out aren't in the index, so add them back to the list
   const folders = useMemo(() => {
@@ -90,13 +90,6 @@ function LeaveOut({ saved }: { saved: string[] }) {
     for (const path of saved) if (!known.has(path)) known.set(path, null);
     return [...known].map(([path, notes]) => ({ path, notes })).sort((a, b) => a.path.localeCompare(b.path));
   }, [facets, saved]);
-  const q = query.trim().toLowerCase();
-  const shown = folders.filter((f) => f.path.toLowerCase().includes(q));
-
-  const above = (path: string) => picked.find((p) => path !== p && path.startsWith(`${p}/`));
-  const toggle = (path: string) =>
-    // a folder covers everything in it, so its subfolders needn't be listed too
-    setPicked((now) => (now.includes(path) ? now.filter((p) => p !== path) : [...now.filter((p) => !p.startsWith(`${path}/`)), path]));
 
   const changed = JSON.stringify([...picked].sort()) !== JSON.stringify([...saved].sort());
   const added = saved.some((p) => !picked.includes(p));
@@ -110,25 +103,7 @@ function LeaveOut({ saved }: { saved: string[] }) {
       {folders.length === 0 ? (
         <span className="muted">This vault has no folders.</span>
       ) : (
-        <>
-          {folders.length > 10 && (
-            <input type="search" className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Find in ${count(folders.length)} folders`} aria-label="Find a folder" />
-          )}
-          <ul className="check-list">
-            {shown.map((f) => {
-              const parent = above(f.path);
-              return (
-                <li key={f.path} style={{ paddingLeft: q ? 0 : (f.path.split("/").length - 1) * 18 }}>
-                  <label>
-                    <input type="checkbox" checked={picked.includes(f.path) || !!parent} disabled={!!parent} onChange={() => toggle(f.path)} />
-                    <span>{q ? f.path : f.path.split("/").pop()}</span>
-                    <span className="count">{f.notes === null ? "left out" : plural(f.notes, "note")}</span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <FolderList folders={folders} picked={picked} onPicked={setPicked} />
       )}
       {changed && (
         <div className="set-actions">
