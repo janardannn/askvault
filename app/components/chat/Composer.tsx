@@ -74,6 +74,8 @@ export function Composer({
   unsent,
   web: webBefore,
   onWeb,
+  remembers = null,
+  onRemembers,
   onUnsent,
   onSending,
   onSend,
@@ -106,6 +108,9 @@ export function Composer({
   web?: boolean;
   /** Gets the switch as it is, for questions that don't come from the box. */
   onWeb?: (on: boolean) => void;
+  /** Whether this chat uses the memory. Null while there is none to use. */
+  remembers?: boolean | null;
+  onRemembers?: (on: boolean) => void;
   onUnsent?: (now: Unsent | null) => void;
   onSending?: (now: Sending) => void;
   onSend: (question: Outgoing) => void;
@@ -543,6 +548,18 @@ export function Composer({
           >
             <Icon name="globe" size={15} />
             <span>Web</span>
+          </button>
+        )}
+        {remembers !== null && !thorough && (
+          <button
+            type="button"
+            className={`tool-btn ${remembers ? "on" : ""}`}
+            aria-pressed={remembers}
+            title={remembers ? "Keep your memory out of this chat, and learn nothing from it" : "Use your memory in this chat again"}
+            onClick={() => onRemembers?.(!remembers)}
+          >
+            <Icon name="memory" size={15} />
+            <span>Memory</span>
           </button>
         )}
         {!thorough && <FormatPicker value={format} onChange={(f) => change({ format: f })} />}

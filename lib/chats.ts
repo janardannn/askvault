@@ -200,6 +200,8 @@ export async function saveTurn(params: {
   pref?: string | null;
   /** The same for how long the model thinks. */
   effort?: EffortChoice | null;
+  /** Whether the memory is used in it. Missing leaves it as it is. */
+  memory?: boolean;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
   late?: boolean;
 }): Promise<UIMessage[]> {
@@ -229,6 +231,7 @@ export async function saveTurn(params: {
       pinned: existing?.pinned,
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
       effort: params.effort === undefined ? existing?.effort : (params.effort ?? undefined),
+      ...((params.memory ?? existing?.memory) === false && { memory: false as const }),
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
@@ -266,6 +269,15 @@ export async function setChatPinned(id: string, pinned: boolean): Promise<void> 
 /** Gives a chat its own model, or null to have it follow the one for all chats again. */
 export async function setChatModel(id: string, pref: string | null): Promise<void> {
   await change(id, (c) => (c && (c.pref ?? null) !== pref ? { ...c, pref: pref ?? undefined, choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) } : null));
+}
+
+/** Keeps the memory out of a chat, or lets it in again. */
+export async function setChatMemory(id: string, on: boolean): Promise<void> {
+  await change(id, (c) => {
+    if (!c || (c.memory !== false) === on) return null;
+    const { memory: _, ...rest } = c;
+    return { ...rest, ...(!on && { memory: false as const }), choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) };
+  });
 }
 
 /** Gives a chat its own thinking effort, or null to have it follow the one for all chats again. */

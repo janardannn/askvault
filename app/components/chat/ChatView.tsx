@@ -21,6 +21,7 @@ import { isWhole, onlyIn, reportsIn, thoroughIn, withReports } from "@/lib/thoro
 import { useActions, type Mode } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useChatSession, type ThoroughQuestion } from "@/lib/use-chat-session";
+import { useMemory } from "@/lib/use-memory";
 import { useThorough } from "@/lib/use-thorough";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -64,7 +65,7 @@ export const emptyInfo = (model: string): ChatInfo => ({
 /** What isn't sent yet in one chat, for as long as the tab is open. */
 export interface KeptDraft extends Unsent {
   /** Set for a chat without any question, with its own choices. No list has it. */
-  fresh?: { pref: string | null; effort: EffortChoice | null };
+  fresh?: { pref: string | null; effort: EffortChoice | null; memory: boolean };
 }
 
 export interface ChatViewProps {
@@ -81,6 +82,9 @@ export interface ChatViewProps {
   own: string | null;
   /** The same for how long the model thinks. */
   effort: EffortChoice | null;
+  /** Whether the memory is used in this chat. */
+  remembers: boolean;
+  onRemembers: (on: boolean) => void;
   onPref: (model: string) => void;
   extra: string;
   mode: Mode;
@@ -115,6 +119,8 @@ export function ChatView(props: ChatViewProps) {
   const session = useChatSession({ ...props, workspace, vaultLabel: vault.label });
   const { messages, events, model, busy } = session;
   const { space, reuse } = useSettings().chat;
+  const { memory } = useMemory();
+  const { use: uses } = useSettings().memory;
   const room = roomFor(cachedContextLength(model), space);
   const withReportsIn = (room: number) => reports && withReports(messages, (id) => reports.find((r) => r.id === id), { vaultId: workspace.vaultId, room });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -264,8 +270,8 @@ export function ChatView(props: ChatViewProps) {
   );
   const empty = messages.length === 0;
   const keepUnsent = useCallback(
-    (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort } }) }) : drafts.delete(id)),
-    [drafts, id, empty, own, effort],
+    (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort, memory: props.remembers } }) }) : drafts.delete(id)),
+    [drafts, id, empty, own, effort, props.remembers],
   );
   return (
     <div className="view chat-view" hidden={hidden}>
@@ -316,6 +322,8 @@ export function ChatView(props: ChatViewProps) {
           unsent={drafts.get(id)}
           web={empty ? undefined : (lastQuestion(messages)?.metadata as Partial<QuestionMeta> | undefined)?.web === true}
           onWeb={keepWeb}
+          remembers={memory && uses ? props.remembers : null}
+          onRemembers={props.onRemembers}
           onUnsent={keepUnsent}
           onSending={setSending}
           onSend={send}

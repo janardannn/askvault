@@ -6,16 +6,22 @@ import { buildNoteIndex } from "@/app/lib/note-index";
 import { keyOf } from "@/lib/attach/links";
 import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
-import { getChat, newChatId, setChatEffort, setChatModel, type StoredChat } from "@/lib/chats";
+import { getChat, newChatId, setChatEffort, setChatMemory, setChatModel, type StoredChat } from "@/lib/chats";
 import type { Secrets } from "@/lib/secrets";
 import type { EffortChoice } from "@/lib/effort";
 import { chatFor, onlyIn, reportsIn } from "@/lib/thorough";
-import { saveSettings, useSettings } from "@/lib/settings";
+import { embedBatch } from "@/lib/engine/embed";
+import { hasNotes } from "@/lib/engine/none";
+import { Meaning } from "@/lib/memory/meaning";
+import { teacherFor } from "@/lib/memory/teacher";
+import { useLearning } from "@/lib/memory/use-learning";
+import { engineConfig, getSettings, saveSettings, useSettings } from "@/lib/settings";
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useCatalog } from "@/lib/use-catalog";
 import { useLayout, useLimits, useMedia } from "@/lib/use-layout";
 import { useLibrary } from "@/lib/use-library";
+import { MemoryContext, useMemory } from "@/lib/use-memory";
 import { useReportNews } from "@/lib/use-report-news";
 import { useSessions } from "@/lib/use-sessions";
 import { ThoroughContext } from "@/lib/use-thorough";
@@ -27,6 +33,7 @@ import { ChatView, emptyInfo, type ChatInfo, type KeptDraft } from "../chat/Chat
 import type { Draft } from "../chat/Composer";
 import { NoteIndexContext } from "../chat/NoteLinks";
 import { ConstellationField } from "../ConstellationField";
+import { MemoryView } from "../memory/MemoryView";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { Dialog } from "../ui/Dialog";
 import { Broken, ErrorBoundary } from "../ui/ErrorBoundary";
@@ -83,7 +90,7 @@ export function Shell(props: ShellProps) {
     [],
   );
   const busy = useIds(infos, (i) => i.busy);
-  const { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort } = useSessions(useIds(infos, (i) => i.busy || i.sending !== null));
+  const { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort, setMemory } = useSessions(useIds(infos, (i) => i.busy || i.sending !== null));
   const drafts = useRef(new Map<string, KeptDraft>()).current;
   const made = useRef(new Map<string, string>()).current; // the chats made for reports without one
   const { filters, pref: own, effort: ownEffort } = sessions.find((s) => s.id === active)!;
@@ -118,6 +125,25 @@ export function Shell(props: ShellProps) {
     void setChatEffort(active, next).then(() => saved());
   };
 
+  const keepMemory = (on: boolean) => {
+    setMemory(on);
+    void setChatMemory(active, on).then(() => saved());
+  };
+
+  // ---- the memory
+  const held = useMemory();
+  const { memory } = held;
+  const { learn } = useSettings().memory;
+  const [mine, setMine] = useState<ReadonlySet<string>>(new Set()); // answered in this tab
+  useEffect(() => {
+    if (busy.size) setMine((all) => ([...busy].every((id) => all.has(id)) ? all : new Set([...all, ...busy])));
+  }, [busy]);
+  const learning = useLearning({ memory, on: learn, chats, mine, active, busy, teacher: teacherFor });
+  const meaning = useMemo(() => new Meaning(embedBatch, () => engineConfig(getSettings(), workspace.vaultId).embedding), [workspace.vaultId]);
+  const remembering = useMemo(() => ({ ...held, learning, meaning }), [held, learning, meaning]);
+  const [entry, setEntry] = useState<string | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+
   // ---- what is shown
   const [mode, setMode] = useState<Mode>("ask");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -130,7 +156,7 @@ export function Shell(props: ShellProps) {
   const [goTo, setGoTo] = useState<{ key: number; report: string } | null>(null);
   /** A report over the whole window. The sidebar can still be called up. */
   const [asWide, setAsWide] = useState<{ report: string; sidebar: boolean } | null>(null);
-  const wideReport = asWide && info.reports.includes(asWide.report) && reports?.some((r) => r.id === asWide.report && r.markdown) ? asWide : null;
+  const wideReport = !memoryOpen && asWide && info.reports.includes(asWide.report) && reports?.some((r) => r.id === asWide.report && r.markdown) ? asWide : null;
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [overlay, setOverlay] = useState<"menu" | "about" | null>(null);
   const agentConfig = useAgentConfig();
@@ -162,6 +188,7 @@ export function Shell(props: ShellProps) {
   const unused = infos[active]?.started === false && !reading.has(active); // a chat that can't be shown says nothing about itself
   const actions = useMemo<Actions>(() => {
     const show = () => {
+      setMemoryOpen(false);
       setAsWide(null);
       setDrawer(null);
       setGoTo(null); // or a chat that is opened again would go back to that report
@@ -207,6 +234,7 @@ export function Shell(props: ShellProps) {
         setGoTo({ key: Date.now(), report: id });
       },
       readWide: (report) => {
+        setMemoryOpen(false);
         setAsWide(report ? { report, sidebar: false } : null);
         setAsked(false);
         setDrawer(null);
@@ -223,6 +251,14 @@ export function Shell(props: ShellProps) {
         setTab("note");
         showPanel();
         announce(`${target.path} is open in the side panel`);
+      },
+      openMemory: (id) => {
+        setEntry(id ?? null);
+        setMemoryOpen(true);
+        setSettings(null);
+        setDrawer(null);
+        setAsked(false);
+        announce("Your memory is open");
       },
       draft: (text, opts) => {
         setMode(opts?.mode ?? "ask");
@@ -275,10 +311,11 @@ export function Shell(props: ShellProps) {
         for (const r of onlyIn(id, has, chats)) void analysis.pause(r).catch(() => {}); // also one that is only about to go on
         drafts.delete(id);
         drop(id);
+        memory?.forgetChats([id]);
         return removeChat(id);
       },
     }),
-    [library, infos, chats, analysis, drafts, drop, removeChat],
+    [library, infos, chats, analysis, drafts, drop, removeChat, memory],
   );
   const [inView, setInView] = useState<readonly string[]>([]);
   const onScreen = useCallback((report: string, is: boolean) => setInView((all) => (all.includes(report) === is ? all : is ? [...all, report] : all.filter((id) => id !== report))), []);
@@ -296,13 +333,14 @@ export function Shell(props: ShellProps) {
     { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters(() => ({})) },
     { label: "Check for changed notes", icon: "retry", run: sync },
     ...(wide && !wideReport ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
+    { label: "Open memory", icon: "memory", hint: "What askvault remembers about you, as a graph", run: () => actions.openMemory() },
     { label: "Show sources", icon: "stack", hint: "Notes behind the answer", run: showSources },
     { label: "Export or import chats and reports", icon: "download", run: () => setSettings("storage") },
     { label: "About askvault", icon: "info", run: actions.openAbout },
     { label: "Lock", icon: "lock", run: props.onLock },
   ];
 
-  const sidebar = <Sidebar library={shownLibrary} activeChat={active} activeReports={info.reports} busy={busy} filters={filters} />;
+  const sidebar = <Sidebar library={shownLibrary} activeChat={active} activeReports={info.reports} busy={busy} filters={filters} entry={memoryOpen ? entry : null} />;
   const panel = <SidePanel tab={tab} onTab={setTab} choosing={choosing !== null} onSlot={setSlot} sources={info.sources} busy={info.busy} note={note} onClose={closePanel} />;
   /** The stored copy has everything the damaged view had, so trying again never starts from less. */
   const retryChat = async (id: string, retry: () => void) => {
@@ -314,6 +352,7 @@ export function Shell(props: ShellProps) {
 
   return (
     <WorkspaceContext.Provider value={workspace}>
+      <MemoryContext.Provider value={remembering}>
       <VaultContext.Provider value={vault}>
         <NoteIndexContext.Provider value={noteIndex}>
           <ActionsContext.Provider value={actions}>
@@ -365,6 +404,13 @@ export function Shell(props: ShellProps) {
                   </>
                 )}
                 <main className="centre">
+                  {memoryOpen && (
+                    <ErrorBoundary fallback={(error, retry) => <Broken what="memory" error={error} onRetry={retry} />}>
+                      <div className="view">
+                        <MemoryView chosen={entry} onChoose={setEntry} onClose={() => setMemoryOpen(false)} onLearnNotes={hasNotes(workspace.engine) ? () => setSettings("memory") : null} />
+                      </div>
+                    </ErrorBoundary>
+                  )}
                   {sessions.map((s) => (
                     <ErrorBoundary
                       key={s.key}
@@ -376,7 +422,7 @@ export function Shell(props: ShellProps) {
                     >
                       <ChatView
                         id={s.id}
-                        hidden={s.id !== active}
+                        hidden={s.id !== active || memoryOpen}
                         initialMessages={s.messages}
                         initialEvents={s.events}
                         stored={s.stored}
@@ -384,6 +430,8 @@ export function Shell(props: ShellProps) {
                         pref={s.pref ?? pref}
                         own={s.pref}
                         effort={s.effort}
+                        remembers={s.memory}
+                        onRemembers={keepMemory}
                         onPref={s.pref === null ? onPref : chooseForChat}
                         extra={extra}
                         mode={mode}
@@ -473,6 +521,7 @@ export function Shell(props: ShellProps) {
           </ActionsContext.Provider>
         </NoteIndexContext.Provider>
       </VaultContext.Provider>
+      </MemoryContext.Provider>
     </WorkspaceContext.Provider>
   );
 }

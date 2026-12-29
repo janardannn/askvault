@@ -4,7 +4,7 @@ import { FormRefused, type Ask, type AskReply } from "../analysis/ask";
 import { withoutThinking } from "../analysis/findings";
 import { newNodeId, outline, type Graph, type Step } from "./graph";
 
-const OUTLINE = 24_000; // characters
+export const OUTLINE = 24_000; // characters
 const MOST_STEPS = 40;
 const LONGEST_ANSWER = 3_000; // tokens
 

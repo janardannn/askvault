@@ -9,7 +9,9 @@ import { Icon } from "../ui/Icon";
 import { AdvancedSection } from "./AdvancedSection";
 import { AssistantSection } from "./AssistantSection";
 import { KeySection } from "./KeySection";
+import { MemorySection } from "./MemorySection";
 import { ModelsSection } from "./ModelsSection";
+import { PassphraseSection } from "./PassphraseSection";
 import { PromptsSection } from "./PromptsSection";
 import { ResetSection } from "./ResetSection";
 import { SearchSection } from "./SearchSection";
@@ -72,6 +74,8 @@ export function SettingsPanel(props: SettingsProps) {
         {section === "search" && <SearchSection {...props} />}
         {section === "storage" && <StorageSection {...props} />}
         {section === "assistant" && <AssistantSection usage={props.usage} />}
+        {section === "memory" && <MemorySection chatPref={props.chatPref} />}
+        {section === "passphrase" && <PassphraseSection />}
         {section === "prompts" && (
           <UnsavedContext.Provider value={unsaved}>
             <PromptsSection />

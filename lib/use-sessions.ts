@@ -18,7 +18,9 @@ export interface Session {
   pref: string | null;
   /** The same for how long the model thinks. */
   effort: EffortChoice | null;
-  /** When one of the two was last chosen. */
+  /** Whether this chat uses the memory and is learned from. */
+  memory: boolean;
+  /** When one of the three was last chosen. */
   choseAt?: number;
   /** The chat was open already and is drawn anew, so the person can be busy somewhere else. */
   again?: boolean;
@@ -27,9 +29,9 @@ export interface Session {
 }
 
 /** A chat without a question yet, and what was chosen for its first one. */
-export type NewChat = Pick<Session, "id" | "filters" | "pref" | "effort">;
+export type NewChat = Pick<Session, "id" | "filters" | "pref" | "effort" | "memory">;
 
-const blank = (chat: NewChat = { id: newChatId(), filters: {}, pref: null, effort: null }): Session => ({ key: chat.id, messages: [], events: [], ...chat });
+const blank = (chat: NewChat = { id: newChatId(), filters: {}, pref: null, effort: null, memory: true }): Session => ({ key: chat.id, messages: [], events: [], ...chat });
 
 /** `filters` for a question that isn't sent yet. Otherwise the last one's count. */
 const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))): Session => ({
@@ -40,6 +42,7 @@ const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))
   filters,
   pref: chat.pref ?? null,
   effort: asChoice(chat.effort),
+  memory: chat.memory !== false,
   choseAt: chat.choseAt,
 });
 
@@ -102,7 +105,7 @@ export function useSessions(busy: ReadonlySet<string>) {
 
   /** Takes over what another device or tab can change without a new message: the model and effort of a chat, and readings that were started. */
   const follow = useCallback((chat: StoredChat) => {
-    const chosen = { pref: chat.pref ?? null, effort: asChoice(chat.effort), choseAt: chat.choseAt };
+    const chosen = { pref: chat.pref ?? null, effort: asChoice(chat.effort), memory: chat.memory !== false, choseAt: chat.choseAt };
     set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...x, stored: chat.messages, ...((chat.choseAt ?? 0) >= (x.choseAt ?? 0) && chosen) } : x)) }));
   }, []);
 
@@ -133,5 +136,10 @@ export function useSessions(busy: ReadonlySet<string>) {
     set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === s.active ? { ...x, effort, choseAt: Date.now() } : x)) }));
   }, []);
 
-  return { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort };
+  /** Whether the chat in front uses the memory and is learned from. */
+  const setMemory = useCallback((memory: boolean) => {
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === s.active ? { ...x, memory, choseAt: Date.now() } : x)) }));
+  }, []);
+
+  return { sessions, active, startNew, open, toFront, reload, follow, drop, setFilters, setPref, setEffort, setMemory };
 }

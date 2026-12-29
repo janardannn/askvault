@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { EMPTY, type Graph } from "./memory/graph";
+import type { Meaning } from "./memory/meaning";
 import type { Memory } from "./memory/memory";
 import type { Safe, SafeState } from "./safe";
 
@@ -13,8 +14,12 @@ export interface MemoryContextValue {
   problem: string | null;
   /** It is being learned from something right now. */
   learning: boolean;
+  /** Finds entries by meaning. Null outside the workspace. */
+  meaning: Meaning | null;
+  /** Set where a problem can be tried away. */
+  tryAgain?: () => void;
 }
-export const MemoryContext = createContext<MemoryContextValue>({ safe: null, memory: null, problem: null, learning: false });
+export const MemoryContext = createContext<MemoryContextValue>({ safe: null, memory: null, problem: null, learning: false, meaning: null });
 export const useMemory = () => useContext(MemoryContext);
 
 const nothing = () => () => {};

@@ -70,6 +70,11 @@ export class Memory {
     if (!ids.some((id) => id in this.graph.seen)) return;
     this.change((graph) => ({ ...graph, seen: Object.fromEntries(Object.entries(graph.seen).filter(([id]) => !ids.includes(id))) }));
   }
+  /** Deletes every entry, and what could bring one back. What was learned from stays known, so no chat is read again. */
+  forgetAll() {
+    const since = Date.now();
+    this.change((graph) => ({ ...EMPTY, seen: graph.seen, spent: graph.spent, since }));
+  }
   /** Another one in its place, such as from a file. */
   replace = (graph: Graph) => this.change((now) => ({ ...sound(graph), since: now.since }));
 

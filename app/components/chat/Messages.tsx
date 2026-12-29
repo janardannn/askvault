@@ -35,6 +35,7 @@ import { QuestionText } from "./QuestionText";
 import { QuoteCheck } from "./QuoteCheck";
 import { Suggestion } from "./Suggestion";
 import { ToolSteps } from "./ToolSteps";
+import { Recalled } from "../memory/Recalled";
 import { WebPages } from "./WebPages";
 
 export interface MessagesProps {
@@ -274,7 +275,7 @@ const Answer = memo(function Answer({
   reply?: string; // what the person said next
 }) {
   const idx = useNoteIndex();
-  const { model, createdAt, usage, effort, cut } = metaOf(message);
+  const { model, createdAt, usage, effort, cut, recalled } = metaOf(message);
   const level = asChoice(effort);
   const reused = reusedPart(usage);
   const text = textOf(message);
@@ -318,6 +319,7 @@ const Answer = memo(function Answer({
                 {behind(sources)}
               </button>
             )}
+            {!!recalled?.length && <Recalled ids={recalled} />}
             {text && <CopyButton text={text} className="foot-btn" />}
             {question && !suggested && !askedBack && (
               <button

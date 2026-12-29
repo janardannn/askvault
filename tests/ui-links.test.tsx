@@ -437,7 +437,7 @@ const report = (over: object = {}) =>
     droppedQuotes: 0, markdown: "Text", estimatedCost: 0, cost: 0, createdAt: 1, updatedAt: 1, ...over,
   }) as Report;
 const library = { chats: [chat("front", "In front"), chat("old", "An old one")], reports: [report(), report({ id: "r2", title: "Not written yet", markdown: "" })] } as unknown as Library;
-const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReports={[]} busy={new Set()} filters={{}} {...props} />;
+const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReports={[]} busy={new Set()} filters={{}} entry={null} {...props} />;
 
 test("notes and folders in the sidebar can be added to the question", async () => {
   await show(sidebar());

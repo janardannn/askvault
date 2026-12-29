@@ -1,0 +1,84 @@
+"use client";
+
+import { useState } from "react";
+import { useMemory, useSafeState } from "@/lib/use-memory";
+import { PassphraseForm } from "../gate/Passphrase";
+import { ConfirmButton, Loading } from "../ui/controls";
+import { Icon } from "../ui/Icon";
+import { failure, ResultLine, Row, type Result } from "./parts";
+
+/** The passphrase that locks the memory and the saved copy of the notes. */
+export function PassphraseSection({ children }: { children?: React.ReactNode }) {
+  const { safe, problem, tryAgain } = useMemory();
+  const state = useSafeState();
+  const [changing, setChanging] = useState(false);
+  const [result, setResult] = useState<Result>(null);
+  if (!safe) return null;
+
+  async function startOver() {
+    setResult(null);
+    try {
+      await safe!.startOver();
+      setResult({ ok: true, text: "Deleted. You can set a new passphrase now." });
+    } catch (err) {
+      setResult(failure(err));
+    }
+  }
+
+  return (
+    <>
+      <h3>Passphrase</h3>
+      <p className="set-lead">
+        It locks your memory and the saved copy of your notes, here in the browser. The server and your database only ever get what is locked, so nobody can read or recover it without your passphrase.
+      </p>
+      {problem && (
+        <p className="set-warning" role="alert">
+          {problem}{" "}
+          <button type="button" className="text-btn" onClick={tryAgain}>
+            Try again
+          </button>
+        </p>
+      )}
+      {state.is === "unknown" ? (
+        !problem && <Loading label="Looking for your passphrase" />
+      ) : state.is === "none" ? (
+        <PassphraseForm key="create" safe={safe} mode="create" onDone={() => setResult({ ok: true, text: "Your passphrase is set." })} />
+      ) : state.is === "closed" ? (
+        <PassphraseForm key="open" safe={safe} mode="open" />
+      ) : (
+        <>
+          <Row title="Open in this browser" hint="Until you close this tab, or for 7 days if you chose that.">
+            <button type="button" className="ghost-sm" onClick={() => void safe.close()}>
+              <Icon name="lock" size={14} />
+              Lock now
+            </button>
+          </Row>
+          <Row title="Change the passphrase" hint="What is saved stays, and the old one stops working.">
+            <button type="button" className="ghost-sm" aria-expanded={changing} onClick={() => setChanging(!changing)}>
+              {changing ? "Close" : "Change"}
+            </button>
+          </Row>
+          {changing && (
+            <PassphraseForm
+              safe={safe}
+              mode="change"
+              onDone={() => {
+                setChanging(false);
+                setResult({ ok: true, text: "Your passphrase is changed." });
+              }}
+            />
+          )}
+        </>
+      )}
+      {children}
+      {state.is !== "none" && (state.is !== "unknown" || problem) && (
+        <Row title="Forgot it?" hint="Start over with a new one. This deletes the memory and the saved copy of your notes for good. Your chats, reports and the notes themselves stay.">
+          <ConfirmButton confirm="Delete both and start over?" onConfirm={() => void startOver()}>
+            Start over
+          </ConfirmButton>
+        </Row>
+      )}
+      <ResultLine result={result} />
+    </>
+  );
+}

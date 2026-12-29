@@ -141,9 +141,19 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
 
 /** Before the passphrase was given, or when there is none yet. */
 export function Closed({ problem }: { problem: string | null }) {
-  const { safe } = useMemory();
+  const { safe, tryAgain } = useMemory();
   const state = useSafeState();
-  if (problem) return <Empty title="Your memory can’t be opened">{problem}</Empty>;
+  if (problem)
+    return (
+      <Empty title="Your memory can’t be opened">
+        {problem}{" "}
+        {tryAgain && (
+          <button type="button" className="text-btn" onClick={tryAgain}>
+            Try again
+          </button>
+        )}
+      </Empty>
+    );
   if (!safe || state.is === "unknown" || state.is === "open") return <Loading label="Opening your memory" />;
   return (
     <div className="memory-closed">

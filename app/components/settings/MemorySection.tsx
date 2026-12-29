@@ -1,0 +1,76 @@
+"use client";
+
+import { useState } from "react";
+import { downloadText } from "@/app/lib/download";
+import { count, finely, plural } from "@/app/lib/format";
+import { hasNotes } from "@/lib/engine/none";
+import { asMarkdown } from "@/lib/memory/export";
+import { meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { useActions } from "@/lib/use-actions";
+import { useGraph, useMemory } from "@/lib/use-memory";
+import { useWorkspace } from "@/lib/use-workspace";
+import { LearnNotes } from "../memory/LearnNotes";
+import { Closed } from "../memory/MemoryView";
+import { ConfirmButton, Toggle } from "../ui/controls";
+import { Icon } from "../ui/Icon";
+import { Row } from "./parts";
+
+/** What askvault remembers, and what it may learn from. */
+export function MemorySection({ chatPref }: { chatPref: string }) {
+  const all = useSettings();
+  const settings = all.memory;
+  const { memory, problem } = useMemory();
+  const { engine, vaultId } = useWorkspace();
+  const { openMemory } = useActions();
+  const graph = useGraph();
+  const [learning, setLearning] = useState(false);
+  const change = (next: Partial<typeof settings>) => saveSettings((now) => ({ memory: { ...now.memory, ...next } }));
+  const nodes = Object.values(graph.nodes);
+  const themes = nodes.filter((n) => n.kind === "theme").length;
+
+  return (
+    <>
+      <h3>Memory</h3>
+      <p className="set-lead">
+        What matters to you across chats, as a graph of themes with what belongs to them. It is locked with your passphrase in this browser before it is saved.
+      </p>
+      {!memory ? (
+        <Closed problem={problem} />
+      ) : (
+        <>
+          <Row title={nodes.length ? `${plural(nodes.length, "entry", "entries")} in ${plural(themes, "theme")}` : "Nothing remembered yet"} hint={graph.spent > 0 ? `Learning has cost ${finely(graph.spent)} so far.` : "Learning uses a small, cheap model with your key."}>
+            <button type="button" className="ghost-sm" onClick={() => openMemory()}>
+              <Icon name="memory" size={14} />
+              Open
+            </button>
+          </Row>
+          <Row title="Use it in chats" hint={`What fits a question goes along with it to the model you chose, and the assistant can look for more. You can keep it out of a single chat below the message box.${meaningIsOn(all, vaultId) ? " Search by meaning is on, so its company gets the entries too." : ""}`}>
+            <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => change({ use })} />
+          </Row>
+          <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
+            <Toggle on={settings.learn} label="Learn from chats" onChange={(learn) => change({ learn })} />
+          </Row>
+          {hasNotes(engine) && (
+            <Row title="Learn from notes" hint="Reads the folders you choose once. You see the cost first.">
+              <button type="button" className="ghost-sm" aria-expanded={learning} onClick={() => setLearning(!learning)}>
+                {learning ? "Close" : "Choose notes"}
+              </button>
+            </Row>
+          )}
+          {learning && <LearnNotes chatModel={chatPref} />}
+          <Row title="Keep a copy" hint="A readable file on this computer. It isn’t locked.">
+            <button type="button" className="ghost-sm" disabled={!nodes.length} onClick={() => downloadText("askvault-memory.md", asMarkdown(graph), "text/markdown")}>
+              <Icon name="download" size={14} />
+              Export
+            </button>
+          </Row>
+          <Row title="Forget everything" hint={`Deletes all ${count(nodes.length)} for good. Your chats stay, and it doesn’t learn from them again.`}>
+            <ConfirmButton confirm="Delete all of it?" disabled={!nodes.length} onConfirm={() => memory.forgetAll()}>
+              Forget everything
+            </ConfirmButton>
+          </Row>
+        </>
+      )}
+    </>
+  );
+}

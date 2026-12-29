@@ -2,9 +2,11 @@
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { vi } from "vitest";
+import { MemoryProvider } from "@/app/components/memory/MemoryProvider";
 import { Shell, type ShellProps } from "@/app/components/shell/Shell";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { deleteChat, listChats } from "@/lib/chats";
+import type { Remote } from "@/lib/remote";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { freeModel, stubBrowser, until } from "./helpers";
 
@@ -41,13 +43,13 @@ export function listCompanies(byModel: Record<string, [name: string, tag: string
   });
 }
 
-export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void } = {}) {
+export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void; /** Where the passphrase and the memory are saved. Without it there is neither. */ remote?: Remote } = {}) {
   await refreshCatalog(true);
   const fake = createFakeWorkspace(opts);
   opts.prepare?.(fake);
   const el = document.body.appendChild(document.createElement("div"));
   root = createRoot(el);
-  root.render(
+  const shell = (
     <Shell
       workspace={fake.workspace}
       vaultLabel="Fjord notes"
@@ -61,8 +63,9 @@ export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>;
       onRemoveKey={() => {}}
       onRemoveAll={async () => {}}
       {...opts.props}
-    />,
+    />
   );
+  root.render(opts.remote ? <MemoryProvider remote={opts.remote} person="ada">{shell}</MemoryProvider> : shell);
   await until(() => $(".app"));
   await until(() => $(".starter"));
   return fake;

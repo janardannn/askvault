@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 import type { AnswerFormat, Link, Linked } from "./attach/types";
 import type { Filters } from "./engine/protocol";
 
-export type SettingsSection = "key" | "models" | "vault" | "search" | "storage" | "assistant" | "prompts" | "advanced" | "reset";
+export type SettingsSection = "key" | "models" | "vault" | "search" | "storage" | "assistant" | "memory" | "passphrase" | "prompts" | "advanced" | "reset";
 export type Mode = "ask" | "thorough";
 
 /** A note, and the place in it to show. */
@@ -28,6 +28,8 @@ export interface Actions {
   /** Opens the list of notes for the plan in this message, in the side panel. */
   chooseNotes: (message: string | null) => void;
   openNote: (note: NoteTarget) => void;
+  /** Shows the memory in place of the chat, at one entry if there is one. */
+  openMemory: (entry?: string) => void;
   /** Puts the text in the message box, ready to edit and send. */
   draft: (text: string, opts?: { mode?: Mode; filters?: Filters; links?: Linked[] }) => void;
   /** Adds links to the message box, and leaves what is typed there. */
