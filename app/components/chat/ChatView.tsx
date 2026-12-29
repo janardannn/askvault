@@ -75,7 +75,6 @@ export interface ChatViewProps {
   stored?: UIMessage[];
   /** The chat was open already, and is drawn anew. */
   again?: boolean;
-  apiKey: string;
   pref: string;
   /** Set when that choice belongs to this chat alone. */
   own: string | null;

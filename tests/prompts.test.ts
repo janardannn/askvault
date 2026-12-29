@@ -196,11 +196,11 @@ test("the properties at the top of a note aren't part of the prompt", () => {
 });
 
 test("each vault has its own prompt folder, damaged ones count as none, and the engine isn't bothered", () => {
-  const before = JSON.stringify(engineConfig(getSettings(), "k", "one"));
+  const before = JSON.stringify(engineConfig(getSettings(), "one"));
   choosePromptFolder("one", "Prompts");
   choosePromptFolder("two", "Other");
   expect(promptFolderIn(getSettings(), "one")).toBe("Prompts");
-  expect(JSON.stringify(engineConfig(getSettings(), "k", "one"))).toBe(before);
+  expect(JSON.stringify(engineConfig(getSettings(), "one"))).toBe(before);
   choosePromptFolder("one", null);
   expect(getSettings().promptFolder).toEqual({ two: "Other" });
   for (const odd of [null, 5, "x", ["a"], { one: 4 }, { one: "" }, { one: null }]) {

@@ -10,8 +10,11 @@
 
 import { tool } from "ai";
 import { z } from "zod";
+import { OPENROUTER } from "./api";
 import { expiresSoon, getCatalogState, type CatalogModel } from "./catalog";
 import { rawError, worthAnotherTry } from "./errors";
+import { serverProblem } from "./problem";
+import { askOpenRouter } from "./remote";
 import { DEFAULT_SETTINGS } from "./settings";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,7 +26,7 @@ export const WEB_PRICE = 0.008;
 /** Who searches. */
 export const WEB_COMPANY = "Exa";
 
-const URL_ = "https://openrouter.ai/api/v1/responses";
+const ADDRESS = `${OPENROUTER}/responses`;
 const PAGES = 5;
 const PAGE_LENGTH = 2_400; // characters
 const LONGEST_QUERY = 200; // characters, so that no piece of a note fits in
@@ -51,7 +54,6 @@ export interface WebResult {
 }
 
 export interface WebOptions {
-  apiKey: string;
   /** The model of the chat. It asks for the search as well when it is cheap enough. */
   model: string;
   allowTraining: boolean;
@@ -76,16 +78,17 @@ function queryFrom(words: string): string {
 }
 
 /** One search. Rejects with a sentence for the person and the model. */
-export async function searchWeb(words: string, { apiKey, model, allowTraining }: WebOptions, signal?: AbortSignal): Promise<WebResult> {
+export async function searchWeb(words: string, { model, allowTraining }: WebOptions, signal?: AbortSignal): Promise<WebResult> {
   const query = queryFrom(words);
   const { models } = getCatalogState();
   let problem: unknown;
   for (const id of searchModels(models, model)) {
     try {
-      return await ask(id, query, models.find((m) => m.id === id)?.efforts, { apiKey, allowTraining }, signal);
+      return await ask(id, query, models.find((m) => m.id === id)?.efforts, allowTraining, signal);
     } catch (err) {
       signal?.throwIfAborted();
       problem = err;
+      if (serverProblem(err)) break;
       // another model can still do it when this one can't be had, but not when the key or the credit is the problem
       if (!worthAnotherTry(err) && ![400, 403, 404].includes((err as { statusCode?: number })?.statusCode ?? 0)) break;
     }
@@ -94,11 +97,11 @@ export async function searchWeb(words: string, { apiKey, model, allowTraining }:
   throw new Error(sentenceFor(problem));
 }
 
-async function ask(model: string, query: string, efforts: string[] | undefined, { apiKey, allowTraining }: Omit<WebOptions, "model">, signal?: AbortSignal): Promise<WebResult> {
+async function ask(model: string, query: string, efforts: string[] | undefined, allowTraining: boolean, signal?: AbortSignal): Promise<WebResult> {
   const effort = ["none", "minimal", "low"].find((e) => efforts?.includes(e));
-  const res = await fetch(URL_, {
+  const res = await askOpenRouter(ADDRESS, {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "askvault" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
       instructions: INSTRUCTIONS,
@@ -175,6 +178,8 @@ export function siteOf(url: string): string {
 }
 
 function sentenceFor(err: any): string {
+  const own = serverProblem(err);
+  if (own) return `${own.message} Nothing was searched.`;
   const status = err?.statusCode;
   if (status === 402) return "Web search needs credit on the OpenRouter account, also with a free model. Add some at openrouter.ai/credits.";
   if (status === 401) return "OpenRouter rejected the key, so nothing was searched.";

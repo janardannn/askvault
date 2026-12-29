@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { BadAnswer, explainError, rawError, waitFor, worthAnotherTry } from "@/lib/errors";
 import { safeLength, writtenCalls } from "@/lib/written-calls";
 import { ask, script, sent, user } from "./fake-chat";
+import { bodyOf } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const PAGE = "<!DOCTYPE html>\n<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>";
@@ -27,7 +28,7 @@ async function answers(...replies: (() => Response)[]) {
   const list = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     if (!String(url?.url ?? url).includes("/chat/completions")) return list(url, init);
-    asked.push(JSON.parse(init.body));
+    asked.push(await bodyOf(init));
     return replies[Math.min(asked.length, replies.length) - 1]();
   });
   const reply = await ask(Q, { onTry: (n) => tries.push(n), onError: (e) => ((raw = e), (shown = explainError(e, "small/model"))) });
@@ -244,7 +245,7 @@ test("what was spent is known before an answer fails, since nothing is read afte
   const list = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: any, init: any) => (String(url?.url ?? url).includes("/chat/completions") ? says("", 0.002)() : list(url, init)));
   const { createVaultTransport } = await import("@/lib/transport");
-  const transport = createVaultTransport({ apiKey: "k", getModel: () => "small/model", engine: {} as never, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], getAbout: async () => ({}) as never, onError: String });
+  const transport = createVaultTransport({ getModel: () => "small/model", engine: {} as never, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], getAbout: async () => ({}) as never, onError: String });
   const reader = (await transport.sendMessages({ messages: Q as never, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined })).getReader();
   const costs: number[] = [];
   for (;;) {
@@ -268,7 +269,7 @@ test("with no more tools to use, a written call is answered with a request for w
   let n = 0;
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     if (!String(url?.url ?? url).includes("/chat/completions")) return list(url, init);
-    const body = JSON.parse(init.body);
+    const body = await bodyOf(init);
     if (body.tool_choice !== "none") return list(url, init);
     asked.push(body);
     return (n++ ? says("Two notes.") : says(HERMES))();
@@ -285,7 +286,7 @@ test("a regular call when no more tools can be used is answered the same way", a
   const list = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     if (!String(url?.url ?? url).includes("/chat/completions")) return list(url, init);
-    const body = JSON.parse(init.body);
+    const body = await bodyOf(init);
     if (body.tool_choice !== "none") return list(url, init);
     asked.push(body);
     return (asked.length > 1 ? says("Two notes.") : both(""))();
