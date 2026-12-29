@@ -4,6 +4,7 @@ import { isLocked } from "@/lib/analysis/lock";
 import type { Report } from "@/lib/analysis/types";
 import { getReport } from "@/lib/reports";
 import { desk } from "@/lib/desk";
+import { nextEdit } from "@/lib/records";
 import { careful, decisions, freshStart, go, notesEngine, open, pathIn, readCount, run, scriptedModel, settled, when } from "./analysis-fakes";
 import { allSaved, serverInUse, startDesk, stopDesk, type FakeServer } from "./fake-server";
 
@@ -142,7 +143,7 @@ test("when two browsers continue at once, one of them does the reading", async (
   const save = server.remote.save;
   server.remote.save = async (s) => {
     server.remote.save = save;
-    server.put("report", id, { ...report, state: "running", by: "the other one", updatedAt: Date.now() });
+    server.put("report", id, { ...report, state: "running", by: "the other one", updatedAt: nextEdit(report.updatedAt) });
     return save(s);
   };
   await expect(analysis.proceed(id, agreed)).rejects.toThrow(/another tab or browser/);

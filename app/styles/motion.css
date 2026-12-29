@@ -10,6 +10,9 @@
 @keyframes open { from { opacity: 0; transform: scale(0.97) translateY(4px); } }
 @keyframes lift { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
 @keyframes pop { from { transform: scale(0.4); opacity: 0; } }
+@keyframes drop { from { opacity: 0; transform: translateY(-16px); } }
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 60%, transparent); } to { box-shadow: 0 0 0 16px transparent; } }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
 .icon-check { animation: pop 0.3s var(--spring); }

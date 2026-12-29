@@ -47,9 +47,9 @@ import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
 import { LeftOutNotice } from "./LeftOutNotice";
 import { LiveRegion } from "./LiveRegion";
-import { FolderLine } from "./FolderLine";
 import { NotesNotice } from "./NotesNotice";
 import { NotSentNotice } from "./NotSentNotice";
+import { RefreshCard } from "./RefreshCard";
 import { ReportNotice } from "./ReportNotice";
 import { SaveNotice } from "./SaveNotice";
 import { SidePanel, type PanelTab } from "./SidePanel";
@@ -446,7 +446,6 @@ export function Shell(props: ShellProps) {
                 onPanel={() => (panelShown ? closePanel() : wideReport ? showPanel() : wide ? changeLayout({ panelOpen: true }) : setDrawer("panel"))}
                 onMenu={() => setOverlay("menu")}
               />
-              {props.onFolder && <FolderLine onFolder={props.onFolder} />}
               <div className="columns">
                 {wide && sidebarOpen && (
                   <>
@@ -457,6 +456,7 @@ export function Shell(props: ShellProps) {
                   </>
                 )}
                 <main className="centre">
+                  {props.onFolder && <RefreshCard onFolder={props.onFolder} />}
                   {memoryOpen && (
                     <ErrorBoundary fallback={(error, retry) => <Broken what="memory" error={error} onRetry={retry} />}>
                       <div className="view">

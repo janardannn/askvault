@@ -13,6 +13,8 @@ import type { Report } from "@/lib/analysis/types";
 import { thoroughIn } from "@/lib/thorough";
 
 const ROOM = 16; // pixels above what was brought to the top
+/** More while something floats there, which the styles say. */
+const roomIn = (stream: HTMLElement) => ROOM + (parseFloat(getComputedStyle(stream).scrollPaddingTop) || 0);
 const NEAR = 80; // this close to the end counts as being there
 
 /** A thorough answer. Without a length it is a small card: a plan, its reading, or what is left of a deleted report. */
@@ -76,7 +78,7 @@ export function usePlace({ messages, reports, events, busy, isShown }: PlaceOpti
     place.current = null;
     const turn = turnsIn(el).find((e) => idOf(e) === was.id);
     // a report starts where its card was, also when only the end of that was in view. And so does what is left of a deleted one
-    const top = !was.answer?.length === !answer(was.id)?.length ? was.top : Math.max(was.top, ROOM);
+    const top = !was.answer?.length === !answer(was.id)?.length ? was.top : Math.max(was.top, roomIn(el));
     scrollTo(el, turn ? el.scrollTop + topFrom(el, turn) - top : was.y);
   });
 
@@ -163,7 +165,7 @@ const topFrom = (stream: HTMLElement, el: HTMLElement) => el.getBoundingClientRe
 /** Where to scroll to for a message to be at the top. */
 function startOf(stream: HTMLElement, message: string): number {
   const turn = turnsIn(stream).find((e) => idOf(e) === message);
-  return turn ? stream.scrollTop + topFrom(stream, turn) - ROOM : stream.scrollHeight;
+  return turn ? stream.scrollTop + topFrom(stream, turn) - roomIn(stream) : stream.scrollHeight;
 }
 
 /**

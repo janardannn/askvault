@@ -134,27 +134,50 @@
 .person:hover { border-color: var(--accent-soft); }
 .person:active { transform: scale(0.94); }
 
-/* ---- from when the notes are, in browsers that can't look again by themselves ---- */
-.folder-line {
-  position: relative;
-  z-index: 10;
+/* ---- floats over the chat in browsers that can't look into the folder again by themselves ---- */
+.centre { position: relative; }
+.refresh-card {
+  position: absolute;
+  z-index: 15;
+  top: 12px;
+  left: 50%;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  padding: 3px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-0));
-  color: var(--muted);
-  font-size: 12.5px;
+  gap: 11px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 7px 8px 7px 12px;
+  translate: -50%;
+  border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--bg-2) 86%, var(--tone));
+  box-shadow: var(--sheen), 0 14px 34px -10px rgba(0, 0, 0, 0.9), 0 6px 30px -8px color-mix(in srgb, var(--tone) 60%, transparent);
+  font-size: 13px;
+  line-height: 1.4;
+  animation: drop 0.45s var(--spring);
+  --tone: var(--accent);
 }
-.folder-line > svg { flex-shrink: 0; color: var(--accent-soft); }
-.folder-line p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-line strong { color: var(--text); font-weight: 550; }
-.folder-line .ghost-sm { flex-shrink: 0; min-height: 26px; padding: 2px 10px; }
-.folder-line.changed { background: color-mix(in srgb, var(--warn) 13%, var(--bg-0)); }
-.folder-line.changed > svg { color: var(--warn); }
-@media (max-width: 760px) {
-  .folder-line { justify-content: space-between; }
-  .folder-line p span { display: none; }
+.refresh-card.stale { --tone: var(--warn); }
+.refresh-card.done { --tone: var(--ok); }
+.refresh-icon { display: grid; flex-shrink: 0; color: color-mix(in srgb, var(--tone) 70%, white); }
+.refresh-card p { min-width: 0; }
+.refresh-card p > * { display: block; }
+.refresh-card strong { font-weight: 600; }
+.refresh-card p span { color: var(--muted); font-size: 12.5px; }
+.refresh-card .primary-sm { flex-shrink: 0; min-height: 32px; padding-inline: 13px; }
+.refresh-card .icon-btn { flex-shrink: 0; margin-left: -5px; }
+.refresh-card button:disabled .icon { animation: spin 0.9s linear infinite; }
+/* three rings run out from it, and then it is quiet */
+.refresh-card.large::after, .refresh-card.stale::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; animation: ring 1.5s var(--ease-quint) 0.4s 3; }
+/* the text begins below it, and scrolls under it */
+.centre:has(.refresh-card) .stream { scroll-padding-top: 58px; }
+.centre:has(.refresh-card) .stream > .column { padding-top: 84px; }
+.centre:has(.refresh-card) .memory-view { padding-top: 66px; }
+@media (max-width: 600px) {
+  .refresh-card { gap: 9px; }
+  .refresh-card.large { width: calc(100% - 24px); }
+  .refresh-card.large p { flex: 1; }
+  /* its text takes three lines here */
+  .centre:has(.refresh-card) .stream > .column { padding-top: 100px; }
+  .centre:has(.refresh-card) .memory-view { padding-top: 90px; }
 }
