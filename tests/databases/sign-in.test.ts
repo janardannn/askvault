@@ -50,7 +50,7 @@ there("a new person gets an account and a session of 7 days, and nothing of Goog
   const { location, session } = await signIn({ sub: "g-1", email: "Made.Up@Example.com", name: "Made Up" });
   expect(location).toBe(`${SITE}/`);
   expect(session).toMatch(/^__Host-askvault\.session_token=(?=.*Max-Age=604800)(?=.*HttpOnly)(?=.*Secure)(?=.*SameSite=Lax)(?=.*Path=\/)/i);
-  expect((await meWith(session)).person).toEqual({ name: "Made Up", email: "made.up@example.com", work: false });
+  expect((await meWith(session)).person).toEqual({ id: expect.any(String), name: "Made Up", email: "made.up@example.com", work: false });
 
   const [users, accounts, sessions] = [await db().user.findMany(), await db().account.findMany(), await db().session.findMany()];
   expect(users).toMatchObject([{ image: null, hd: null, emailVerified: true }]);
