@@ -25,6 +25,7 @@ Status: approved by the owner on 29 December 2026, with joining open to everyone
 | Database | Optional second copy, Turso only | The main copy: Postgres, MySQL, MariaDB, SQL Server or SQLite (Turso) |
 | Closing the tab during an answer | The answer stops | It finishes and is there when you return |
 | Thorough reading | Needs the tab open | Runs with the laptop closed |
+| Browsers | Chrome on a computer only | Firefox, Zen, Safari, Chrome and Edge |
 | Other devices | One Chrome per computer | Same chats everywhere, also on a phone. The folder is needed only to pick up changed notes |
 | Who can read your data | You, and whoever has that Chrome profile | You. The database company can't. Whoever runs the askvault server technically could |
 
@@ -106,12 +107,15 @@ For search:
 
 ### 5. Your notes
 
-- Chrome or Edge on a computer reads the folder, as now. When it opens and when you return to the tab, only changed notes are sent.
+- Two ways to pick up notes, behind one interface, and both only read:
+  - **Chrome and Edge** keep a link to the folder. When askvault opens and when you return to the tab, changed notes are sent by themselves.
+  - **Firefox, Zen and Safari** can't keep such a link. There you choose the folder with the ordinary folder upload, or drop it on the window, and choose it again when you want changes picked up. A button says when that last happened. Chrome's way isn't available there, and no website can change that.
+- In both, askvault compares first and sends only the notes that are new or changed.
 - Before the first copy, a screen shows the folders, how many notes each has, and which are left out. Nothing is sent before you confirm.
 - **Left-out folders are filtered in the browser, before sending.** The server checks again. Leaving out a folder later deletes its copy, its vectors and its place in search.
 - If the list of left-out folders can't be loaded, nothing is sent.
 - On another computer askvault recognises the vault by name and contents, and asks when it isn't sure.
-- On a phone, or without the folder, you ask about the last copy. The date of that copy is shown.
+- On a phone, or without the folder, you ask about the last copy, in any browser. The date of that copy is shown.
 - Pictures and PDFs in the vault are sent only when you attach them.
 
 ### 6. Search
