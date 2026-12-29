@@ -101,6 +101,10 @@ describe("loading", () => {
     expect(server.count("read")).toBe(0);
     expect(await desk.get("progress", "r1")).toEqual({ tokens: 5 });
     expect(await desk.get("progress", "r2")).toBeNull();
+    // cut short is not the same as nothing there
+    server.withheld.add("progress/r4");
+    server.put("progress", "r4", { tokens: 5 });
+    await expect(desk.get("progress", "r4")).rejects.toThrow("didn't load completely");
     server.offline = true;
     await expect(desk.get("progress", "r3")).rejects.toMatchObject({ code: "offline" });
   });
@@ -341,6 +345,18 @@ describe("the same thing changed in two browsers", () => {
     await allSaved();
     expect(server.data("progress", "r").words).toEqual(["theirs", "mine"]);
     expect(server.saves).toHaveLength(1); // and no clash was needed for it
+  });
+
+  it("saves something new without asking first, and finds out when it wasn't new", async () => {
+    const server = new FakeServer();
+    server.put("progress", "old", { words: ["theirs"] });
+    const { desk } = await startDesk(server);
+    await desk.change<Note>("progress", "new", add("mine"));
+    await desk.change<Note>("progress", "old", add("mine"));
+    await allSaved();
+    expect([server.count("read"), server.count("versions")]).toEqual([0, 0]);
+    expect(server.data("progress", "new").words).toEqual(["mine"]);
+    expect(server.data("progress", "old").words).toEqual(["theirs", "mine"]);
   });
 
   it("holds a change to something that can't be loaded now, and makes it later", async () => {

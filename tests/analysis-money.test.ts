@@ -1,10 +1,9 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { openRouterAsk, type AskRequest } from "@/lib/analysis/ask";
 import type { NextRun } from "@/lib/analysis/types";
 import { getReport } from "@/lib/reports";
 import {
-  atListPrice, brokeOff, careful, decisions, everything, findings, freshStart, gaveUp, go, httpError, noteIn, notesEngine, open, pathIn,
+  atListPrice, brokeOff, careful, decisions, everything, findings, freshStart, gaveUp, go, httpError, later, noteIn, notesEngine, open, pathIn,
   readCount, reply, run, scriptedModel, settled, waits, when, type chromeLocks,
 } from "./analysis-fakes";
 
@@ -66,7 +65,8 @@ test.each(sizes)("on %s, a report over %i notes is finished within its estimate,
     const before = report.cost;
     await analysis.proceed(report.id, next);
     report = await settled(analysis, report.id);
-    expect(report, step).toMatchObject({ state: "done", error: undefined });
+    expect(report, step).toMatchObject({ state: "done" });
+    expect(report.error).toBeUndefined();
     const spent = report.cost - before;
     expect(spent, step).toBeLessThanOrEqual(next.estimatedCost! * LEEWAY);
     expect(spent, step).toBeGreaterThan(next.estimatedCost! * 0.4); // a number that is far too high doesn't help either
@@ -130,6 +130,7 @@ test("a tab that closes while condensing keeps the finished pieces, and what the
   await vi.waitFor(() => expect(stuck.of("combine").length).toBeGreaterThan(1), { timeout: 8000 });
   await vi.waitFor(async () => expect((await getReport(id))!.cost).toBeCloseTo(paid, 8), { timeout: 4000 });
   locks.closeTab();
+  await later();
 
   const model = scriptedModel(billed);
   const after = open(fake, model.ask, { model: () => "a/128k" });
@@ -261,7 +262,8 @@ test("a report whose writing falls silent is paid for once, and going on asks fi
   silent = false;
   await analysis.proceed(stopped.id, next);
   const report = await settled(analysis, stopped.id);
-  expect(report).toMatchObject({ state: "done", error: undefined });
+  expect(report).toMatchObject({ state: "done" });
+  expect(report.error).toBeUndefined();
   expect(report.cost).toBeCloseTo(paid + billed(writes()[1]).cost!, 8);
 });
 

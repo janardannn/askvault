@@ -1,8 +1,7 @@
 /** Prompts for the `/` list: built in, the person's own, and notes in a folder of the vault. */
 
-import { announceChange, nextEdit } from "./db";
 import type { NoteMeta } from "./engine/protocol";
-import { safeId } from "./storage/records";
+import { nextEdit, safeId } from "./records";
 import { stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
 
@@ -55,12 +54,12 @@ interface OwnPrompt extends Changed {
   place: number;
 }
 
-/** What is kept in this browser and copied to the person's own places. */
+/** What is saved for the person. */
 export interface SavedPrompts {
   /** The last change to any of this. 0 when nothing was ever saved. */
   at: number;
   own: OwnPrompt[];
-  /** Deleted ones, so that a copy elsewhere can't bring them back. */
+  /** Deleted ones, so that a change made elsewhere at the same time can't bring them back. */
   removed: Changed[];
   /** Built-in ones that don't show in the list. */
   hidden: string[];
@@ -101,23 +100,14 @@ function tidy(saved: unknown): SavedPrompts {
   return { at: Math.max(time(at), next.own.length ? 1 : 0, next.hiddenAt, ...times), ...next };
 }
 
-const saved = stored<SavedPrompts>("askvault.prompts.v1", tidy);
+const saved = stored<SavedPrompts>("prompts", tidy, { merge: (_, mine, theirs) => mergePrompts(mine, theirs) });
 
 export const loadPrompts = saved.get;
-/** Follows changes made here, in another tab and by a sync. */
+/** Follows changes made here and elsewhere. */
 export const useSavedPrompts = () => useStored(saved);
+export const savePrompts = saved.set;
 
-/** `announce` tells storage there is something to copy. Off for what came from there. */
-export function savePrompts(next: SavedPrompts, { announce = true } = {}): void {
-  try {
-    saved.set(next);
-  } catch {
-    throw new Error("Your browser has no room left for more prompts. Delete one you don't use, then try again.");
-  }
-  if (announce) announceChange();
-}
-
-/** Always builds on what is saved now, which a sync or another tab may just have changed. */
+/** Always builds on what is there now, which may just have changed. */
 function change(next: (now: SavedPrompts, at: number) => Partial<SavedPrompts>): void {
   const now = loadPrompts();
   const at = nextEdit(now.at);

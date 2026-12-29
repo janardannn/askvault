@@ -49,7 +49,7 @@ export function script(...steps: Step[]) {
   resetCatalogForTests();
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const u = String(url?.url ?? url);
-    if (u.includes("/endpoints")) return Response.json({ data: { endpoints: [] } });
+    if (/\/models\/./.test(u)) return Response.json({ data: { endpoints: [] } });
     if (u.includes("/models")) return Response.json({ data: MODELS });
     if (u.endsWith("/responses")) {
       init.signal?.throwIfAborted();

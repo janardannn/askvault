@@ -1,4 +1,3 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { planRun } from "@/lib/analysis/plan";
 import type { Scope } from "@/lib/analysis/types";
@@ -131,7 +130,8 @@ test("a folder that can't be checked is named in the plan, the report and its co
   fake.state = "idle";
   await go(analysis, id, "rerun");
   const after = await settled(analysis, id);
-  expect(after).toMatchObject({ state: "done", unchecked: undefined, cost: first.cost });
+  expect(after).toMatchObject({ state: "done", cost: first.cost });
+  expect(after.unchecked).toBeUndefined();
   expect(after.markdown).toBe(first.markdown.replace(`\n\n${UNCHECKED}`, ""));
   expect(model.requests).toHaveLength(0); // the text was fine
 });

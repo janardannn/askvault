@@ -1,20 +1,17 @@
 /**
- * Live model catalogue from OpenRouter's public list (no key needed).
+ * Live model catalogue: OpenRouter's public list, which the server passes on.
  *
- * The last good list is cached in localStorage, so the app opens instantly and
- * keeps working when OpenRouter can't be reached. "Best free" follows the most
- * used free model that is actually working, and every change is announced
- * through `notice` before the next message goes out.
+ * "Best free" follows the most used free model that is actually working, and
+ * every change is announced through `notice` before the next message goes out.
+ * Which one that is, is saved for the person, so every browser uses the same.
  */
 
+import { MODELS } from "./api";
+import { deskIfOpen } from "./desk";
 import { levelsIn, prettifyId, tierFor, type Effort, type Tier } from "./models";
+import { byField, stored } from "./use-stored";
 
 export const AUTO_FREE = "auto:free";
-
-const CATALOG_URL =
-  "https://openrouter.ai/api/v1/models?sort=top-weekly&supported_parameters=tools";
-const CACHE_KEY = "askvault.catalog.v1";
-const BEST_KEY = "askvault.bestFree.v1";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -38,7 +35,7 @@ export interface CatalogModel {
   expiresAt: string | null;
   free: boolean;
   tier: Tier;
-  // missing in lists saved by an earlier version, which means no
+  // missing where the list doesn't say, which means no
   fixedForm?: boolean; // can be held to a JSON schema
   paidStorage?: boolean; // charges extra for keeping what it read, to reuse it
   sees?: boolean; // can look at pictures
@@ -243,9 +240,23 @@ const INITIAL: CatalogState = {
   notice: null,
 };
 
+interface SavedBest {
+  best: BestFreeState;
+  notice: BestFreeChange | null;
+  /** Models that can't honour the no-training rule, and when that was found. */
+  refused: Record<string, number>;
+}
+const bestFree = stored<SavedBest>(
+  "best-free",
+  (saved) => {
+    const { best, notice, refused } = (saved ?? {}) as Partial<SavedBest>;
+    return { best: { ...EMPTY_BEST, ...best }, notice: notice ?? null, refused: refused ?? {} };
+  },
+  { merge: byField<SavedBest>({ whole: ["best", "notice"] }) },
+);
+
 let state: CatalogState = INITIAL;
 let refused: Record<string, number> = {};
-let hydrated = false;
 let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -265,50 +276,25 @@ export function subscribeCatalog(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
-function readJson<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
-  }
+// also when it was changed elsewhere, or somebody else signs in
+function follow() {
+  const { best, notice, ...rest } = bestFree.get();
+  refused = rest.refused;
+  setState({ best, notice });
 }
-function writeJson(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* private mode or full: the cache is only a convenience */
-  }
-}
+bestFree.subscribe(follow);
 
-function hydrate() {
-  if (hydrated) return;
-  hydrated = true;
-  const cached = readJson<{ models: CatalogModel[]; fetchedAt: number }>(CACHE_KEY);
-  const best = readJson<{
-    best: BestFreeState;
-    notice: BestFreeChange | null;
-    refused: Record<string, number>;
-  }>(BEST_KEY);
-  refused = best?.refused ?? {};
-  const models = Array.isArray(cached?.models) ? cached.models : [];
-  // a list from an earlier version doesn't say which models see pictures or can think longer: use it, but fetch again now
-  const complete = models.some((m) => m.efforts !== undefined);
-  setState({
-    models,
-    fetchedAt: complete ? (cached?.fetchedAt ?? null) : null,
-    best: best?.best ?? EMPTY_BEST,
-    notice: best?.notice ?? null,
-  });
-}
-
-function saveBest() {
-  writeJson(BEST_KEY, { best: state.best, notice: state.notice, refused });
+function remember(next: Partial<SavedBest>) {
+  const now = { best: state.best, notice: state.notice, refused, ...next };
+  refused = now.refused;
+  setState({ best: now.best, notice: now.notice });
+  // without a place to save it, it counts for as long as the page is open
+  if (deskIfOpen()?.peek("setting", "best-free")) bestFree.set(now);
 }
 
 async function fetchUptime(id: string): Promise<Uptime | null> {
   try {
-    const res = await fetch(`https://openrouter.ai/api/v1/models/${id}/endpoints`);
+    const res = await fetch(`${MODELS}/${id}`);
     if (!res.ok) return null;
     const endpoints: any[] = (await res.json())?.data?.endpoints ?? [];
     const best = (key: string) => {
@@ -342,36 +328,31 @@ async function updateBestFree(now = Date.now()) {
     }),
   );
 
-  refused = Object.fromEntries(
-    Object.entries(refused).filter(([, at]) => now - at < REFUSED_FOR),
-  );
+  const still = Object.fromEntries(Object.entries(refused).filter(([, at]) => now - at < REFUSED_FOR));
   const { state: best, change } = chooseBestFree(
     state.models,
     uptime,
     state.best,
     now,
-    new Set(Object.keys(refused)),
+    new Set(Object.keys(still)),
   );
   // the very first pick isn't a change, so there is nothing to announce
-  setState({ best, ...(change && change.from ? { notice: change } : {}) });
-  saveBest();
+  remember({ best, refused: still, ...(change && change.from ? { notice: change } : {}) });
 }
 
 /** Fetch the list again. Never throws: on failure the last good list stays. */
 export function refreshCatalog(force = false): Promise<void> {
-  hydrate();
   if (inFlight) return inFlight;
   const fresh = state.fetchedAt !== null && Date.now() - state.fetchedAt < MAX_AGE;
   if (!force && fresh && state.best.current) return Promise.resolve();
   inFlight = (async () => {
     try {
-      const res = await fetch(CATALOG_URL);
+      const res = await fetch(MODELS);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const models = parseCatalog((await res.json())?.data);
       if (models.length === 0) throw new Error("empty list");
       const fetchedAt = Date.now();
       setState({ models, fetchedAt, failed: false });
-      writeJson(CACHE_KEY, { models, fetchedAt });
       await updateBestFree(fetchedAt);
     } catch {
       setState({ failed: true });
@@ -382,9 +363,8 @@ export function refreshCatalog(force = false): Promise<void> {
   return inFlight;
 }
 
-/** Resolve once a list is available (cached or fetched). */
+/** Resolve once a list is available. */
 export async function ensureCatalog(): Promise<void> {
-  hydrate();
   if (state.models.length > 0) {
     void refreshCatalog();
     return;
@@ -407,13 +387,12 @@ export function startCatalog(): () => void {
 }
 
 export function dismissNotice() {
-  setState({ notice: null });
-  saveBest();
+  remember({ notice: null });
 }
 
 /** The free model can't honour the no-training rule: move on to the next one. */
 export async function markRefused(id: string): Promise<string | null> {
-  refused = { ...refused, [id]: Date.now() };
+  remember({ refused: { ...refused, [id]: Date.now() } });
   await updateBestFree();
   return state.best.current === id ? null : state.best.current;
 }
@@ -435,7 +414,6 @@ export function labelFor(id: string): string {
 /** Test hook: forget everything held in memory. */
 export function resetCatalogForTests() {
   state = INITIAL;
-  refused = {};
-  hydrated = false;
   inFlight = null;
+  follow();
 }

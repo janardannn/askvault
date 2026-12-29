@@ -179,6 +179,10 @@ async function unpacked({ body, headers }: RequestInit): Promise<string> {
 const soon = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.min(ms, 5)));
 
 let inUse: Desk | null = null;
+let itsServer: FakeServer;
+
+/** The server behind the desk that is in use, or that was last. */
+export const serverInUse = () => itsServer;
 
 /** Opens a desk on this server, as one more browser would, without making it the one in use. */
 export async function browserOn(server: FakeServer, wait: (ms: number) => Promise<void> = soon): Promise<Desk> {
@@ -190,6 +194,7 @@ export async function browserOn(server: FakeServer, wait: (ms: number) => Promis
 /** An empty server, and a desk on it that everything in `lib/` uses from now on. */
 export async function startDesk(server = new FakeServer(), wait?: (ms: number) => Promise<void>) {
   await stopDesk();
+  itsServer = server;
   inUse = await browserOn(server, wait);
   setDesk(inUse);
   return { server, desk: inUse };

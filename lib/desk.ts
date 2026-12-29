@@ -300,8 +300,10 @@ export class Desk {
       const { kind, id } = entry;
       for (const item of await this.asked(() => this.remote.read([{ kind, id }]))) this.take(item);
       if (entry.state !== "unknown") return;
-      if (entry.version) throw new ServerProblem("offline", INCOMPLETE);
-      this.adopt(entry, null);
+      // an answer that was cut short looks just like "there is none", so make sure
+      const isListed = async () => (await this.asked(() => this.remote.versions([kind]))).versions.some((v) => v.id === id && !v.gone);
+      if (entry.version || (await isListed())) throw new ServerProblem("offline", INCOMPLETE);
+      if (entry.state === "unknown") this.adopt(entry, null);
     })().finally(() => (entry.loading = null)));
   }
 
@@ -434,7 +436,9 @@ export class Desk {
   }
 
   private async save(entry: Entry): Promise<void> {
-    if (entry.state === "unknown") {
+    // something that is probably new is saved as new, and if there is one already the server says so
+    const isNew = entry.state === "unknown" && !entry.version && entry.value !== null && entry.value !== undefined;
+    if (entry.state === "unknown" && !isNew) {
       await this.load(entry);
       this.emit(entry, "elsewhere");
     }

@@ -1,4 +1,3 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { openRouterAsk, type AskRequest } from "@/lib/analysis/ask";
 import {
@@ -56,7 +55,8 @@ test("findings are asked for in a fixed form, and the report as plain text", asy
 test("a model that refuses the form is asked again without it, at no cost and without waiting", async () => {
   const { refused, answered } = openRouter((body) => !!body.response_format);
   const report = await run(open(notesEngine(decisions(12)), ask(), { model: () => strict }));
-  expect(report).toMatchObject({ state: "done", error: undefined });
+  expect(report).toMatchObject({ state: "done" });
+  expect(report.error).toBeUndefined();
   expect(readCount(report)).toBe(12);
   expect(answered).toHaveLength(12 + 1);
   expect(refused.length).toBeGreaterThan(0);

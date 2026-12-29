@@ -1,11 +1,10 @@
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { AUTO_FREE, resolveModel } from "@/lib/catalog";
 import { LOST_ACCESS } from "@/lib/engine/errors";
 import { getReport, putReport } from "@/lib/reports";
 import {
-  atListPrice, careful, decisions, everything, freshStart, go, httpError, loadModels, notesEngine, open, pathIn, readCount, run,
+  atListPrice, careful, decisions, everything, freshStart, go, httpError, loadModels, later, notesEngine, open, pathIn, readCount, run,
   reply, scriptedModel, settled, when, type chromeLocks,
 } from "./analysis-fakes";
 
@@ -329,6 +328,7 @@ test("a run picked up from a closed tab keeps its model and its limit", async ()
   await vi.waitFor(async () => expect(readCount((await getReport(id))!)).toBe(9), { timeout: 4000 });
   const { estimatedCost } = (await getReport(id))!;
   locks.closeTab();
+  await later();
 
   const model = scriptedModel((req) => ({ ...billed(req), cost: 0.001 }));
   const after = open(fake, model.ask, { model: () => "b/dear" });
@@ -502,7 +502,9 @@ test("trying again after not one note could be read reads them", async () => {
   // nothing was sent the first time, so the yes from then still holds
   expect(await analysis.preview(first.id, "resume")).toMatchObject({ notes: 3, needsYes: false });
   await go(analysis, first.id, "resume");
-  expect(await settled(analysis, first.id)).toMatchObject({ state: "done", error: undefined });
+  const ended = await settled(analysis, first.id);
+  expect(ended).toMatchObject({ state: "done" });
+  expect(ended.error).toBeUndefined();
 });
 
 test("deleting a report while it is about to run again wins", async () => {

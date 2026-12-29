@@ -1,14 +1,13 @@
-/** Checks everything that comes back from a folder or database before it is used. */
+/** What a saved chat and report look like. Checks the ones from a file before they are used, and gives edits their time. */
 
 import { z } from "zod";
-import { attachedSchema } from "../attach/schema";
-import { ATTACHED } from "../attach/types";
-import type { StoredChat } from "../chats";
-import { editedAt } from "../db";
-import { THOROUGH } from "../thorough";
-import type { SyncRecord } from "./sync";
+import type { Report } from "./analysis/types";
+import { attachedSchema } from "./attach/schema";
+import { ATTACHED } from "./attach/types";
+import type { StoredChat } from "./chats";
+import { THOROUGH } from "./thorough";
 
-/** Ids become file names, so nothing that could mean another folder is accepted. */
+/** The server takes more, but every id that askvault makes up fits. */
 export const safeId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const time = z.number().min(0).max(8.64e15); // the last moment a Date can hold
 
@@ -156,7 +155,7 @@ const report = z.looseObject({
   model: text,
   vaultId: text,
   vaultLabel: text,
-  state: z.enum(["paused", "over-budget", "done", "failed"]), // never copied while running
+  state: z.enum(["paused", "over-budget", "done", "failed"]), // a running one is exported as paused
   notes: z.array(
     z.looseObject({
       path: text,
@@ -180,39 +179,20 @@ const report = z.looseObject({
   updatedAt: time,
 });
 
-const preferences = z.strictObject({ presets: z.array(text), custom: text });
-
-/** Strict, so that what a later version adds is left alone and not lost. */
-const prompts = z.strictObject({
-  at: time,
-  own: z.array(z.strictObject({ id: safeId, name: text, text, place: number, at: time })),
-  removed: z.array(z.strictObject({ id: safeId, at: time })),
-  hidden: z.array(text),
-  hiddenAt: time,
-});
-
-export const deletion = z.object({ kind: z.enum(["chat", "report"]), id: safeId, at: time });
-
-/** The two records of the kind "preferences". Versions before prompts only know the first, and leave the other as it is. */
-export const PREFERENCES_ID = "assistant";
-export const PROMPTS_ID = "prompts";
-
 /** The chat, untouched, or null when showing it or asking on from it could fail. */
 export const checkChat = (value: unknown): StoredChat | null => (chat.safeParse(value).success ? (value as StoredChat) : null);
 
-/** The record behind some contents, or null when they aren't what they should be. */
-export function toRecord(kind: "chat" | "report", id: string, data: unknown): SyncRecord | null {
-  const checked = (kind === "chat" ? chat : report).safeParse(data);
-  if (!checked.success || checked.data.id !== id) return null;
-  return { kind, id, at: editedAt(checked.data), data };
+/** The same for a report. */
+export const checkReport = (value: unknown): Report | null => (report.safeParse(value).success ? (value as Report) : null);
+
+// ---- when something was edited ----------------------------------------------
+
+/** Renaming or pinning is an edit, but doesn't move a chat in the list, so it has its own time. */
+export function editedAt(item: { updatedAt: number; editedAt?: number }): number {
+  return Math.max(item.updatedAt, item.editedAt ?? 0);
 }
 
-export function isSound({ kind, id, at, data }: SyncRecord): boolean {
-  if (kind === "preferences" && id === PROMPTS_ID) {
-    const checked = prompts.safeParse(data);
-    return checked.success && checked.data.at === at;
-  }
-  if (kind === "preferences") return id === PREFERENCES_ID && preferences.safeParse(data).success;
-  if (data === null) return deletion.safeParse({ kind, id, at }).success;
-  return toRecord(kind, id, data)?.at === at;
+/** A time for a new edit: now, but always later than the ones before it, whatever the clock says. */
+export function nextEdit(...previous: (number | undefined)[]): number {
+  return Math.max(Date.now(), ...previous.map((at) => (at ?? 0) + 1));
 }

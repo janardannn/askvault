@@ -1,4 +1,18 @@
-/** Makes sure only one tab works on a report. Chrome lets go by itself when a tab closes. */
+/**
+ * Makes sure only one place works on a report. Tabs of one browser share a
+ * lock, which the browser lets go of when a tab closes. Another browser is
+ * known by the last time its reading was saved.
+ */
+
+import { desk } from "../desk";
+
+/** A reading is saved at least this often, also when there is nothing new. */
+export const SIGN_OF_LIFE = 30_000;
+/** One that hasn't been saved for this long has stopped. */
+const SILENT = 90_000;
+
+/** For how many more milliseconds a reading counts as going on in another browser. 0 when it has stopped. By the server's clock. */
+export const goesOnFor = (id: string): number => Math.max(0, (desk().savedAt("report", id) ?? 0) + SILENT - desk().now());
 
 // for browsers without the lock manager, this page is all that can be checked
 const here = new Set<string>();

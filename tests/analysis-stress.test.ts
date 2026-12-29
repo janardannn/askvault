@@ -1,8 +1,7 @@
-import "fake-indexeddb/auto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AskRequest } from "@/lib/analysis/ask";
 import { getReport } from "@/lib/reports";
-import { atListPrice, everything, findings, freshStart, noteIn, notesEngine, open, reply, scriptedModel, settled, when } from "./analysis-fakes";
+import { atListPrice, everything, findings, freshStart, later, noteIn, notesEngine, open, reply, scriptedModel, settled, when } from "./analysis-fakes";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -75,6 +74,7 @@ test.each(Array.from({ length: 24 }, (_, i) => i + 1))("whatever happens on the 
         tab.close();
         for (let last = -1; last !== (last = (await getReport(id))!.updatedAt); ) await new Promise((r) => setTimeout(r, 25));
         locks.closeTab();
+        await later();
         tab = openTab();
         analysis = tab.analysis;
       }

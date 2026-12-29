@@ -1,5 +1,4 @@
 /** Stand-ins for thorough-mode tests: an engine over made-up notes, a scripted model and Chrome's locks. */
-import { IDBFactory } from "fake-indexeddb";
 import { expect, vi } from "vitest";
 import { createAnalysis } from "@/lib/analysis";
 import { Unfinished, type Ask, type AskReply, type AskRequest } from "@/lib/analysis/ask";
@@ -10,6 +9,8 @@ import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import type { Engine, Filters, IndexStatus, NoteMeta } from "@/lib/engine/protocol";
 import { getReport } from "@/lib/reports";
 import { isLeftOut } from "@/lib/vault-browser";
+import { desk } from "@/lib/desk";
+import { serverInUse, startDesk } from "./fake-server";
 import { freeModel, stubOpenRouter } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -215,6 +216,14 @@ export function chromeLocks() {
   return { held, closeTab: () => [...held.values()].forEach((release) => release()) };
 }
 
+/** Two minutes later on the server's clock. By then a tab that was closed has said nothing for so long that its reading counts as stopped. */
+export async function later() {
+  const server = serverInUse();
+  const { clock } = server;
+  server.clock = () => clock() + 120_000;
+  await desk().refresh();
+}
+
 // ---- running a whole analysis -----------------------------------------------
 
 export const everything: Scope = { kind: "filters", filters: {} };
@@ -224,9 +233,9 @@ export const decisions = (n: number) =>
 /** How long each wait was, instead of waiting. */
 export const waits: number[] = [];
 
-/** An empty browser with these models on the list. */
+/** An empty database with these models on the list. */
 export async function freshStart(...models: MadeUpModel[]) {
-  globalThis.indexedDB = new IDBFactory();
+  await startDesk();
   waits.length = 0;
   await loadModels(...models);
   return chromeLocks();

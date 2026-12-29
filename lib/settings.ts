@@ -1,8 +1,9 @@
-/** Preferences that aren't secret, kept in localStorage. */
+/** The person's settings, saved in their database. */
 
+import { AUTO_FREE } from "./catalog";
 import { asChoice, type EffortChoice } from "./effort";
 import type { EngineConfig } from "./engine/protocol";
-import { stored, useStored } from "./use-stored";
+import { byField, stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
 
 /** A yes to letting a model read notes. */
@@ -84,7 +85,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
     ]),
   ) as ChatOptions;
 
-const settings = stored<Settings>("askvault.settings.v1", (saved) => {
+function parse(saved: unknown): Settings {
   const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
@@ -97,6 +98,15 @@ const settings = stored<Settings>("askvault.settings.v1", (saved) => {
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
   };
+}
+
+/** Stands for lists that weren't loaded. It looks empty, so `excludedIn` and `excludedAnywhere` refuse to read it. */
+const NOT_LOADED: Settings["excluded"] = Object.freeze({});
+
+const settings = stored<Settings>("settings", parse, {
+  empty: { ...parse(null), excluded: NOT_LOADED },
+  // each yes was given for one model and its companies, so parts of two would make one that nobody gave
+  merge: byField({ join: ["excluded", "carriedOver", "followed"], whole: ["meaning", "rerank"] }),
 });
 
 export const getSettings = settings.get;
@@ -110,12 +120,20 @@ export function saveSettings(change: Partial<Settings> | ((now: Settings) => Par
 
 const NONE: string[] = [];
 
-export function excludedIn({ excluded }: Settings, vaultId: string): string[] {
+/** Not knowing which folders are left out must never look like leaving nothing out. */
+function known({ excluded }: Settings): Settings["excluded"] {
+  if (excluded === NOT_LOADED) throw new Error("Your settings aren't loaded, so askvault doesn't know which folders to leave out.");
+  return excluded;
+}
+
+/** Throws when the settings aren't loaded. */
+export function excludedIn(settings: Settings, vaultId: string): string[] {
+  const excluded = known(settings);
   return excluded[vaultId] ?? excluded[EVERY_VAULT] ?? NONE;
 }
 
-/** For notes that may come from any vault: too many folders is safe, too few isn't. */
-export const excludedAnywhere = ({ excluded }: Settings): string[] => [...new Set(Object.values(excluded).flat())];
+/** For notes that may come from any vault: too many folders is safe, too few isn't. Throws when the settings aren't loaded. */
+export const excludedAnywhere = (settings: Settings): string[] => [...new Set(Object.values(known(settings)).flat())];
 
 /** The person's own choice of folders for a vault. */
 export function leaveOut(vaultId: string, folders: string[]): void {
@@ -173,3 +191,14 @@ export function engineConfig(settings: Settings, apiKey: string, vaultId: string
     ...(rerankIsOn(settings, vaultId) && { rerank: agreed(rerank) }),
   };
 }
+
+// ---- the model ----------------------------------------------------------------
+
+export const DEFAULT_MODEL = AUTO_FREE;
+
+/** The model for all chats that have none of their own. */
+const model = stored<string>("model", (saved) => (typeof saved === "string" && saved ? saved : DEFAULT_MODEL));
+
+export const loadModel = model.get;
+export const saveModel = model.set;
+export const useModel = () => useStored(model);

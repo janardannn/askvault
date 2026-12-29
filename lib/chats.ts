@@ -1,20 +1,10 @@
-/** Persisted conversations — stored locally in IndexedDB, never server-side. */
+/** Saved conversations. They are held in memory, and saved in the person's database behind that. */
 
 import type { UIMessage } from "ai";
-import {
-  announceChange,
-  CHATS_STORE,
-  deleteItem,
-  DELETIONS_STORE,
-  editedAt,
-  nextEdit,
-  putItem,
-  transact,
-  type Deletion,
-} from "./db";
+import { desk, type Next } from "./desk";
 import type { EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
-import { checkChat } from "./storage/records";
+import { checkChat, editedAt, nextEdit } from "./records";
 import { keepReports, thoroughIn, withThorough, type Thorough } from "./thorough";
 
 export interface MetaEvt {
@@ -78,10 +68,9 @@ export function limitsOf(question: UIMessage | undefined, answer: UIMessage | un
   return (scope && scope.kind !== "notes" && scope.filters) || thoroughIn(answer)?.limits || filtersOf(question);
 }
 
+/** Newest first. Waits until all of them are here, and rejects when they can't be loaded. */
 export async function listChats(): Promise<StoredChat[]> {
-  const all = await transact<StoredChat[]>([CHATS_STORE], "readonly", (tx) =>
-    tx.objectStore(CHATS_STORE).getAll(),
-  );
+  const all = await desk().list<StoredChat>("chat");
   return all.map(listable).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
@@ -93,47 +82,26 @@ function listable(chat: StoredChat): StoredChat {
   return { ...chat, title: typeof chat.title === "string" ? chat.title : "Untitled chat", messages: messages.filter(sound) };
 }
 
+/** Null when there is none. Rejects when it can't be loaded. */
 export async function getChat(id: string): Promise<StoredChat | null> {
-  const chat = await transact<StoredChat | undefined>([CHATS_STORE], "readonly", (tx) =>
-    tx.objectStore(CHATS_STORE).get(id),
-  );
-  return chat ? listable(chat) : null;
+  const chat = await desk().get<StoredChat>("chat", id);
+  return chat && listable(chat);
 }
 
-export function putChat(chat: StoredChat): Promise<void> {
-  return putItem("chat", chat);
+export async function putChat(chat: StoredChat): Promise<void> {
+  await change(chat.id, () => chat);
 }
 
 export function deleteChat(id: string): Promise<void> {
-  return deleteItem("chat", id);
+  return desk().remove("chat", id);
 }
 
 /**
  * Changes a chat in one step, so a deletion or an edit that happens meanwhile
- * is never undone. `next` may return null to leave everything as it is.
+ * is never undone. `next` may return null to leave everything as it is. It can
+ * run more than once, so it does nothing else.
  */
-async function change(
-  id: string,
-  next: (now: StoredChat | undefined, gone: Deletion | undefined) => StoredChat | null,
-): Promise<boolean> {
-  let changed = false;
-  await transact([CHATS_STORE, DELETIONS_STORE], "readwrite", (tx) => {
-    const chats = tx.objectStore(CHATS_STORE);
-    const deletions = tx.objectStore(DELETIONS_STORE);
-    const now: IDBRequest<StoredChat | undefined> = chats.get(id);
-    const gone: IDBRequest<Deletion | undefined> = deletions.get(["chat", id]);
-    // requests finish in order, so both are known by now
-    gone.onsuccess = () => {
-      const chat = next(now.result, gone.result);
-      if (!chat) return;
-      chats.put(chat);
-      if (gone.result && gone.result.at < editedAt(chat)) deletions.delete(["chat", id]);
-      changed = true;
-    };
-  });
-  if (changed) announceChange();
-  return changed;
-}
+const change = (id: string, next: Next<StoredChat>): Promise<boolean> => desk().change("chat", id, next);
 
 const time = (value: unknown, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -161,6 +129,7 @@ function fromFile(value: unknown): StoredChat | null {
 
 /** Import chats from an export file, merging by id. The newer of two versions stays. */
 export async function importChats(raw: unknown): Promise<{ added: number; damaged: number }> {
+  await desk().loaded("chat"); // or what is saved already could be taken for new
   const list = Array.isArray(raw) ? raw : (raw as { chats?: unknown } | null)?.chats;
   if (!Array.isArray(list)) throw new Error("There are no chats in this file.");
   let added = 0;
@@ -207,12 +176,10 @@ export async function saveTurn(params: {
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
   if (messages.length === 0) return [];
-  let kept = messages;
   const isNew = (choice: string | null | undefined, before: string | undefined) => choice !== undefined && choice !== (before ?? null);
   await change(params.id, (existing, gone) => {
     if (params.late && gone) return null;
     const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
-    kept = keepReports(messages, existing?.messages); // a reading can have been started in another tab
     return {
       id: params.id,
       // keep a user-renamed title; otherwise derive from the first message
@@ -222,7 +189,7 @@ export async function saveTurn(params: {
       vaultLabel: params.vaultLabel,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-      messages: kept,
+      messages: keepReports(messages, existing?.messages), // a reading can have been started in another tab
       events: params.events ?? existing?.events ?? [],
       pinned: existing?.pinned,
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
@@ -230,7 +197,7 @@ export async function saveTurn(params: {
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
-  return kept;
+  return keepReports(messages, (await getChat(params.id))?.messages);
 }
 
 /**
@@ -238,15 +205,14 @@ export async function saveTurn(params: {
  * A report that is there already stays. Resolves with what the answer holds now, or null when it is gone.
  */
 export async function setThorough(id: string, messageId: string, data: Thorough, vaultId?: string): Promise<Thorough | null> {
-  let holds: Thorough | null = null;
+  const answerIn = (c: StoredChat | null | undefined) => c?.messages?.find((m) => m?.id === messageId);
   await change(id, (c) => {
-    const answer = c?.messages?.find((m) => m?.id === messageId);
-    holds = thoroughIn(answer);
+    const answer = answerIn(c);
+    const holds = thoroughIn(answer);
     if (!c || !holds || (holds.report && holds.report !== data.report)) return null;
-    holds = data;
     return { ...c, messages: c.messages.map((m) => (m === answer ? withThorough(m, data, vaultId) : m)), editedAt: nextEdit(editedAt(c)) };
   });
-  return holds;
+  return thoroughIn(answerIn(await getChat(id)));
 }
 
 /** Rename a chat (marks the title as user-set so it won't auto-overwrite). */

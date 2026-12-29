@@ -1,13 +1,12 @@
 /**
  * User-customizable agent behavior. The read-only "find notes in your vault"
  * base prompt stays LOCKED in code (lib/agent.ts); this only ADDS guidance on
- * top of it — a few curated presets plus a free-form note — persisted locally
+ * top of it — a few curated presets plus a free-form note — saved for the person
  * and injected as an extra system message before each model call. Nothing here
  * can remove the find-notes framing or the never-write guarantee (which is
  * enforced by the toolset, not the prompt, anyway).
  */
 
-import { announceChange } from "./db";
 import { stored, useStored } from "./use-stored";
 
 export interface AgentPreset {
@@ -154,7 +153,7 @@ export interface AgentConfig {
   custom: string; // free-form extra instructions
 }
 
-const config = stored<AgentConfig>("askvault.agentConfig", (saved) => {
+const config = stored<AgentConfig>("assistant", (saved) => {
   const { presets, custom } = (saved ?? {}) as Partial<AgentConfig>;
   return {
     presets: Array.isArray(presets) ? presets.filter((x) => typeof x === "string") : [],
@@ -163,14 +162,9 @@ const config = stored<AgentConfig>("askvault.agentConfig", (saved) => {
 });
 
 export const loadAgentConfig = config.get;
-/** Follows changes made here, in another tab and by a sync. */
+/** Follows changes made here and elsewhere. */
 export const useAgentConfig = () => useStored(config);
-
-/** `announce` tells storage there is something to copy. Off for what came from there. */
-export function saveAgentConfig(cfg: AgentConfig, { announce = true } = {}): void {
-  config.set(cfg);
-  if (announce) announceChange();
-}
+export const saveAgentConfig = config.set;
 
 /** Build the extra system text from a config, or "" if nothing is customized. */
 export function buildExtraInstructions(cfg: AgentConfig): string {

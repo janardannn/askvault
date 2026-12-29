@@ -38,7 +38,7 @@ export function stubOpenRouter(models: object[], chat: (body: any) => Response |
   const bodies: any[] = [];
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const u = String(url?.url ?? url);
-    if (u.includes("/endpoints"))
+    if (/\/models\/./.test(u))
       return Response.json({ data: { endpoints: [{ uptime_last_1d: 100, uptime_last_30m: 100 }] } });
     if (u.includes("/models")) return Response.json({ data: models });
     const body = JSON.parse(init.body);

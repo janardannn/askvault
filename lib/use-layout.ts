@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { kept } from "./use-stored";
 
 /** Sizes and open state of the two side panels, remembered between visits. */
 export interface Layout {
@@ -24,24 +25,18 @@ const onResize = (changed: () => void) => {
   return () => window.removeEventListener("resize", changed);
 };
 
-const KEY = "askvault.layout.v1";
 const DEFAULTS: Layout = { sidebar: 272, sidebarOpen: true, panel: 380, panelOpen: null };
 
-function load(): Layout {
-  try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
-  } catch {
-    return DEFAULTS;
-  }
-}
+/** The one thing besides the link to the folder that stays in this browser, because it fits this window. */
+const saved = kept<Layout>("askvault.layout.v1", (value) => ({ ...DEFAULTS, ...(value as Partial<Layout> | null) }));
 
 export function useLayout(): [Layout, (patch: Partial<Layout>) => void] {
   const [layout, setLayout] = useState(DEFAULTS);
-  useEffect(() => setLayout(load()), []);
+  useEffect(() => setLayout(saved.get()), []);
   const change = useCallback((patch: Partial<Layout>) => {
     setLayout((now) => ({ ...now, ...patch }));
     // each tab keeps its own look, but doesn't undo what another one saved
-    localStorage.setItem(KEY, JSON.stringify({ ...load(), ...patch }));
+    saved.set({ ...saved.get(), ...patch });
   }, []);
   return [layout, change];
 }

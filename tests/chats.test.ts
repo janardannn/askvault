@@ -1,20 +1,25 @@
-import "fake-indexeddb/auto";
-import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { deleteChat, getChat, importChats, listChats, putChat, renameChat, saveTurn, setChatPinned, setThorough, type StoredChat } from "@/lib/chats";
-import { editedAt, listDeletions, onLocalChange, openDb, readState, writeState } from "@/lib/db";
+import { editedAt } from "@/lib/records";
 import { deleteReport, getReport, listReports, putReport } from "@/lib/reports";
-import { loadVaultHandle } from "@/lib/store";
 import { thoroughIn } from "@/lib/thorough";
 import type { Report } from "@/lib/analysis/types";
+import { allSaved, browserOn, startDesk, stopDesk, type FakeServer } from "./fake-server";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-beforeEach(() => {
-  globalThis.indexedDB = new IDBFactory();
+let server: FakeServer;
+beforeEach(async () => {
+  ({ server } = await startDesk());
 });
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
+  await stopDesk();
 });
+/** What was deleted, as the server has it. */
+const deletions = async () => {
+  await allSaved();
+  return [...server.rows.values()].filter((r) => r.gone).map(({ kind, id, at }) => ({ kind, id, at }));
+};
 
 const hello = [{ id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }] }] as any;
 const chat = (over: Partial<StoredChat> = {}): StoredChat => ({
@@ -26,35 +31,6 @@ const report = (over: Partial<Report> = {}): Report => ({
   createdAt: 100, updatedAt: 100, ...over,
 });
 
-/** The database exactly as the previous version of the app left it. */
-async function previousVersion() {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open("askvault", 2);
-    req.onupgradeneeded = () => {
-      req.result.createObjectStore("handles");
-      req.result.createObjectStore("chats", { keyPath: "id" });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  const tx = db.transaction(["handles", "chats"], "readwrite");
-  tx.objectStore("handles").put({ kind: "directory", name: "Garden" }, "vault");
-  tx.objectStore("chats").put(chat({ id: "old1", pinned: true }));
-  tx.objectStore("chats").put(chat({ id: "old2", updatedAt: 200 }));
-  await new Promise((r) => (tx.oncomplete = r));
-  db.close();
-}
-
-test("upgrading keeps every chat and the vault folder", async () => {
-  await previousVersion();
-  expect((await listChats()).map((c) => c.id)).toEqual(["old2", "old1"]);
-  expect((await getChat("old1"))?.pinned).toBe(true);
-  expect(await loadVaultHandle()).toMatchObject({ name: "Garden" });
-  const db = await openDb();
-  expect([...db.objectStoreNames].sort()).toEqual(["chats", "deletions", "handles", "reports", "state"]);
-  db.close();
-});
-
 test("deleting a chat or report leaves a record that it was deleted", async () => {
   await putChat(chat());
   await putReport(report());
@@ -63,41 +39,34 @@ test("deleting a chat or report leaves a record that it was deleted", async () =
   await deleteReport("r1");
   expect(await listChats()).toEqual([]);
   expect(await getReport("r1")).toBeNull();
-  const gone = await listDeletions();
+  const gone = await deletions();
   expect(gone.map((d) => [d.kind, d.id]).sort()).toEqual([["chat", "c1"], ["report", "r1"]]);
   for (const d of gone) expect(d.at).toBeGreaterThanOrEqual(before);
 });
 
 test("deleting something that isn't there records nothing", async () => {
   await deleteChat("never");
-  expect(await listDeletions()).toEqual([]);
-});
-
-test("a deletion outlasts a chat stamped by a clock that runs ahead", async () => {
-  const ahead = Date.now() + 86_400_000;
-  await putChat(chat({ updatedAt: ahead }));
-  await deleteChat("c1");
-  expect((await listDeletions())[0].at).toBeGreaterThan(ahead);
+  expect(await deletions()).toEqual([]);
 });
 
 test("an import edited after the deletion brings the chat back", async () => {
   await putChat(chat());
   await deleteChat("c1");
-  const [gone] = await listDeletions();
+  const [gone] = await deletions();
   expect(await importChats([chat({ updatedAt: gone.at + 5, title: "Newer" })])).toEqual({ added: 1, damaged: 0 });
   expect((await getChat("c1"))?.title).toBe("Newer");
-  expect(await listDeletions()).toEqual([]);
+  expect(await deletions()).toEqual([]);
 });
 
-test("restoring a deleted chat from a backup sticks, instead of being deleted again by the next sync", async () => {
+test("restoring a deleted chat from a backup sticks, also when it is older than the deletion", async () => {
   await putChat(chat());
   await deleteChat("c1");
-  const [gone] = await listDeletions();
+  const [gone] = await deletions();
   expect(await importChats({ chats: [chat()] })).toEqual({ added: 1, damaged: 0 });
   const back = (await getChat("c1"))!;
   expect(back.updatedAt).toBe(100); // its place in the list is unchanged
   expect(editedAt(back)).toBeGreaterThan(gone.at);
-  expect(await listDeletions()).toEqual([]);
+  expect(await deletions()).toEqual([]);
 });
 
 test("an older import never replaces a newer chat, and times that aren't numbers are ignored", async () => {
@@ -125,7 +94,7 @@ test("a message sent in a chat that was just deleted keeps the chat", async () =
   await deleteChat("c1");
   await saveTurn({ id: "c1", messages: hello, model: "a/b", vaultLabel: "Garden" });
   expect(await getChat("c1")).not.toBeNull();
-  expect(await listDeletions()).toEqual([]);
+  expect(await deletions()).toEqual([]);
 });
 
 test("an answer that finishes after its chat was deleted leaves it deleted", async () => {
@@ -134,13 +103,13 @@ test("an answer that finishes after its chat was deleted leaves it deleted", asy
   await deleteChat("c1");
   await saveTurn({ ...turn, late: true });
   expect(await getChat("c1")).toBeNull();
-  expect(await listDeletions()).toHaveLength(1);
+  expect(await deletions()).toHaveLength(1);
 
   // whichever of the two gets there first
   await saveTurn(turn);
   await Promise.all([saveTurn({ ...turn, late: true }), deleteChat("c1"), saveTurn({ ...turn, late: true }), renameChat("c1", "Back"), setChatPinned("c1", true)]);
   expect(await getChat("c1")).toBeNull();
-  expect(await listDeletions()).toHaveLength(1);
+  expect(await deletions()).toHaveLength(1);
 });
 
 test("damaged chats in a file are counted, and never stored", async () => {
@@ -168,20 +137,6 @@ test("reports are listed newest first", async () => {
   expect((await listReports()).map((r) => r.id)).toEqual(["b", "a"]);
 });
 
-test("small saved values survive, and changes are announced", async () => {
-  await writeState("k", { a: 1 });
-  expect(await readState("k")).toEqual({ a: 1 });
-  await writeState("k", undefined);
-  expect(await readState("k")).toBeUndefined();
-  let changes = 0;
-  const stop = onLocalChange(() => changes++);
-  await putChat(chat());
-  await deleteChat("c1");
-  stop();
-  await putChat(chat());
-  expect(changes).toBe(2);
-});
-
 test("an older file brings back the report that a newer chat lost, and a turn never takes one away", async () => {
   const plan = (report?: string) => [...hello, { id: "a", role: "assistant", parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, ...(report && { report }) } }] }] as any;
   const held = async () => (await getChat("c1"))!.messages.map((m) => thoroughIn(m)?.report);
@@ -202,4 +157,51 @@ test("a chat whose messages are gone can be gone on with", async () => {
   const [open] = await listChats();
   await saveTurn({ id: open.id, messages: [...open.messages, ...hello], model: "a/b", vaultLabel: "Garden" });
   expect((await getChat(open.id))!.messages).toHaveLength(1);
+});
+
+// ---- the same chats in two browsers -----------------------------------------
+
+const said = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] }) as any;
+
+test("a rename there and a question here are both kept", async () => {
+  await putChat(chat());
+  await allSaved();
+  const there = await browserOn(server);
+  await there.change<StoredChat>("chat", "c1", (c) => ({ ...c!, title: "Plans", titleCustom: true, pinned: true }), { sure: true });
+  await saveTurn({ id: "c1", messages: [...hello, said("And now?")], model: "a/b", vaultLabel: "Garden" });
+  await allSaved();
+  expect(server.data("chat", "c1")).toMatchObject({ title: "Plans", pinned: true, messages: [{ id: "m1" }, { id: "And now?" }] });
+  expect(await getChat("c1")).toMatchObject({ title: "Plans" });
+  await there.close();
+});
+
+test("a chat deleted there stays deleted when an answer ends here, and comes back with a new question", async () => {
+  const turn = { id: "c1", messages: hello, model: "a/b", vaultLabel: "Garden" };
+  await saveTurn(turn);
+  await allSaved();
+  server.delete("chat", "c1");
+  await saveTurn({ ...turn, late: true });
+  await allSaved();
+  expect(await getChat("c1")).toBeNull();
+  expect(server.ids("chat")).toEqual([]);
+  await saveTurn(turn);
+  await allSaved();
+  expect(server.ids("chat")).toEqual(["c1"]);
+});
+
+test("chats that can't be loaded are never taken for none", async () => {
+  await putChat(chat());
+  await allSaved();
+  const items = server.remote.items;
+  server.withheld.add("chat/c1");
+  server.remote.items = (kinds, ...rest) => {
+    if (kinds.includes("chat")) server.breakAfter = 0;
+    return items(kinds, ...rest);
+  };
+  await startDesk(server, () => new Promise(() => {}));
+  await expect(listChats()).rejects.toThrow("didn't load completely");
+  await expect(listReports()).rejects.toThrow("didn't load completely");
+  await expect(getChat("c1")).rejects.toThrow("didn't load completely");
+  await expect(importChats([chat({ title: "Older" })])).rejects.toThrow("didn't load completely");
+  expect(server.data("chat", "c1").title).toBe("Hello");
 });
