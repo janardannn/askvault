@@ -159,15 +159,18 @@ export function apply(graph: Graph, steps: Step[], why: { from: Origin; now?: nu
   return next;
 }
 
-/** Puts back what one change did, as far as nothing else has been built on it since. */
+/** Puts back what one change did. What was changed again since stays as it is, with everything it hangs from. */
 export function takeBack(graph: Graph, learnedId: string): Graph {
-  const change = graph.learned.find((l) => l.id === learnedId);
-  if (!change) return graph;
+  const at = graph.learned.findIndex((l) => l.id === learnedId);
+  if (at < 0) return graph;
   const nodes = { ...graph.nodes };
-  for (const [id, was] of Object.entries(change.before)) {
+  const later = new Set(graph.learned.slice(0, at).flatMap((l) => Object.keys(l.before)));
+  for (const [id, was] of Object.entries(graph.learned[at].before)) {
+    if (later.has(id)) continue;
     if (was) nodes[id] = was;
     else delete nodes[id];
   }
+  for (const id of Object.keys(nodes)) for (const above of graph.nodes[id] ? pathOf(graph, id) : []) nodes[above.id] ??= above;
   return sound({ ...graph, nodes, learned: graph.learned.filter((l) => l.id !== learnedId) });
 }
 

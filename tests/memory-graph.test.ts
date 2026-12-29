@@ -63,9 +63,17 @@ test("a change can be taken back whole", () => {
 test("taking back an old change keeps what was built on it whole", () => {
   const first = start();
   const second = apply(first, [{ do: "add", id: "oslo", kind: "point", title: "Oslo", parent: "boat", links: ["berth"] }], { ...why, now: 2_000 });
-  const back = takeBack(second, first.learned[0].id); // everything the point hung from is gone
-  expect(ids(back)).toEqual([]);
+  const back = takeBack(second, first.learned[0].id);
+  expect(ids(back)).toEqual(["berth", "boat", "oslo", "sea"]);
+  expect(back.nodes.berth.links).toEqual(["oslo"]);
   expect(back.learned).toHaveLength(1);
+});
+
+test("taking back an old change doesn't undo a later one", () => {
+  const second = apply(start(), [{ do: "change", id: "berth", text: "Costs 1500." }], why);
+  const third = apply(second, [{ do: "change", id: "berth", text: "Costs 1600." }], why);
+  expect(takeBack(third, third.learned[1].id).nodes.berth.text).toBe("Costs 1600.");
+  expect(takeBack(third, third.learned[0].id).nodes.berth.text).toBe("Costs 1500.");
 });
 
 test("nothing is written down for a step that changed nothing", () => {

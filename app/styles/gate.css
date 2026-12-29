@@ -94,6 +94,11 @@
 .secret-box textarea { min-height: 46px; padding-right: 96px; font-family: var(--font-mono-stack); font-size: 13px; overflow-wrap: anywhere; resize: none; }
 .secret-box .secret { -webkit-text-security: disc; }
 .secret-box .secret::placeholder { -webkit-text-security: none; }
+.secret-box.one textarea { padding-right: 48px; font-family: inherit; font-size: 14px; }
+.secret-box .icon-btn { position: absolute; top: 6px; right: 6px; }
+.form .tick { flex-direction: row; align-items: flex-start; gap: 10px; color: var(--text); }
+.form .tick input { margin-top: 1px; }
+.form .tick small { display: block; color: var(--faint); font-size: 12px; font-weight: 400; }
 .secret-box .ghost-sm { position: absolute; top: 6px; right: 6px; background: var(--bg-3); }
 
 .found-db { display: flex; gap: 13px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--well); }
