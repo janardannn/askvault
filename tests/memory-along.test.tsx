@@ -21,7 +21,7 @@ import { getSettings, leaveOut, learnFromOpened, learnWith, saveSettings } from 
 import { FakeRemote } from "./fake-remote";
 import { allSaved, serverInUse } from "./fake-server";
 import { stubBrowser, stubOpenRouter, until } from "./helpers";
-import { $, $$, ask, closeApp, control, MODELS, openApp, press, resetApp, toolCall } from "./ui-app";
+import { $, $$, ask, closeApp, control, MODELS, openApp, press, resetApp, toolCall, type } from "./ui-app";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const PAID = "maker/steady";
@@ -124,6 +124,23 @@ test("nothing is learned from the notes of a chat the memory is kept out of", as
   await press("Memory", await until(() => $(".view:not([hidden]) .composer")));
   await ask("When do I sail?");
   await answered();
+  await pause();
+  expect(learned()).toEqual([]);
+});
+
+test("nothing is learned from a hidden chat, while it is written or later, and it can still use the memory", async () => {
+  answer = reads(["Journal/Long.md"]);
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => control("Memory", $(".composer")!));
+  await press(/^Hidden/, $(".sidebar")!);
+  type(await until(() => $<HTMLTextAreaElement>("[role=dialog] textarea")), "a fine passphrase");
+  await press("Open", $("[role=dialog]")!);
+  await press("New hidden chat");
+  expect((await until(() => control("Memory", $(".view:not([hidden]) .composer")!))).getAttribute("aria-pressed")).toBe("true");
+  await ask("When do I sail?");
+  await answered();
+  await pause();
+  await press("New chat", $(".sidebar")!); // left for another one, which is when it would be read at once
   await pause();
   expect(learned()).toEqual([]);
 });

@@ -2,8 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { SHORTEST_PASSPHRASE, WrongPassphrase } from "@/lib/lock";
-import { lastChoice } from "@/lib/lock-store";
+import { keepChoice, lastChoice } from "@/lib/lock-store";
+import { CantHoldKey, NotDone, wayHere } from "@/lib/passkey";
 import type { Safe } from "@/lib/safe";
+import { useCanUsePasskeys } from "@/lib/use-memory";
 import { Icon, IconButton } from "../ui/Icon";
 import { ErrorText, messageOf } from "./GateFrame";
 
@@ -46,7 +48,7 @@ const TIMES = [
 ] as const;
 
 /** How long this browser keeps it open. It never asks while the app is open. */
-const Keep = ({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) => (
+export const Keep = ({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) => (
   <label>
     Remember on this browser
     <select className="field" value={minutes} onChange={(e) => onChange(Number(e.target.value))}>
@@ -66,22 +68,35 @@ const Keep = ({ minutes, onChange }: { minutes: number; onChange: (minutes: numb
 );
 const isOffered = (minutes: number) => TIMES.some(({ list }) => list.some(([value]) => value === minutes));
 
-/** One form for a first passphrase, opening with it, and changing it. */
-export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; mode: "create" | "open" | "change"; onDone?: () => void; children?: React.ReactNode }) {
-  const [now, setNow] = useState("");
-  const [next, setNext] = useState("");
-  const [again, setAgain] = useState("");
-  const [keep, setKeep] = useState<number | null>(null); // minutes, once chosen here
+/** How long it is kept, in minutes. What is chosen is offered again until something else is, also when nothing was opened with it. */
+export function useKeep(): [minutes: number, choose: (minutes: number) => void] {
+  const [chosen, setChosen] = useState<number | null>(null);
   const [before, setBefore] = useState(0);
   useEffect(() => {
     let live = true;
     void lastChoice().then((minutes) => live && isOffered(minutes) && setBefore(minutes));
     return () => void (live = false);
   }, []);
-  const minutes = keep ?? before;
+  const choose = (minutes: number) => {
+    setChosen(minutes);
+    void keepChoice(minutes);
+  };
+  return [chosen ?? before, choose];
+}
+
+const BUTTONS = { create: "Set passphrase", open: "Open", prove: "Open", change: "Change passphrase" };
+
+/** One form for a first passphrase, opening with it, changing it, and "prove": making sure that it is the person, while it is open. */
+export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; mode: keyof typeof BUTTONS; onDone?: () => void; children?: React.ReactNode }) {
+  const [now, setNow] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [minutes, setMinutes] = useKeep();
+  const isOffered = useCanUsePasskeys() && mode === "open" && !safe.here;
+  const [withPasskey, setWithPasskey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isNew = mode !== "open";
+  const isNew = mode === "create" || mode === "change";
   const enough = (mode === "create" || now) && (!isNew || (next.length >= SHORTEST_PASSPHRASE && again));
 
   async function submit(e: FormEvent) {
@@ -93,14 +108,20 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
     setError(null);
     try {
       if (mode === "create") await safe.create(next, minutes);
-      else if (mode === "open") await safe.open(now, minutes);
-      else await safe.change(now, next);
+      else if (mode === "prove") await safe.prove(now);
+      else if (mode === "change") await safe.change(now, next);
+      else {
+        if (withPasskey) await safe.addPasskey(now); // first, since this form is gone once it is open
+        await safe.open(now, minutes);
+      }
       setNow("");
       setNext("");
       setAgain("");
       onDone?.();
     } catch (err) {
-      setError(messageOf(err));
+      const isWithout = withPasskey && (err instanceof NotDone || err instanceof CantHoldKey);
+      setError(isWithout ? `${wayHere().replace(/^y/, "Y")} wasn’t set up. ${err instanceof CantHoldKey ? `${err.message} Or p` : "P"}ress Open to go on without it.` : messageOf(err));
+      if (isWithout) setWithPasskey(false);
       if (err instanceof WrongPassphrase) first?.select(); // typing again replaces it, since nobody sees what is there
     } finally {
       setBusy(false);
@@ -109,22 +130,31 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
 
   return (
     <form className="form" onSubmit={submit}>
-      {mode !== "create" && <SecretField label={mode === "open" ? "Your passphrase" : "Passphrase now"} value={now} onChange={setNow} focus />}
+      {mode !== "create" && <SecretField label={mode === "change" ? "Passphrase now" : "Your passphrase"} value={now} onChange={setNow} focus />}
       {isNew && (
         <>
           <SecretField label={mode === "create" ? "Passphrase" : "New passphrase"} value={next} onChange={setNext} hint={`At least ${SHORTEST_PASSPHRASE} characters. Four or five words in a row are strong, and easy to remember.`} />
           <SecretField label="Once more" value={again} onChange={setAgain} />
           <p className="set-warning">
-            <strong>Nobody can recover it.</strong> askvault never gets to see it. If you forget it, the saved copy of your notes and the memory are lost. Your chats, reports and the notes themselves aren’t. Write it down, or put it in a password manager.
+            <strong>Nobody can recover it.</strong> askvault never gets to see it. If you forget it, the memory and the saved copy of your notes are lost. Your chats, reports and the notes themselves aren’t. Write it down, or put it in a password manager.
           </p>
         </>
       )}
-      {mode !== "change" && <Keep minutes={minutes} onChange={setKeep} />}
+      {(mode === "create" || mode === "open") && <Keep minutes={minutes} onChange={setMinutes} />}
+      {isOffered && (
+        <label className="tick">
+          <input type="checkbox" checked={withPasskey} onChange={(e) => setWithPasskey(e.target.checked)} />
+          <span>
+            Unlock with {wayHere()} next time
+            <small>Your browser asks for it once now. The passphrase keeps working.</small>
+          </span>
+        </label>
+      )}
       <div className="setup-row">
         {children}
         <button type="submit" className="primary" disabled={!enough || busy}>
           <Icon name="lock" size={17} />
-          {busy ? "One moment" : mode === "create" ? "Set passphrase" : mode === "open" ? "Open" : "Change passphrase"}
+          {busy ? "One moment" : BUTTONS[mode]}
         </button>
       </div>
       <ErrorText text={error} />

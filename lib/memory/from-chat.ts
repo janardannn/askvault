@@ -74,7 +74,7 @@ export function nextToLearn(
   let best: { chat: StoredChat; wait: number } | null = null;
   const start = startOf(graph);
   for (const chat of chats) {
-    if (chat.memory === false || busy.has(chat.id) || chat.updatedAt < start) continue;
+    if (chat.memory === false || chat.hidden || busy.has(chat.id) || chat.updatedAt < start) continue;
     const last = chat.messages.at(-1);
     if (!last || last.role !== "assistant" || graph.seen[chat.id] === markOf(last)) continue;
     const quiet = now - chat.updatedAt;

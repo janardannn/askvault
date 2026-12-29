@@ -86,7 +86,6 @@ async function openCopy() {
   await press(/^Use the saved copy of Fjord notes/);
   await until(() => $(".app .starter"));
 }
-const goOn = () => press("Continue without memory");
 
 test("a browser without the folder is offered the saved copy, and opens it with the passphrase", async () => {
   await openCopy();
@@ -121,7 +120,7 @@ test("asking works from the copy: what the model looks up comes out of it", asyn
   expect(notice()).toContain("Using your saved notes"); // it stays
 });
 
-test("when the passphrase check can't be loaded there is a way back, and another try", async () => {
+test("when the passphrase check can't be loaded, nothing opens, and there is another try", async () => {
   const { remote } = serverInUse();
   const { read } = remote;
   let fail = () => {};
@@ -132,32 +131,27 @@ test("when the passphrase check can't be loaded there is a way back, and another
     throw new ServerProblem("database", "Your database can't be reached right now.", 503);
   };
   show();
-  await goOn(); // it is still looking there too
-  await press(/^Use the saved copy/);
-  await until(() => page().includes("Looking for your passphrase"));
-  await press("Back"); // also while it is still looking
-  await press(/^Use the saved copy/);
+  await until(() => page().includes("Opening askvault"));
   fail();
   expect((await until(() => $("[role=alert]"))).textContent).toContain("can't be reached");
-  await press("Back");
-  await until(() => page().includes("Welcome back"));
-  await press(/^Use the saved copy/);
+  expect(page()).not.toContain("Welcome back"); // nothing opens before it was asked for
   remote.read = read;
   await press("Try again");
   await givePassphrase();
+  await until(() => page().includes("Welcome back"));
+  await press(/^Use the saved copy/);
   await until(() => $(".app .starter"));
 });
 
 test("a wrong passphrase is said plainly, and another try is possible", async () => {
   show();
-  await goOn();
-  await press(/^Use the saved copy/);
   await givePassphrase("four words in a bow");
   expect((await until(() => $("[role=alert]"))).textContent).toBe("That passphrase isn’t right.");
   expect($(".app")).toBeNull();
   const field = $<HTMLTextAreaElement>(".secret-box textarea")!;
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, "four words in a bow".length]); // typing again replaces it
   await givePassphrase();
+  await press(/^Use the saved copy/);
   await until(() => $(".app .starter"));
 });
 
@@ -203,20 +197,24 @@ test("the same goes for a folder that only another vault with these notes leaves
   expect(JSON.stringify(bodies)).not.toMatch(/giraffe pills|Doctor visit/);
 });
 
-test("a copy whose passphrase is gone says so, and there is a way back", async () => {
+test("a copy whose passphrase is gone doesn't open with a new one, and says so", async () => {
   serverInUse().delete("lock", "key");
   show();
+  const [first, second] = await until(() => (page().includes("Set your passphrase") ? $$(".gate textarea") : null));
+  type(first, "another fine passphrase");
+  type(second, "another fine passphrase");
+  await press("Set passphrase");
   await press(/^Use the saved copy/);
-  await until(() => page().includes("There is no passphrase any more"));
-  await press("Back");
-  await until(() => control(/^Go on without notes/));
+  await until(() => $("[role=alert]"));
+  expect($(".app")).toBeNull();
+  expect(control(/^Go on without notes/)).toBeTruthy();
 });
 
 test("somebody who never saved a copy isn't offered one", async () => {
   const server = serverInUse();
   for (const id of server.ids("chunk")) server.delete("chunk", id);
   show();
-  await goOn();
+  await givePassphrase();
   await until(() => control(/^Go on without notes/));
   await new Promise((r) => setTimeout(r, 50));
   expect(control(/^Use the saved copy/)).toBeUndefined();
@@ -224,7 +222,7 @@ test("somebody who never saved a copy isn't offered one", async () => {
 
 test("without notes it says that the model can't read any, and offers nothing that needs them", async () => {
   show();
-  await goOn();
+  await givePassphrase();
   await press(/^Go on without notes/);
   await until(() => notice());
   expect(notice()).toContain("The model can’t read your notes here.");
@@ -242,12 +240,11 @@ test("without notes it says that the model can't read any, and offers nothing th
 
 test("from there the copy can still be opened, and the line above the message box changes", async () => {
   show();
-  await goOn();
+  await givePassphrase();
   await press(/^Go on without notes/);
   await until(() => notice().includes("can’t read your notes"));
   await press("Open notes", $(".standing")!);
   await press(/^Use the saved copy/, await until(() => $(".open-notes")));
-  await givePassphrase();
   await until(() => notice().includes("Using your saved notes"));
   await until(() => $(".topbar")!.textContent!.includes("3 notes"));
 });

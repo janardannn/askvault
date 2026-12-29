@@ -39,6 +39,8 @@ export interface SessionOptions {
   effort: EffortChoice | null;
   /** Whether the memory is used in this chat. */
   remembers: boolean;
+  /** Whether a new chat is saved as a hidden one, see lib/hidden.ts. */
+  outOfSight: boolean;
   /** For the next question. An answer keeps the ones its question was sent with. */
   filters: Filters;
   /** A stored version of the same messages that came in since. */
@@ -204,9 +206,9 @@ export function useChatSession(opts: SessionOptions) {
   const [notSaved, setNotSaved] = useState<string | null>(null);
   const persist = useCallback(
     async (messages: UIMessage[], { late }: { late: boolean }) => {
-      const { model: used, vaultLabel, own, effort, remembers, onSaved } = live.current;
+      const { model: used, vaultLabel, own, effort, remembers, outOfSight, onSaved } = live.current;
       try {
-        takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, held, late }));
+        takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, hidden: outOfSight, held, late }));
         setNotSaved(null);
       } catch (err) {
         setNotSaved(err instanceof Error ? err.message : String(err));

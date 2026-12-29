@@ -18,6 +18,8 @@ export interface NoteTarget {
 /** What any part of the workspace can ask the rest to do. */
 export interface Actions {
   newChat: () => void;
+  /** The same for a hidden one, see lib/hidden.ts. */
+  newHidden: () => void;
   /** Switches the message box to Thorough. */
   goThorough: () => void;
   openChat: (id: string) => void;

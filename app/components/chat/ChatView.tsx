@@ -67,12 +67,15 @@ export const emptyInfo = (model: string): ChatInfo => ({
 /** What isn't sent yet in one chat, for as long as the tab is open. */
 export interface KeptDraft extends Unsent {
   /** Set for a chat without any question, with its own choices. No list has it. */
-  fresh?: { pref: string | null; effort: EffortChoice | null; memory: boolean };
+  fresh?: { pref: string | null; effort: EffortChoice | null; memory: boolean; hidden: boolean };
 }
 
 export interface ChatViewProps {
   id: string;
+  /** Another chat is in front. */
   hidden: boolean;
+  /** One of the hidden chats, see lib/hidden.ts. */
+  outOfSight: boolean;
   initialMessages: UIMessage[];
   initialEvents: MetaEvt[];
   /** A stored version of the same messages that came in since. */
@@ -98,7 +101,8 @@ export interface ChatViewProps {
   /** The path of the note open in the side panel. */
   note: string | null;
   chats: StoredChat[];
-  reports: Report[];
+  /** The ones that may be shown in lists. */
+  listed: { chats: StoredChat[] | null; reports: Report[] | null };
   /** A report to bring into view. A new `key` does it again. */
   goTo: { key: number; report: string } | null;
   /** The report that has the whole window. */
@@ -120,7 +124,7 @@ export function ChatView(props: ChatViewProps) {
   const idx = useNoteIndex();
   const session = useChatSession({ ...props, workspace, vaultLabel: vault.label });
   const { messages, events, model, busy } = session;
-  useChatAlong({ remembers: props.remembers, messages, busy, model, idx });
+  useChatAlong({ learns: props.remembers && !props.outOfSight, messages, busy, model, idx });
   const { space, reuse } = useSettings().chat;
   const { memory } = useMemory();
   const isLocked = useSafeState().is === "closed";
@@ -287,8 +291,8 @@ export function ChatView(props: ChatViewProps) {
   );
   const empty = messages.length === 0;
   const keepUnsent = useCallback(
-    (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort, memory: props.remembers } }) }) : drafts.delete(id)),
-    [drafts, id, empty, own, effort, props.remembers],
+    (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort, memory: props.remembers, hidden: props.outOfSight } }) }) : drafts.delete(id)),
+    [drafts, id, empty, own, effort, props.remembers, props.outOfSight],
   );
   return (
     <div className="view chat-view" hidden={hidden}>
@@ -301,7 +305,7 @@ export function ChatView(props: ChatViewProps) {
       >
         <div className="column">
           {empty ? (
-            <StartPage mode={props.mode} chats={props.chats} reports={props.reports} onAsk={(text) => send({ text, ...webNow() })} />
+            <StartPage mode={props.mode} chats={props.listed.chats ?? []} reports={props.listed.reports ?? []} onAsk={(text) => send({ text, ...webNow() })} />
           ) : (
             <Messages
               messages={messages}

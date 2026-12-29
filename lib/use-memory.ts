@@ -1,11 +1,13 @@
 "use client";
 
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { EMPTY, type Graph } from "./memory/graph";
 import type { Along } from "./memory/along";
 import type { Meaning } from "./memory/meaning";
 import type { Memory } from "./memory/memory";
 import type { Remote } from "./remote";
+import type { PasskeyLock } from "./lock";
+import { canUsePasskeys } from "./passkey";
 import type { Safe, SafeState } from "./safe";
 
 export interface MemoryContextValue {
@@ -24,8 +26,6 @@ export interface MemoryContextValue {
   along?: Along | null;
   /** Finds entries by meaning. Null outside the workspace. */
   meaning: Meaning | null;
-  /** Shows the lock screen again, for somebody who went on without the passphrase. */
-  unlock?: () => void;
   /** Set where a problem can be tried away. */
   tryAgain?: () => void;
 }
@@ -42,4 +42,20 @@ export function useGraph(): Graph {
 export function useSafeState(): SafeState {
   const { safe } = useMemory();
   return useSyncExternalStore(safe?.onChange ?? nothing, () => safe?.state ?? UNKNOWN, () => UNKNOWN);
+}
+
+const NO_PASSKEYS: PasskeyLock[] = [];
+/** What opens the lock besides the passphrase. */
+export function usePasskeys(safe: Safe | null): PasskeyLock[] {
+  return useSyncExternalStore(safe?.onChange ?? nothing, () => safe?.passkeys ?? NO_PASSKEYS, () => NO_PASSKEYS);
+}
+/** Whether this browser can ask for a fingerprint. Null until it has said so. */
+export function useCanUsePasskeys(): boolean | null {
+  const [can, setCan] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void canUsePasskeys().then((yes) => live && setCan(yes));
+    return () => void (live = false);
+  }, []);
+  return can;
 }

@@ -179,3 +179,5 @@
 .lock-head { margin-bottom: 22px; }
 .lock-head h1 { margin: 16px 0 6px; font-size: 24px; font-weight: 620; letter-spacing: -0.03em; }
 .lock-foot { display: flex; justify-content: space-between; gap: 16px; margin: 18px 0 14px; }
+.lock-forgot { margin-top: 18px; }
+.lock-over { display: grid; gap: 12px; justify-items: start; margin-top: 10px; color: var(--muted); font-size: 13px; line-height: 1.5; }

@@ -82,7 +82,7 @@ export function googleSignIn(env: ServerEnv, db: PrismaClient): Pick<Server, "wh
       const found = await auth.api.getSession({ headers: new Headers({ cookie: cookies }) });
       if (!found) return null;
       const { id, name, email, emailVerified, hd } = found.user as typeof found.user & { hd?: string | null };
-      return { id, name, email, hd: hd ?? null, verified: emailVerified } satisfies Person;
+      return { id, name, email, hd: hd ?? null, verified: emailVerified, since: new Date(found.session.createdAt).getTime() } satisfies Person;
     },
 
     async signIn(request) {

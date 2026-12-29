@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Report } from "./analysis/types";
-import { deleteChat, listChats, renameChat, setChatPinned, type StoredChat } from "./chats";
+import { deleteChat, listChats, renameChat, setChatHidden, setChatPinned, type StoredChat } from "./chats";
 import { desk } from "./desk";
 import { editedAt } from "./records";
 import type { Workspace } from "./workspace";
@@ -14,6 +14,7 @@ export interface Library {
   saved: (own?: string) => Promise<void>;
   renameChat: (id: string, title: string) => Promise<void>;
   pinChat: (id: string, pinned: boolean) => Promise<void>;
+  hideChat: (id: string, hidden: boolean) => Promise<void>;
   removeChat: (id: string) => Promise<void>;
   renameReport: (id: string, title: string) => Promise<void>;
   removeReport: (id: string) => Promise<void>;
@@ -100,6 +101,7 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
       saved,
       renameChat: (id, title) => then(renameChat(id, title)),
       pinChat: (id, pinned) => then(setChatPinned(id, pinned)),
+      hideChat: (id, hidden) => then(setChatHidden(id, hidden)),
       removeChat: (id) => then(deleteChat(id)),
       renameReport: (id, title) => then(analysis.rename(id, title)),
       removeReport: (id) => then(analysis.remove(id)),

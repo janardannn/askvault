@@ -14,7 +14,7 @@ import { remote, ServerProblem } from "@/lib/remote";
 import { openCopy, startCopy } from "@/lib/saved-copy";
 import { excludedAnywhere, getSettings, saveModel, saveSettings, useModel } from "@/lib/settings";
 import { unsavedNow } from "@/lib/unsaved";
-import { AccountContext, type Account } from "@/lib/use-account";
+import { AccountContext, useJustSignedIn, type Account } from "@/lib/use-account";
 import type { SettingsSection } from "@/lib/use-actions";
 import { closeWorkspace } from "@/lib/use-workspace";
 import type { KnownVault } from "@/lib/vaults";
@@ -126,6 +126,7 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
     [me, onMe, keyProblem, leave],
   );
   const onSignOut = () => void account.signOut().catch(go.again);
+  const isSure = useJustSignedIn(me);
 
   let content: React.ReactNode;
   if (state === "loading")
@@ -169,7 +170,7 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
     const inner = <Notes key={place} account={account} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
     content = place ? (
       <MemoryProvider remote={remote} person={me.person!.email}>
-        <LockScreen onSignOut={onSignOut}>{inner}</LockScreen>
+        <LockScreen isSure={isSure} onSignOut={onSignOut}>{inner}</LockScreen>
       </MemoryProvider>
     ) : (
       inner

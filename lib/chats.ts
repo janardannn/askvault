@@ -9,7 +9,7 @@ import type { Filters } from "./engine/protocol";
 import { withoutNotes } from "./keep";
 import { isInVault } from "./keep-shapes";
 import { checkChat, editedAt, nextEdit } from "./records";
-import { keepReports, thoroughIn, withThorough, type Thorough } from "./thorough";
+import { keepReports, reportsIn, thoroughIn, withThorough, type Thorough } from "./thorough";
 
 export interface MetaEvt {
   id: string;
@@ -45,6 +45,10 @@ export interface StoredChat {
   memory?: false;
   /** When it was let in again. What was said before stays unread. */
   learnFrom?: number;
+  /** Kept out of sight, see lib/hidden.ts. Nothing is learned from it either. */
+  hidden?: true;
+  /** The reports that were ever in it while it was hidden, also those that were edited out since. */
+  hides?: string[];
 }
 
 export function newChatId(): string {
@@ -123,7 +127,7 @@ const change = (id: string, next: Next<StoredChat>): Promise<boolean> =>
 const EVENT = { id: true, kind: true, label: true, reason: true, detail: false, model: true, settings: true, afterId: true } satisfies Record<keyof MetaEvt, boolean>;
 const CHAT = {
   id: true, title: true, model: true, vaultLabel: true, createdAt: true, updatedAt: true, editedAt: true, messages: true, events: true,
-  pinned: true, titleCustom: true, named: true, pref: true, effort: true, choseAt: true, memory: true, learnFrom: true,
+  pinned: true, titleCustom: true, named: true, pref: true, effort: true, choseAt: true, memory: true, learnFrom: true, hidden: true, hides: true,
 } satisfies Record<keyof StoredChat, boolean>;
 const only = <T extends object>(value: T, fields: Record<string, boolean>) => Object.fromEntries(Object.entries(value).filter(([key]) => fields[key])) as T;
 
@@ -260,6 +264,8 @@ export async function saveTurn(params: {
   effort?: EffortChoice | null;
   /** Whether the memory is used in it. Missing leaves it as it is. */
   memory?: boolean;
+  /** Whether a new chat starts out hidden. One that is saved already stays as it is. */
+  hidden?: boolean;
   /** The ids of all messages that were ever shown here. What is saved besides them was said in another browser, and stays. */
   held?: ReadonlySet<string>;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
@@ -293,6 +299,7 @@ export async function saveTurn(params: {
       effort: params.effort === undefined ? existing?.effort : (params.effort ?? undefined),
       ...((params.memory ?? existing?.memory) === false && { memory: false as const }),
       ...(existing?.learnFrom && { learnFrom: existing.learnFrom }),
+      ...((existing ? existing.hidden : params.hidden) && { hidden: true as const, hides: hidesOf(existing) }),
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
@@ -345,6 +352,17 @@ export async function setChatMemory(id: string, on: boolean): Promise<void> {
     if (!c || (c.memory !== false) === on) return null;
     const { memory: _, ...rest } = c;
     return { ...rest, ...(on ? { learnFrom: Date.now() } : { memory: false as const }), choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) };
+  });
+}
+
+const hidesOf = (chat: StoredChat | undefined) => [...new Set([...(chat?.hides ?? []), ...reportsIn(chat?.messages ?? [])])];
+
+/** Keeps a chat out of sight, or shows it again. What was said while it was hidden is never learned. */
+export async function setChatHidden(id: string, hidden: boolean): Promise<void> {
+  await change(id, (c) => {
+    if (!c || !!c.hidden === hidden) return null;
+    const { hidden: _, hides: __, ...rest } = c;
+    return { ...rest, ...(hidden ? { hidden: true as const, hides: hidesOf(c) } : { learnFrom: Date.now() }), editedAt: nextEdit(editedAt(c)) };
   });
 }
 

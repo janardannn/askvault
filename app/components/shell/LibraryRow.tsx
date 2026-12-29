@@ -16,6 +16,9 @@ export function LibraryRow({
   onRename,
   onPin,
   onUse,
+  onHide,
+  isHidden = false,
+  confirm = "Delete?",
   onRemove,
 }: {
   icon: IconName;
@@ -29,6 +32,11 @@ export function LibraryRow({
   onPin?: () => void;
   /** Links it to the question that is being written. */
   onUse?: () => void;
+  /** Moves it to the hidden ones, or back. */
+  onHide?: () => void;
+  isHidden?: boolean;
+  /** Asked before it is deleted. */
+  confirm?: string;
   onRemove: () => void;
 }) {
   const [name, setName] = useState<string | null>(null); // while renaming
@@ -73,8 +81,9 @@ export function LibraryRow({
       <span className="lib-actions">
         {onUse && <IconButton icon="plus" size={14} label={`Use ${title} in a question`} title="Use in a question" onClick={onUse} />}
         {onPin && <IconButton icon="pin" size={14} label={pinned ? `Unpin ${title}` : `Pin ${title}`} title={pinned ? "Unpin" : "Pin"} aria-pressed={!!pinned} onClick={onPin} />}
+        {onHide && <IconButton icon={isHidden ? "eye" : "hide"} size={14} label={isHidden ? `Show ${title} in all chats again` : `Hide ${title}`} title={isHidden ? "Show in all chats again" : "Hide, in the folder at the end of the list"} onClick={onHide} />}
         <IconButton icon="pencil" size={14} label={`Rename ${title}`} title="Rename" onClick={() => setName(title)} />
-        <ConfirmButton className="icon-btn" label={`Delete ${kind} ${title}`} confirm="Delete?" onConfirm={onRemove}>
+        <ConfirmButton className="icon-btn" label={`Delete ${kind} ${title}`} confirm={confirm} onConfirm={onRemove}>
           <Icon name="trash" size={14} />
         </ConfirmButton>
       </span>

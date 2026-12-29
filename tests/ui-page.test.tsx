@@ -17,6 +17,7 @@ import { FakeFolder } from "./fake-vault";
 import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, control, MODELS, press, resetApp, type } from "./ui-app";
+import { PASSPHRASE, unlocked } from "./unlocked";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -52,6 +53,7 @@ beforeEach(async () => {
   history.replaceState(null, "", "/");
   await forgetFolders();
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
+  await unlocked();
   vi.mocked(createWorkspace).mockReset().mockImplementation(async (opts) => openFake(opts).workspace);
   vi.spyOn(go, "to").mockImplementation(() => {});
   vi.spyOn(go, "again").mockImplementation(() => {});
@@ -134,6 +136,7 @@ test("the folder is asked for read-only, and the next time it opens by itself", 
 test("a folder that somebody else opened in this browser is neither opened nor named", async () => {
   await keepFolder("id of Ada's vault", folder);
   serverInUse().me = { ...serverInUse().me, person: { id: "bo", name: "Bo", email: "bo@example.test", work: false } };
+  await unlocked("bo@example.test");
   serverInUse().put("vault", "id of Bo's vault", { id: "id of Bo's vault", name: "Bo's notes", notes: 2, sample: [], openedAt: 1 });
   show();
   await until(() => page().includes("Welcome back"));
@@ -162,6 +165,7 @@ test("deleting the account also forgets the folders", async () => {
 });
 
 test("somebody new sets things up first, and the folders to leave out are known before a note is read", async () => {
+  serverInUse().delete("lock", "key");
   serverInUse().put("setting", "settings", DEFAULT_SETTINGS);
   show();
   await until(() => page().includes("Set up your askvault"));
@@ -170,7 +174,9 @@ test("somebody new sets things up first, and the folders to leave out are known 
   health!.querySelector("input")!.click();
   await press("Leave out 1 folder");
   expect(createWorkspace).not.toHaveBeenCalled();
-  await press("Skip for now"); // the passphrase
+  const fields = await until(() => ($$(".setup-part.open textarea").length === 2 ? $$(".setup-part.open textarea") : null));
+  for (const field of fields) type(field, PASSPHRASE);
+  await press("Set passphrase");
   await press("Open askvault");
   await until(() => $(".app .starter"));
   expect(calls()[0]).toMatchObject({ folder: { kind: "handle" }, leftOut: ["Health"] });
@@ -204,7 +210,6 @@ test("another folder in set-up starts with its own ticks, and keeping the first 
   await until(() => tick("Cooking"));
   expect([tick("Cooking")!.checked, tick("Travel")!.checked]).toEqual([true, false]);
   await press("Leave out 1 folder");
-  await press("Skip for now");
   await press("Open askvault");
   await until(() => calls().length === 1);
   expect(calls()[0].leftOut).toEqual(["Cooking"]);
@@ -213,16 +218,16 @@ test("another folder in set-up starts with its own ticks, and keeping the first 
 test("when askvault can't be opened after setting up, the reason is said right there and nothing has to be done again", async () => {
   vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
   await setUpWithFolder();
-  await press("Skip for now");
   await press("Open askvault");
   expect((await until(() => $(".setup-part.open [role=alert]"))).textContent).toContain("The search engine stopped working.");
   expect($(".setup-part.open strong")!.textContent).toContain("How it should answer");
-  expect($$(".setup-title").map((t) => t.textContent)[3]).toContain("Skipped for now");
+  expect($$(".setup-title").map((t) => t.textContent)[3]).toContain("Set. A locked copy of your notes will be saved");
   await press("Open askvault");
   await until(() => $(".app .starter"));
 });
 
 test("a copy of the notes that was declined in set-up stays declined after a failed try", async () => {
+  serverInUse().delete("lock", "key");
   vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
   await setUpWithFolder();
   (await until(() => control("Save a locked copy of my notes"))).click();
@@ -240,7 +245,6 @@ test("while askvault is opening after set-up, the button says so and can't be pr
   let ready = () => {};
   vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => (await new Promise<void>((done) => (ready = done)), openFake(opts).workspace));
   await setUpWithFolder();
-  await press("Skip for now");
   await press("Open askvault");
   await until(() => $$(".setup-part.open button").some((b) => b.textContent === "Opening askvault" && (b as HTMLButtonElement).disabled));
   await until(() => calls().length === 1);
@@ -255,7 +259,6 @@ test("which vault it is can be asked in set-up without starting that over", asyn
     throw new Error("The search engine stopped working.");
   });
   await setUpWithFolder();
-  await press("Skip for now");
   await press("Open askvault");
   await until(() => page().includes("Is Fjord notes one of these?"));
   expect(control("Open askvault")).toBeUndefined();
@@ -325,7 +328,6 @@ test("coming back from OpenRouter without a key is said where the key is, until 
 
 test("Settings that open for search by meaning after set-up don't open again with other notes", async () => {
   await setUpWithFolder();
-  await press("Skip for now");
   (await until(() => control("Search by meaning"))).click();
   await press("Open askvault");
   await until(() => $(".settings"));

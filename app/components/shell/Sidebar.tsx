@@ -23,6 +23,7 @@ import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { LibraryRow } from "./LibraryRow";
 import { NoteBrowser, NoteRow } from "./NoteBrowser";
+import { FolderHead, FolderRow, type HiddenFolder } from "./HiddenChats";
 import { useAdd } from "./use-add";
 
 type Section = "chats" | "reports" | "notes" | "memory";
@@ -37,6 +38,8 @@ export interface SidebarProps {
   filters: Filters;
   /** The entry of the memory that is shown. */
   entry: string | null;
+  /** The chats that are kept out of sight. Null where there is no passphrase to open them with. */
+  folder: HiddenFolder | null;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -47,6 +50,13 @@ export function Sidebar(props: SidebarProps) {
   const [section, setSection] = useState<Section>("chats");
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query.trim());
+  const folderOpen = !!props.folder?.isOpen;
+  const [wasOpen, setWasOpen] = useState(folderOpen);
+  if (folderOpen !== wasOpen) {
+    setWasOpen(folderOpen);
+    setQuery(""); // what was looked for could have been in it
+    if (folderOpen) setSection("chats");
+  }
 
   return (
     <div className="sidebar-inner">
@@ -73,7 +83,7 @@ export function Sidebar(props: SidebarProps) {
         />
       </div>
       {q ? (
-        <Results {...props} query={q} />
+        <Results {...props} library={props.folder?.isOpen ? { ...library, chats: [...props.folder.chats, ...(library.chats ?? [])], reports: [...props.folder.reports, ...(library.reports ?? [])] } : library} query={q} />
       ) : (
         <>
           <Tabs
@@ -89,7 +99,7 @@ export function Sidebar(props: SidebarProps) {
             ]}
           />
           <div className="side-scroll" id="library" role="tabpanel" aria-label={section}>
-            {section === "chats" && <Chats {...props} />}
+            {section === "chats" && (props.folder?.isOpen ? <HiddenChats {...props} folder={props.folder} /> : <Chats {...props} />)}
             {section === "reports" && <Reports {...props} />}
             {section === "notes" && <NoteBrowser filters={props.filters} />}
             {section === "memory" && <Remembered entry={props.entry} />}
@@ -150,13 +160,14 @@ function RowBoundary({ kind, item, onRemove, children }: { kind: "chat" | "repor
   );
 }
 
-function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: StoredChat }) {
+function ChatRow({ chat, library, activeChat, busy, folder }: SidebarProps & { chat: StoredChat }) {
   const { openChat } = useActions();
   const add = useAdd();
   const { label } = useVault();
   const remove = () => void library.removeChat(chat.id);
   const has = reportsIn(chat.messages);
-  const reading = library.reports?.find((r) => r.state === "running" && has.includes(r.id));
+  const isHidden = !!folder?.chats.some((c) => c.id === chat.id);
+  const reading = (isHidden ? folder!.reports : library.reports)?.find((r) => r.state === "running" && has.includes(r.id));
   return (
     <RowBoundary kind="chat" item={chat} onRemove={remove}>
       <LibraryRow
@@ -170,6 +181,9 @@ function ChatRow({ chat, library, activeChat, busy }: SidebarProps & { chat: Sto
         onRename={(t) => void library.renameChat(chat.id, t)}
         onPin={() => void library.pinChat(chat.id, !chat.pinned)}
         onUse={chat.id === activeChat ? undefined : () => add({ kind: "chat", id: chat.id, title: chat.title }, chat.title)}
+        onHide={folder && (() => folder.onHide(chat.id, !isHidden)) || undefined}
+        isHidden={isHidden}
+        confirm={isHidden && has.length ? "Delete with its report?" : undefined}
         onRemove={remove}
       />
     </RowBoundary>
@@ -206,27 +220,58 @@ function ReportRow({ report, library, activeReports }: SidebarProps & { report: 
 function Chats(props: SidebarProps) {
   const { chats } = props.library;
   if (!chats) return <Loading label="Loading chats" />;
-  if (!chats.length) return <Empty title="No chats yet">Ask something below and it will be kept here.</Empty>;
+  const hidden = props.folder && <FolderRow moved={props.folder.moved} onOpen={props.folder.onOpen} />;
+  if (!chats.length)
+    return (
+      <>
+        <Empty title="No chats yet">Ask something below and it will be kept here.</Empty>
+        {hidden}
+      </>
+    );
   const midnight = new Date().setHours(0, 0, 0, 0);
   const groups = [
     { title: "Pinned", list: chats.filter((c) => c.pinned) },
     { title: "Today", list: chats.filter((c) => !c.pinned && c.updatedAt >= midnight) },
     { title: "Earlier", list: chats.filter((c) => !c.pinned && c.updatedAt < midnight) },
   ];
-  return groups
-    .filter((g) => g.list.length)
-    .map((g) => (
-      <section key={g.title} aria-label={g.title}>
-        <h3 className="side-head">
-          {g.title} <span className="count">{count(g.list.length)}</span>
-        </h3>
+  return (
+    <>
+      {groups
+        .filter((g) => g.list.length)
+        .map((g) => (
+          <section key={g.title} aria-label={g.title}>
+            <h3 className="side-head">
+              {g.title} <span className="count">{count(g.list.length)}</span>
+            </h3>
+            <ul>
+              {g.list.map((c) => (
+                <ChatRow key={c.id} {...props} chat={c} />
+              ))}
+            </ul>
+          </section>
+        ))}
+      {hidden}
+    </>
+  );
+}
+
+function HiddenChats({ folder, ...props }: SidebarProps & { folder: HiddenFolder }) {
+  const sorted = [...folder.chats].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  return (
+    <section aria-label="Hidden chats">
+      <FolderHead onClose={folder.onClose} onNew={folder.onNew} />
+      {sorted.length ? (
         <ul>
-          {g.list.map((c) => (
-            <ChatRow key={c.id} {...props} chat={c} />
+          {sorted.map((c) => (
+            <ChatRow key={c.id} {...props} folder={folder} chat={c} />
           ))}
         </ul>
-      </section>
-    ));
+      ) : (
+        <Empty title="Nothing hidden yet">Point at a chat in the list and press the crossed-out eye, or start a hidden one with the plus above.</Empty>
+      )}
+      <p className="side-note">Lists, search and reports leave these out, and the memory learns nothing new from them. They are saved in your database like your other chats.</p>
+    </section>
+  );
 }
 
 function Reports(props: SidebarProps) {

@@ -6,6 +6,7 @@ import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { usePrices } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useAccount } from "@/lib/use-account";
+import { useMemory, useSafeState } from "@/lib/use-memory";
 import { useVault } from "@/lib/use-vault";
 import { useInstead } from "@/lib/use-workspace";
 import { ContextRing } from "../ContextRing";
@@ -61,11 +62,19 @@ export function TopBar({
         {prices && <Cost info={info} />}
         <ContextRing usage={info.usage} onClick={() => openSettings("assistant")} />
         <IconButton icon="sliders" label="Settings" onClick={() => openSettings("models")} />
+        <Lock />
         <Person />
         <IconButton icon="panel" label={panelOpen ? "Hide side panel" : "Show side panel"} aria-expanded={panelOpen} onClick={onPanel} />
       </div>
     </header>
   );
+}
+
+/** Locks the whole app at once. */
+function Lock() {
+  const { safe } = useMemory();
+  if (useSafeState().is !== "open") return null;
+  return <IconButton icon="lock" label="Lock askvault" onClick={() => void safe!.close()} />;
 }
 
 function Person() {

@@ -247,7 +247,7 @@ test("the whole way into the database: no text of a note, whatever changes the c
   for (const word of WORDS) expect(server.everything()).not.toContain(word);
   expect((await getChat("a-chat-id"))!.events).toEqual([{ id: "e", kind: "error", reason: "It failed", afterId: null }]);
 
-  const backup = JSON.stringify(await makeBackup());
+  const backup = JSON.stringify(await makeBackup({ withHidden: true }));
   for (const word of WORDS) expect(backup).not.toContain(word);
   expect(backup.split(OUTSIDE)).toHaveLength(4); // but the pictures from outside are in it, once for each chat
 });
@@ -284,7 +284,7 @@ test("an export leaves nothing out without a word", async () => {
   const server = serverInUse();
   await startDesk(server);
   server.offline = true;
-  await expect(makeBackup()).rejects.toThrow();
+  await expect(makeBackup({ withHidden: true })).rejects.toThrow();
 });
 
 test("while the database is away, a file still has all that is in this tab, and says how many pictures it lacks", async () => {

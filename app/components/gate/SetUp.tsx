@@ -43,6 +43,7 @@ export interface SetUpProps {
 
 const STEPS = ["database", "key", "notes", "lock", "answers"] as const;
 type Step = (typeof STEPS)[number];
+const NEEDED: Step[] = ["database", "key", "lock"];
 const LEVELS: EffortChoice[] = ["usual", "low", "medium", "high"];
 
 /** One page to get everything ready. Each step saves by itself, so leaving halfway loses nothing. */
@@ -56,8 +57,8 @@ export function SetUp(props: SetUpProps) {
   const safe = useSafeState();
 
   const done: Record<Step, boolean> = { database: !!me.database, key: !!me.key, notes: !!folder && !leaving, lock: safe.is === "open", answers: false };
-  const needed = !me.database ? "database" : !me.key ? "key" : null;
-  const next = needed ?? STEPS.find((s) => !done[s] && !skipped.includes(s)) ?? "answers";
+  const needed = NEEDED.find((s) => !done[s]);
+  const next = STEPS.find((s) => !done[s] && !skipped.includes(s)) ?? "answers";
   // nothing after a needed step can be opened before that one is done
   const reachable = (s: Step) => !needed || STEPS.indexOf(s) <= STEPS.indexOf(needed);
   const open = chosen && reachable(chosen) ? chosen : next;
@@ -81,7 +82,7 @@ export function SetUp(props: SetUpProps) {
         </button>
       </div>
       <p className="lead">
-        Hello{me.person?.name ? ` ${me.person.name.split(" ")[0]}` : ""}. Two things are needed, the rest is up to you. Everything here can be changed later in Settings.
+        Hello{me.person?.name ? ` ${me.person.name.split(" ")[0]}` : ""}. Three things are needed, the rest is up to you. Everything here can be changed later in Settings.
       </p>
       {me.person?.work && (
         <p className="set-warning">
@@ -133,9 +134,10 @@ export function SetUp(props: SetUpProps) {
           icon="lock"
           tone="web"
           title="Your passphrase"
-          about={done.lock ? (folder && copy ? "Set. A locked copy of your notes will be saved" : "Set") : skipped.includes("lock") ? "Skipped for now. There is no memory without it" : "For a memory of what matters to you, and your notes in any browser"}
+          needed
+          about={done.lock ? (folder && copy ? "Set. A locked copy of your notes will be saved" : "Set") : "askvault only opens with it"}
         >
-          <Lock folder={folder} copy={copy} onCopy={setCopy} onDone={() => go(null)} onSkip={() => skip("lock")} />
+          <Lock folder={folder} copy={copy} onCopy={setCopy} onDone={() => go(null)} />
         </Part>
         <Part {...frame("answers")} n={5} icon="wand" tone="report" title="How it should answer" about="Model, thinking and tone">
           <Answers {...props} meaning={meaning} onMeaning={setMeaning} />
@@ -205,19 +207,14 @@ const Settled = ({ text, onNext }: { text: string; onNext: () => void }) => (
 );
 
 /** What the passphrase is for, a yes to the copy of the notes, and the passphrase. */
-function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder | null; copy: boolean; onCopy: (on: boolean) => void; onDone: () => void; onSkip: () => void }) {
+function Lock({ folder, copy, onCopy, onDone }: { folder: ChosenFolder | null; copy: boolean; onCopy: (on: boolean) => void; onDone: () => void }) {
   const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
   const settings = useSettings();
   const { learn } = settings.memory;
-  const again = (
-    <button type="button" className="ghost" onClick={onSkip}>
-      Skip for now
-    </button>
-  );
   return (
     <>
-      <p className="lead">It locks things here in your browser before they are saved, so that neither the askvault server nor your database can read them. Only you can open them.</p>
+      <p className="lead">It is the key to your askvault, which asks for it when you open it. These two are also locked with it here in your browser, so that neither the askvault server nor your database can read them.</p>
       <ul className="locks">
         <li>
           <Icon name="memory" size={18} />
@@ -243,12 +240,9 @@ function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder |
       {problem ? (
         <>
           <ErrorText text={problem} />
-          <div className="setup-row">
-            {again}
-            <button type="button" className="primary" onClick={tryAgain}>
-              Try again
-            </button>
-          </div>
+          <button type="button" className="primary" onClick={tryAgain}>
+            Try again
+          </button>
         </>
       ) : !safe || state.is === "unknown" ? (
         <Loading label="Looking for your passphrase" />
@@ -257,9 +251,7 @@ function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder |
           Go on
         </button>
       ) : (
-        <PassphraseForm key={state.is} safe={safe} mode={state.is === "none" ? "create" : "open"} onDone={onDone}>
-          {again}
-        </PassphraseForm>
+        <PassphraseForm key={state.is} safe={safe} mode={state.is === "none" ? "create" : "open"} onDone={onDone} />
       )}
     </>
   );

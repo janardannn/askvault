@@ -3,6 +3,7 @@
 import type { Report } from "./analysis/types";
 import { getPicture, importChats, listChats, pictureId, type StoredChat } from "./chats";
 import { desk } from "./desk";
+import { hiddenIn } from "./hidden";
 import { withPictures } from "./keep";
 import { importReports, listReports } from "./reports";
 
@@ -13,11 +14,13 @@ export interface Imported {
   damaged: number;
 }
 
-/** Rejects when something can't be loaded, so a file never lacks anything without a word. */
-export async function makeBackup() {
+/** Rejects when something can't be loaded, so a file never lacks anything without a word. Hidden chats only go along `withHidden`. */
+export async function makeBackup({ withHidden }: { withHidden: boolean }) {
   const [saved, reports] = await Promise.all([listChats(), listReports()]);
   await desk().loaded("picture"); // all at once, and not one by one
-  return fileOf(saved, reports, getPicture);
+  if (withHidden) return fileOf(saved, reports, getPicture);
+  const hidden = hiddenIn(saved);
+  return fileOf(saved.filter((c) => !hidden.chats.has(c.id)), reports.filter((r) => !hidden.reports.has(r.id)), getPicture);
 }
 
 /**

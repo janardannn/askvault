@@ -15,7 +15,7 @@ beforeEach(async () => {
   ({ server } = await startDesk());
 });
 afterEach(stopDesk);
-const file = async () => JSON.parse(JSON.stringify(await makeBackup()));
+const file = async () => JSON.parse(JSON.stringify(await makeBackup({ withHidden: true })));
 
 test("a chat travels with the report it points to", async () => {
   const r = report();

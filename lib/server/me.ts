@@ -27,7 +27,7 @@ export function meOf(asking: Asking | null, env: ServerEnv | null, missing: stri
   return {
     missing,
     open: env?.signUps ?? false,
-    person: asking && { id: asking.userId, name: asking.name, email: asking.email, work: !!asking.person.hd },
+    person: asking && { id: asking.userId, name: asking.name, email: asking.email, work: !!asking.person.hd, ...(asking.person.since && { signedInFor: Math.max(0, Date.now() - asking.person.since) }) },
     database: database && { kind: database.kind, host: database.host },
     key: key && { last4: key.value.slice(-4), connected: key.connected, expiresAt: key.expiresAt },
     offers: OFFERS,

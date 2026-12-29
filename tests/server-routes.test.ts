@@ -28,7 +28,7 @@ let server: ReturnType<typeof fakeServer>;
 beforeEach(() => {
   const folder = tempFolder();
   folders.push(folder);
-  server = fakeServer(folder.path, { a: {}, b: {}, work: { hd: "school.example.com" }, owner: { email: "Owner@Example.com" }, faker: { email: "owner@example.com", verified: false } }, testEnv({ openrouter: openRouter.url }));
+  server = fakeServer(folder.path, { a: {}, b: {}, work: { hd: "school.example.com" }, fresh: { since: Date.now() - 60_000 }, owner: { email: "Owner@Example.com" }, faker: { email: "owner@example.com", verified: false } }, testEnv({ openrouter: openRouter.url }));
   setServer(server);
 });
 afterAll(() => {
@@ -50,6 +50,9 @@ describe("who is there", () => {
     const a: Me = await (await me.GET(ask("a", "GET", "/api/me"))).json();
     expect(a.person).toEqual({ id: "a", name: "Person a", email: "a@example.com", work: false });
     expect((await (await me.GET(ask("work", "GET", "/api/me"))).json()).person.work).toBe(true);
+    const { signedInFor } = (await (await me.GET(ask("fresh", "GET", "/api/me"))).json()).person;
+    expect(signedInFor).toBeGreaterThanOrEqual(60_000); // how long ago, so that the clock of the browser doesn't matter
+    expect(signedInFor).toBeLessThan(70_000);
   });
 
   test("before the site is set up it says what is missing, and nothing else works", async () => {

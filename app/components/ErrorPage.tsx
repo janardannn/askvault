@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { deleteChat, listChats } from "@/lib/chats";
+import { hiddenIn } from "@/lib/hidden";
 import { deleteReport, listReports } from "@/lib/reports";
 import { Gem } from "./Gem";
 import { ConfirmButton, Empty, Loading } from "./ui/controls";
@@ -42,9 +43,10 @@ function Items() {
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     const [chats, reports] = await Promise.all([listChats(), listReports()]);
+    const hidden = hiddenIn(chats);
     setItems([
-      ...chats.map((c): Item => ({ id: c.id, kind: "chat", title: c.title })),
-      ...reports.map((r): Item => ({ id: r.id, kind: "report", title: typeof r.title === "string" ? r.title : "Untitled report" })),
+      ...chats.map((c): Item => ({ id: c.id, kind: "chat", title: hidden.chats.has(c.id) ? "Hidden chat" : c.title })),
+      ...reports.map((r): Item => ({ id: r.id, kind: "report", title: hidden.reports.has(r.id) ? "Hidden report" : typeof r.title === "string" ? r.title : "Untitled report" })),
     ]);
   }, []);
   const attempt = useCallback((work: Promise<void>) => void work.catch(() => setFailed(true)), []);

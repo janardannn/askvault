@@ -112,3 +112,7 @@
 .usage-bars span { flex: 1; min-height: 2px; border-radius: 4px 4px 1px 1px; background: var(--accent); }
 .usage-ends { display: flex; justify-content: space-between; margin-top: 7px; color: var(--faint); font-size: 12px; }
 .usage-ends span { flex: none; min-height: 0; background: none; }
+
+/* ---- passkeys ---- */
+.passkeys li { display: flex; align-items: center; gap: 9px; padding: 2px 0 12px; font-size: 13px; }
+.passkeys li > .icon { color: var(--faint); }

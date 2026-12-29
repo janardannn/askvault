@@ -58,6 +58,15 @@ async function setUp(props: Partial<SetUpProps> = {}) {
 }
 const openStep = () => $(".setup-part.open strong")!.textContent;
 const page = () => document.body.textContent!;
+const $$steps = () => [...document.querySelectorAll<HTMLButtonElement>(".setup-title")];
+async function givePassphrase() {
+  const fields = await until(() => {
+    const all = [...document.querySelectorAll<HTMLTextAreaElement>(".setup-part.open textarea")];
+    return all.length === 2 ? all : null;
+  });
+  await act(async () => fields.forEach((f) => type(f, "a fine passphrase")));
+  await act(async () => fields[0].form!.requestSubmit());
+}
 
 test("signing in goes to Google, and a shared computer is remembered for it", async () => {
   answers["POST /api/auth/sign-in/social"] = json({ url: "https://accounts.google.com/o/oauth2/auth?x=1" });
@@ -191,7 +200,9 @@ test("without notes it can be opened too, and choices are saved as they are made
   await act(() => press("Skip for now"));
   await until(() => openStep()!.includes("Your passphrase"));
   expect(page()).not.toContain("Save a locked copy"); // there is nothing to copy
-  await act(() => press("Skip for now"));
+  expect(control("Skip for now")).toBeUndefined(); // askvault only opens with it
+  expect($$steps().at(-1)!.disabled).toBe(true);
+  await givePassphrase();
   await until(() => openStep()!.includes("How it should answer"));
   expect(page()).not.toContain("Search by meaning"); // there is nothing to search
   await act(async () => $$labels("High").click());
@@ -214,12 +225,12 @@ test("before a passphrase is set, it says that a small model reads the chats, wi
 test("search by meaning is asked for, never just switched on", async () => {
   const { onDone, again } = await setUp({ me: ready, folder });
   await again({});
-  await act(() => press("Skip for now"));
+  await givePassphrase();
   await until(() => openStep()!.includes("How it should answer"));
   await act(async () => $<HTMLElement>("[role=switch]")!.click());
   expect(getSettings().meaning.enabled).toBe(false);
   await act(() => press("Open askvault"));
-  expect(onDone).toHaveBeenCalledWith({ meaning: true, copy: false });
+  expect(onDone).toHaveBeenCalledWith({ meaning: true, copy: true });
 });
 
 test("a work account gets a word of warning", async () => {

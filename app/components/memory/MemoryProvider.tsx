@@ -28,6 +28,23 @@ export function MemoryProvider({ remote, person, children }: { remote: Remote; p
     return () => void (live = false);
   }, [safe, tries]);
 
+  // locking one tab locks the others too
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("askvault-lock");
+    let wasOpen = safe.state.is === "open";
+    const off = safe.onChange(() => {
+      const isOpen = safe.state.is === "open";
+      if (wasOpen && !isOpen) channel.postMessage(person);
+      wasOpen = isOpen;
+    });
+    channel.onmessage = ({ data }) => void (data === person && safe.close());
+    return () => {
+      off();
+      channel.close();
+    };
+  }, [safe, person]);
+
   return (
     <MemoryContext.Provider value={value}>
       <Opener remote={remote} safe={safe} tries={tries} onMemory={setMemory} onProblem={setProblem} />

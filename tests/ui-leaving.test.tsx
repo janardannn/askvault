@@ -15,6 +15,7 @@ import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { chat } from "./storage-samples";
 import { $, ask, control, MODELS, press, resetApp } from "./ui-app";
+import { unlocked } from "./unlocked";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -55,6 +56,7 @@ beforeEach(async () => {
   });
   history.replaceState(null, "", "/");
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
+  await unlocked();
   fake = createFakeWorkspace({ vaultId: "none" });
   vi.mocked(createWorkspace).mockReset().mockResolvedValue(fake.workspace);
   vi.spyOn(go, "to").mockImplementation(() => {});

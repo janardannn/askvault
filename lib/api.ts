@@ -13,7 +13,7 @@ export interface Me {
   /** Whether new people can join. */
   open: boolean;
   /** Null when nobody is signed in. */
-  person: { /** Goes along with every request, see PERSON. */ id: string; name: string; email: string; /** The account belongs to an employer or school, which can close it. */ work: boolean } | null;
+  person: { /** Goes along with every request, see PERSON. */ id: string; name: string; email: string; /** The account belongs to an employer or school, which can close it. */ work: boolean; /** Milliseconds since signing in with Google, when this was asked. */ signedInFor?: number } | null;
   database: { kind: DatabaseKind; host: string } | null;
   key: { last4: string; /** Made by "Connect OpenRouter". */ connected: boolean; expiresAt: number | null } | null;
   /** Kinds of database this server has been tested with. */

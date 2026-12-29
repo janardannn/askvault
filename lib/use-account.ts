@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext, useMemo } from "react";
 import type { Me } from "./api";
 
 /** The person who is signed in, and what changes for the whole page. */
@@ -30,4 +30,12 @@ export function useAccount(): Account {
   const account = useContext(AccountContext);
   if (!account) throw new Error("useAccount needs somebody who is signed in");
   return account;
+}
+
+/** How long signing in with Google counts as proof of who is there. */
+const JUST_NOW = 15 * 60_000;
+/** Says, whenever it is asked, whether this person signed in a moment ago. */
+export function useJustSignedIn(me: Me): () => boolean {
+  const until = useMemo(() => (me.person?.signedInFor === undefined ? 0 : Date.now() + JUST_NOW - me.person.signedInFor), [me]);
+  return useCallback(() => Date.now() < until, [until]);
 }

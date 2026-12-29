@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { count, fileName } from "@/app/lib/format";
 import { choicesOf, menuAt, partsIn, sayMenu, signsAt, type Choice, type Menu, type NoteParts, type Sign, type Sources } from "@/app/lib/link-menu";
 import { listChats } from "@/lib/chats";
+import { useHidden } from "@/lib/hidden";
 import type { Engine } from "@/lib/engine/protocol";
 import { excludedIn, useSettings } from "@/lib/settings";
 import { announce } from "@/lib/use-announce";
@@ -88,6 +89,7 @@ function useSources(open: boolean, chatId: string | undefined) {
   const { notes, facets } = useVault();
   const idx = useNoteIndex();
   const { prompts } = usePrompts();
+  const { isOut } = useHidden();
   const excluded = excludedIn(useSettings(), vaultId);
   const [library, setLibrary] = useState(NOTHING);
   const [read, setRead] = useState<{ path: string; parts: NoteParts } | null>(null);
@@ -104,12 +106,12 @@ function useSources(open: boolean, chatId: string | undefined) {
     const add = (part: Partial<Library>) => live && setLibrary((l) => ({ ...l, ...part }));
     // one that fails is missing from the list, and the others still show
     files.list().then((all) => add({ files: all }), () => {});
-    listChats().then((all) => add({ chats: all.filter((c) => c.id !== chatId).map(({ id, title, updatedAt }) => ({ id, title, updatedAt })) }), () => {});
-    analysis.list().then((all) => add({ reports: all.filter((r) => r.markdown).map(({ id, title, createdAt }) => ({ id, title, createdAt })) }), () => {});
+    listChats().then((all) => add({ chats: all.filter((c) => c.id !== chatId && !isOut("chat", c.id)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt })) }), () => {});
+    analysis.list().then((all) => add({ reports: all.filter((r) => r.markdown && !isOut("report", r.id)).map(({ id, title, createdAt }) => ({ id, title, createdAt })) }), () => {});
     return () => {
       live = false;
     };
-  }, [wanted.any, files, analysis, chatId]);
+  }, [wanted.any, files, analysis, chatId, isOut]);
 
   const { path } = wanted;
   useEffect(() => {

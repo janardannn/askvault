@@ -23,6 +23,8 @@ export interface Person {
   hd?: string | null;
   /** Google says that the address is theirs. */
   verified?: boolean;
+  /** When this session began, which is when the person signed in with Google. */
+  since?: number;
 }
 
 export interface Asking {

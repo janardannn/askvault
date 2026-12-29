@@ -85,7 +85,7 @@ export function AboutContent() {
             server itself has the key to it, or it couldn&apos;t show you your chats.
           </li>
           <li>
-            <strong>Locked with your passphrase, if you set one:</strong> your memory, and
+            <strong>Locked with your passphrase:</strong> your memory and, if you want,
             a copy of your notes cut into chunks, so that you can ask about them in a
             browser that doesn&apos;t have the folder. Both are locked in your browser
             before they are sent. Neither the server nor your database can open them, and
@@ -109,7 +109,7 @@ export function AboutContent() {
         <h2>It gets to know you, if you want</h2>
         <ul className="about-points">
           <li>
-            <strong>A memory you can look at.</strong> With a passphrase, askvault learns
+            <strong>A memory you can look at.</strong> askvault learns
             from your chats what matters to you, and keeps it as a graph of themes with
             what belongs to them. You can correct and forget anything in it, see
             what it learned when, and keep it out of a single chat. While you chat, a small
@@ -117,9 +117,15 @@ export function AboutContent() {
             that were opened for it to learn from them. The rest of your vault isn’t read for that.
           </li>
           <li>
-            <strong>One question on the way in.</strong> If you have a passphrase, askvault
-            asks for it when it opens, and your memory is then on in all chats. You choose
-            for how many minutes, hours or days this browser remembers it.
+            <strong>One key to all of it.</strong> askvault only opens with your passphrase,
+            or with a fingerprint where the browser can do it. You choose for how many
+            minutes, hours or days this browser remembers it, and one click on the lock at
+            the top shuts it.
+          </li>
+          <li>
+            <strong>Hidden chats.</strong> A folder at the end of the list keeps chats out
+            of sight: they are in no list, search or menu until you show again that
+            it&apos;s you, and the memory learns nothing from them.
           </li>
           <li>
             <strong>Set up new chats once.</strong> Settings, New chats has what every new

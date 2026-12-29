@@ -3,6 +3,7 @@
 const NAME = "askvault-lock";
 const STORE = "lock";
 const CHOICE = "choice";
+const PASSKEY = "passkey";
 const MINUTE = 60_000;
 
 interface Kept {
@@ -53,3 +54,11 @@ export async function keptKey(person: string, salt: string, now = Date.now()): P
   return null;
 }
 export const dropKept = async (): Promise<void> => void (await use("readwrite", (s) => s.delete(STORE)).catch(() => {}));
+
+/** The passkey that was made or used in this browser last. Others can be on other devices. */
+export const passkeyHere = async (): Promise<string | null> => {
+  const id: unknown = await use("readonly", (s) => s.get(PASSKEY)).catch(() => null);
+  return typeof id === "string" ? id : null;
+};
+export const keepPasskeyHere = async (id: string | null): Promise<void> =>
+  void (await (id === null ? use("readwrite", (s) => s.delete(PASSKEY)) : use("readwrite", (s) => s.put(id, PASSKEY))).catch(() => {}));

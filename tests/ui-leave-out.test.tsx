@@ -13,6 +13,7 @@ import { allSaved, serverInUse, stopDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, control, MODELS, press, resetApp } from "./ui-app";
+import { unlocked } from "./unlocked";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -38,6 +39,7 @@ beforeEach(async () => {
   vi.stubGlobal("structuredClone", (v: unknown) => v); // a real browser can store folder handles, but these can't be copied
   await forgetFolders();
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
+  await unlocked();
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(<Page />);
   await press(/^Go on without notes/);

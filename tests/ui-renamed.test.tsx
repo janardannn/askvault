@@ -13,6 +13,7 @@ import { createFakeEngine } from "./fake-workspace";
 import { FakeFolder } from "./fake-vault";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, MODELS, press, resetApp } from "./ui-app";
+import { unlocked } from "./unlocked";
 
 vi.mock("@/lib/engine/client", () => ({ createEngine: vi.fn() }));
 vi.mock("@/lib/remote", async (original) => ({
@@ -33,6 +34,7 @@ beforeEach(async () => {
   await stopDesk();
   await forgetFolders();
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
+  await unlocked();
   stubOpenRouter(MODELS, () => sse("ok"));
   vi.stubGlobal("structuredClone", (v: unknown) => v); // Chrome can save folder handles, but the fake ones can't be copied
 });

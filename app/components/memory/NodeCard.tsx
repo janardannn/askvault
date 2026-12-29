@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { shortDate } from "@/app/lib/format";
 import { branchOf, childrenOf, MOST, newNodeId, pathOf, type Graph, type MemoryNode, type NodeKind, type Origin } from "@/lib/memory/graph";
 import type { Memory } from "@/lib/memory/memory";
+import { useHidden } from "@/lib/hidden";
 import { useActions } from "@/lib/use-actions";
 import { ConfirmButton } from "../ui/controls";
 import { Icon, IconButton, type IconName } from "../ui/Icon";
@@ -15,6 +16,8 @@ const FROM: Record<Origin["kind"], IconName> = { chat: "chat", report: "report",
 /** Everything about one node, and what can be done with it. */
 export function NodeCard({ graph, node, memory, onChoose }: { graph: Graph; node: MemoryNode; memory: Memory; onChoose: (id: string | null) => void }) {
   const { openChat, openReport, openNote } = useActions();
+  const { isOut } = useHidden();
+  const from = node.from.filter(({ kind, id }) => (kind !== "chat" && kind !== "report") || !isOut(kind, id));
   const [form, setForm] = useState<"edit" | "add" | null>(null);
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => setForm(null), [node.id]);
@@ -99,11 +102,11 @@ export function NodeCard({ graph, node, memory, onChoose }: { graph: Graph; node
       )}
       <Others title="Below it" nodes={below} onChoose={onChoose} />
       <Others title="Linked with" nodes={node.links.flatMap((id) => graph.nodes[id] ?? [])} onChoose={onChoose} />
-      {node.from.length > 0 && (
+      {from.length > 0 && (
         <section>
           <h4>Where it comes from</h4>
           <ul>
-            {node.from.map((f) => {
+            {from.map((f) => {
               const go = open(f);
               const what = (
                 <>

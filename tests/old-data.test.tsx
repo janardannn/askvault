@@ -15,6 +15,7 @@ import { FakeFolder } from "./fake-vault";
 import { stubOpenRouter, sse, until } from "./helpers";
 import { chat, report } from "./storage-samples";
 import { $, control, MODELS, press, resetApp } from "./ui-app";
+import { unlocked } from "./unlocked";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -130,6 +131,7 @@ test("what is there is counted, before and after signing in", async () => {
 
   serverInUse().me = { ...serverInUse().me, person: { id: "ada", name: "Ada", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" } };
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
+  await unlocked();
   show(true);
   await until(() => control(/^Go on without notes/));
   await until(notice);

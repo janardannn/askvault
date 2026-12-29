@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { downloadText } from "@/app/lib/download";
 import { count, dayString, plural } from "@/app/lib/format";
 import { makeBackup, readBackup } from "@/lib/backup";
+import { useHidden } from "@/lib/hidden";
 import { desk } from "@/lib/desk";
 import { failure, ResultLine, Row, type Result } from "./parts";
 
@@ -32,10 +33,11 @@ const allSaved = (onLeft: (count: number) => void) =>
 export function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
   const file = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<Result>(null);
+  const { isOpen: withHidden } = useHidden();
 
   async function exportAll() {
     try {
-      const backup = await makeBackup();
+      const backup = await makeBackup({ withHidden });
       downloadText(`askvault-${dayString()}.json`, JSON.stringify(backup, null, 2), "application/json");
       setResult({ ok: true, text: `Exported ${both(backup.chats.length, backup.reports.length) || "an empty file, since there are no chats yet"}.` });
     } catch (err) {
@@ -63,7 +65,7 @@ export function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
 
   return (
     <>
-      <Row title="Chats and reports as a file" hint="Keep a backup, or take them to another account. When something exists in both, the newer version is kept.">
+      <Row title="Chats and reports as a file" hint="Keep a backup, or take them to another account. When something exists in both, the newer version is kept. Hidden chats only go along while their folder is open.">
         <button type="button" className="ghost-sm" onClick={exportAll}>
           Export
         </button>

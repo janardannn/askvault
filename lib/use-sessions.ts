@@ -20,6 +20,8 @@ export interface Session {
   effort: EffortChoice | null;
   /** Whether this chat uses the memory and is learned from. */
   memory: boolean;
+  /** It is kept out of sight, see lib/hidden.ts. */
+  hidden: boolean;
   /** When one of the three was last chosen. */
   choseAt?: number;
   /** The chat was open already and is drawn anew, so the person can be busy somewhere else. */
@@ -29,9 +31,9 @@ export interface Session {
 }
 
 /** A chat without a question yet, and what was chosen for its first one. */
-export type NewChat = Pick<Session, "id" | "filters" | "pref" | "effort" | "memory">;
+export type NewChat = Pick<Session, "id" | "filters" | "pref" | "effort" | "memory" | "hidden">;
 
-const blank = (chat: NewChat = { id: newChatId(), filters: {}, pref: null, effort: null, memory: true }): Session => ({ key: chat.id, messages: [], events: [], ...chat });
+const blank = (chat: NewChat = { id: newChatId(), filters: {}, pref: null, effort: null, memory: true, hidden: false }): Session => ({ key: chat.id, messages: [], events: [], ...chat });
 
 /** `filters` for a question that isn't sent yet. Otherwise the last one's count. */
 const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))): Session => ({
@@ -43,6 +45,7 @@ const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))
   pref: chat.pref ?? null,
   effort: asChoice(chat.effort),
   memory: chat.memory !== false,
+  hidden: !!chat.hidden,
   choseAt: chat.choseAt,
 });
 
@@ -106,7 +109,7 @@ export function useSessions(busy: ReadonlySet<string>, start?: NewChat) {
   /** Takes over what another device or tab can change without a new message: the model and effort of a chat, and readings that were started. */
   const follow = useCallback((chat: StoredChat) => {
     const chosen = { pref: chat.pref ?? null, effort: asChoice(chat.effort), memory: chat.memory !== false, choseAt: chat.choseAt };
-    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...x, stored: chat.messages, ...((chat.choseAt ?? 0) >= (x.choseAt ?? 0) && chosen) } : x)) }));
+    set((s) => ({ ...s, sessions: s.sessions.map((x) => (x.id === chat.id ? { ...x, stored: chat.messages, hidden: !!chat.hidden, ...((chat.choseAt ?? 0) >= (x.choseAt ?? 0) && chosen) } : x)) }));
   }, []);
 
   const toFront = useCallback((id: string) => set((s) => (s.sessions.some((x) => x.id === id) ? { ...s, active: id } : s)), []);

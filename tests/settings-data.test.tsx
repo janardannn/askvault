@@ -15,6 +15,7 @@ import type { Account } from "@/lib/use-account";
 import type { Workspace } from "@/lib/workspace";
 import { fakeLocks } from "./engine-fakes";
 import { allSaved, serverInUse, startDesk } from "./fake-server";
+import { fakePasskeys } from "./fake-passkeys";
 import type { FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { chat, report } from "./storage-samples";
@@ -48,6 +49,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await closeApp();
   vi.restoreAllMocks();
+  Reflect.deleteProperty(navigator, "credentials");
+  Reflect.deleteProperty(globalThis, "PublicKeyCredential");
 });
 
 const body = () => $(".settings-body")!;
@@ -284,6 +287,52 @@ async function openLock() {
   await press("Open", $(".settings-body form")!);
   await until(() => control("Lock now"));
 }
+
+test("a fingerprint is set up with the passphrase, listed, and removed again", async () => {
+  await lock();
+  const device = fakePasskeys();
+  await show("Passphrase", { vaultId: V, withLock: true });
+  await openLock();
+  await press("Set up", body());
+  type(await until(() => $<HTMLTextAreaElement>(".settings-body form textarea")), "a wrong passphrase");
+  await press("Go on", body());
+  await until(() => result() === "That passphrase isn’t right.");
+  expect(device.made).toEqual([]);
+  type($<HTMLTextAreaElement>(".settings-body form textarea")!, PASSPHRASE);
+  await press("Go on", body());
+  await until(() => /opens askvault from now on\.$/.test(result()));
+  expect($(".passkeys")!.textContent).toMatch(/, added \d+ \w+ \d{4}, used in this browser/);
+  expect(control("Set up", body())).toBeUndefined();
+  await press(/^Remove the passkey of/, body());
+  await press("Remove it?", body());
+  await until(() => !$(".passkeys"));
+  expect(result()).toBe("Removed. It doesn’t open askvault any more.");
+  await until(() => control("Set up", body()));
+});
+
+test("a browser that has no fingerprint reader says so instead of offering it", async () => {
+  await lock();
+  await show("Passphrase", { vaultId: V, withLock: true });
+  await openLock();
+  await until(() => body().textContent!.includes("This browser or computer can’t do it."));
+  expect(control("Set up", body())).toBeUndefined();
+});
+
+test("starting over is only there right after signing in", async () => {
+  await lock();
+  await show("Passphrase", { vaultId: V, withLock: true });
+  await until(() => control("Sign in again", body()));
+  expect(control("Start over", body())).toBeUndefined();
+  await closeApp();
+  await show("Passphrase", { vaultId: V, withLock: true, account: { me: { ...ADA, person: { ...ADA.person!, signedInFor: 16 * 60_000 } } } });
+  await until(() => control("Sign in again", body()));
+  await closeApp();
+  await show("Passphrase", { vaultId: V, withLock: true, account: { me: { ...ADA, person: { ...ADA.person!, signedInFor: 60_000 } } } });
+  await press("Start over", body());
+  await press("Delete both and start over?", body());
+  await until(() => result() === "Deleted. You can set a new passphrase now.");
+  expect(serverInUse().ids("lock")).toEqual([]);
+});
 
 test("nothing of the notes is saved without a yes, and what it means is said first", async () => {
   await lock();

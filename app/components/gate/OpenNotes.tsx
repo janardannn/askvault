@@ -6,11 +6,9 @@ import type { FolderSource } from "@/lib/folder";
 import { savedCopies } from "@/lib/saved-copy";
 import { useMemory, useSafeState } from "@/lib/use-memory";
 import type { KnownVault } from "@/lib/vaults";
-import { Loading } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { ChooseFolder } from "./ChooseFolder";
-import { ErrorText, GateBrand } from "./GateFrame";
-import { PassphraseForm } from "./Passphrase";
+import { GateBrand } from "./GateFrame";
 
 export interface OpenNotesProps {
   /** Every vault the person has opened, on any computer. */
@@ -34,27 +32,13 @@ export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, 
   const { remote } = useMemory();
   const safe = useSafeState();
   const [copies, setCopies] = useState<{ vaultId: string; at: number }[]>([]);
-  const [wanted, setWanted] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     if (remote) savedCopies(remote).then((all) => live && setCopies(all), () => {});
     return () => void (live = false);
   }, [remote]);
   const nameOf = (id: string) => known.find((v) => v.id === id)?.name ?? "Your notes";
-  const use = (vaultId: string) => (safe.is === "open" ? onCopy(vaultId, safe.key) : setWanted(vaultId));
-
-  if (wanted)
-    return (
-      <>
-        <GateBrand>Open the saved copy of {nameOf(wanted)}</GateBrand>
-        <UnlockCopy onOpen={(key) => onCopy(wanted, key)}>
-          <button type="button" className="ghost" onClick={() => setWanted(null)}>
-            Back
-          </button>
-        </UnlockCopy>
-        <ErrorText text={error} />
-      </>
-    );
+  const use = (vaultId: string) => safe.is === "open" && onCopy(vaultId, safe.key); // it always is, or the lock screen would be here
   return (
     <>
       <div className="setup-head">
@@ -100,45 +84,6 @@ export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, 
           </button>
         </li>
       </ul>
-    </>
-  );
-}
-
-function UnlockCopy({ onOpen, children }: { onOpen: (key: CryptoKey) => void; children: React.ReactNode }) {
-  const { safe, problem, tryAgain } = useMemory();
-  const state = useSafeState();
-  if (problem)
-    return (
-      <div className="form">
-        <ErrorText text={problem} />
-        <div className="setup-row">
-          {children}
-          <button type="button" className="primary" onClick={tryAgain}>
-            Try again
-          </button>
-        </div>
-      </div>
-    );
-  if (!safe || state.is === "unknown")
-    return (
-      <div className="form">
-        <Loading label="Looking for your passphrase" />
-        {children}
-      </div>
-    );
-  if (state.is === "none")
-    return (
-      <div className="form">
-        <p className="lead">There is no passphrase any more, so this copy can’t be opened. Save a new one from the browser that has the folder.</p>
-        {children}
-      </div>
-    );
-  return (
-    <>
-      <p className="lead">It is locked with your passphrase. It is unlocked here in this browser, and kept in memory only.</p>
-      <PassphraseForm safe={safe} mode="open" onDone={() => safe.state.is === "open" && onOpen(safe.state.key)}>
-        {children}
-      </PassphraseForm>
     </>
   );
 }

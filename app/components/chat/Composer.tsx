@@ -31,7 +31,6 @@ import { FilterChips } from "./FilterBar";
 import { FormatPicker } from "./FormatPicker";
 import { LinkMenu, useLinkMenu } from "./LinkMenu";
 import { LinkRow } from "./LinkRow";
-import { useMemory } from "@/lib/use-memory";
 import { useNoteIndex } from "./NoteLinks";
 import { ScopeButton } from "./ScopeButton";
 import { SendSize } from "./SendPreview";
@@ -130,7 +129,6 @@ export function Composer({
   const { engine } = useWorkspace();
   const { facets } = useVault();
   const { openMemory, openSettings } = useActions();
-  const { unlock } = useMemory();
   const { starts, prices } = useSettings();
   const { textOf } = usePrompts();
   const idx = useNoteIndex();
@@ -567,7 +565,7 @@ export function Composer({
           </button>
         )}
         {remembers === "locked" && !thorough && (
-          <button type="button" className="tool-btn" title="Your memory is locked. Give your passphrase to use it in your chats" onClick={() => (unlock ? unlock() : openMemory())}>
+          <button type="button" className="tool-btn" title="Your memory is locked. Give your passphrase to use it in your chats" onClick={() => openMemory()}>
             <Icon name="lock" size={15} />
             <span>
               Memory<span className="visually-hidden"> is locked</span>

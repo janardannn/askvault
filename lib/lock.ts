@@ -1,7 +1,8 @@
 /**
  * The passphrase lock around chunks and memory. A random key does the locking,
  * and the passphrase only locks that key, so a new passphrase changes one item.
- * Neither the passphrase nor the open key ever leaves the browser.
+ * Neither the passphrase nor the open key ever leaves the browser. A passkey
+ * can lock that same key once more, with a secret that only the device can tell.
  */
 
 /** Saved as the item `lock/key`. Useless without the passphrase. */
@@ -85,6 +86,55 @@ export const openLock = async (passphrase: string, saved: LockedKey): Promise<Cr
 
 /** The same key behind a new passphrase, so nothing else has to be locked again. */
 export const changePassphrase = async (now: string, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> => lockKey(saved.id, await rawKey(now, saved), next, rounds);
+
+// ---- passkeys -----------------------------------------------------------------
+
+/** The key once more, locked with the secret of a passkey. Saved in the item `lock/passkeys`. */
+export interface PasskeyLock {
+  /** The passkey, as browsers name it. */
+  id: string;
+  /** The lock it opens, see LockedKey. */
+  lock: string;
+  /** The kind of device it was made on. */
+  name: string;
+  at: number;
+  transports?: string[];
+  iv: string;
+  key: string;
+}
+async function fromSecret(secret: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: bytes("askvault/lock/passkey") }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+const passkeyName = ({ id, lock }: Pick<PasskeyLock, "id" | "lock">) => bytes(`askvault/lock/passkey/${lock}/${id}`);
+
+/** Rejects with WrongPassphrase right away. What comes back locks the key for a passkey, which can be made after that. */
+export async function forPasskey(passphrase: string, saved: LockedKey): Promise<(made: { id: string; secret: Uint8Array<ArrayBuffer> }) => Promise<Pick<PasskeyLock, "id" | "lock" | "iv" | "key">>> {
+  const raw = await rawKey(passphrase, saved);
+  return async ({ id, secret }) => {
+    const iv = random(12);
+    const lock = saved.id;
+    const key = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: passkeyName({ id, lock }) }, await fromSecret(secret), raw);
+    return { id, lock, iv: toBase64(iv), key: toBase64(new Uint8Array(key)) };
+  };
+}
+export async function openWithSecret(secret: Uint8Array<ArrayBuffer>, saved: PasskeyLock): Promise<CryptoKey> {
+  try {
+    return await usable(new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(saved.iv), additionalData: passkeyName(saved) }, await fromSecret(secret), fromBase64(saved.key))));
+  } catch {
+    throw new CantOpen();
+  }
+}
+/** The ones that open this lock. Whatever else is saved there is left out. */
+export function passkeysIn(text: string | null, lock: string): PasskeyLock[] {
+  try {
+    const { list } = JSON.parse(text ?? "{}") as { list?: unknown };
+    const isOne = (x: Partial<PasskeyLock> | null) => [x?.id, x?.name, x?.iv, x?.key].every((v) => typeof v === "string" && v) && typeof x!.at === "number" && x!.lock === lock;
+    return Array.isArray(list) ? (list.filter(isOne) as PasskeyLock[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function isLockedKey(value: unknown): value is LockedKey {
   const { v, id, salt, rounds, iv, key } = (value ?? {}) as Partial<LockedKey>;

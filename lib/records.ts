@@ -146,6 +146,8 @@ const chat = z.looseObject({
   effort: text.optional(),
   choseAt: time.optional(),
   learnFrom: time.optional(),
+  hidden: z.boolean().optional(),
+  hides: z.array(text).optional(),
 });
 
 const report = z.looseObject({

@@ -276,6 +276,7 @@ test("a chat has to be quiet first, and some are never learned from", () => {
   expect(next({}, { mine: new Set() })!.wait).toBe(LEFT - 5_000); // answered elsewhere
   expect(next({}, { busy: new Set(["c1"]) })).toBeNull();
   expect(next({ memory: false })).toBeNull();
+  expect(next({ hidden: true })).toBeNull();
   expect(next({}, {}, { ...EMPTY, seen: { c1: "2" } })).toBeNull();
   expect(next({}, {}, { ...EMPTY, since: 2_000_000 })).toBeNull();
   expect(next({ messages: talk.slice(0, 1) })).toBeNull(); // no answer yet
