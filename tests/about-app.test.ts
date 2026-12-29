@@ -35,7 +35,7 @@ test("the instructions name the app and the model, and say that nothing is secre
 test("the details match the chat and its settings", () => {
   const about = aboutChat(source({ messages: [answer("nvidia/super:free", 0), answer(STEADY, 0.0021)], settings: { ...DEFAULT_SETTINGS, chat: { reuse: "long", steps: 32, matches: 4, searches: 5, space: 16_000, length: 4_000 } } }));
   expect(about.model).toMatchObject({ id: STEADY, name: "Steady", madeBy: "Maker", price: "$0.4 in and $1.2 out, per million tokens", alsoAnsweredHere: ["Super"] });
-  expect(about.settings).toEqual({ reuseOfTextAlreadySent: "longer", stepsPerAnswer: 32, webSearchesPerAnswer: 5, sectionsPerSearch: 4, mostTokensSentAtOnce: 16_000, mostTokensPerStepOfAnAnswer: 4_000 });
+  expect(about.settings).toEqual({ reuseOfTextAlreadySent: "longer", pricesInChats: "shown", stepsPerAnswer: 32, webSearchesPerAnswer: 5, sectionsPerSearch: 4, mostTokensSentAtOnce: 16_000, mostTokensPerStepOfAnAnswer: 4_000 });
   expect(about.thisChat).toMatchObject({ answersSoFar: 2, tokensIn: 2000, costInDollars: 0.0021 });
   expect(about.notes).toMatchObject({ total: 12, search: "by words", bestMatchesFirst: "off" });
   expect(aboutChat(source({ messages: [answer(STEADY, null)] })).thisChat).toMatchObject({ costInDollars: "unknown", answersWithUnknownCost: 1 });

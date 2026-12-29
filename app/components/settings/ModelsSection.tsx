@@ -45,13 +45,23 @@ export function SharedEffort({ modelPref }: { modelPref: string }) {
 }
 
 export function ModelsSection({ modelPref, onModel }: { modelPref: string; onModel: (m: string) => void }) {
-  const { allowTraining } = useSettings();
+  const { allowTraining, prices } = useSettings();
   return (
     <>
       <h3>Models</h3>
       <SharedModel modelPref={modelPref} onModel={onModel} />
       <SharedEffort modelPref={modelPref} />
       <LearningModel chatPref={modelPref} />
+      <Row
+        title="Show prices in chats"
+        hint={
+          prices
+            ? "What a question costs before and after you send it, what the whole chat has cost, the price of each model, and what Thorough costs."
+            : "Chats only show tokens, also before Thorough starts reading. A reading still stops and asks if it goes 25% over. Prices still show here in Settings."
+        }
+      >
+        <Toggle on={prices} label="Show prices in chats" onChange={(on) => saveSettings({ prices: on })} />
+      </Row>
       <Row title="Allow providers that may train on my notes" hint="Off is safer. Some free models only work with this on. It covers answers, analyses, search by meaning and putting the best matches first.">
         <Toggle on={allowTraining} label="Allow providers that may train on my notes" onChange={(on) => saveSettings({ allowTraining: on })} />
       </Row>

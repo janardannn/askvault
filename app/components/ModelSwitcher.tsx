@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { ago, count } from "@/app/lib/format";
 import { AUTO_FREE, labelFor, resolveModel, type CatalogModel } from "@/lib/catalog";
 import { fmtCost, type Tier } from "@/lib/models";
+import { usePrices } from "@/lib/settings";
 import { fmtTokens } from "@/lib/usage";
 import { useCatalog } from "@/lib/use-catalog";
 import { useLayer } from "@/lib/use-layer";
@@ -57,6 +58,7 @@ export function ModelSwitcher({
   const [query, setQuery] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const { models, fetchedAt, failed, best } = useCatalog();
+  const prices = usePrices() || !chat; // the one for all chats is chosen in Settings, where they always show
 
   const menu = useRef<HTMLDivElement>(null);
   useLayer(menu, { open, onClose: () => setOpen(false), outside: ref });
@@ -90,7 +92,7 @@ export function ModelSwitcher({
           by {m.provider}, {fmtTokens(m.context)} context
         </span>
       </span>
-      <span className={`si-cost ${m.free ? "free" : ""}`}>{fmtCost(m.inCost, m.outCost)}</span>
+      {(prices || m.free) && <span className={`si-cost ${m.free ? "free" : ""}`}>{fmtCost(m.inCost, m.outCost)}</span>}
     </button>
   );
 
@@ -171,7 +173,7 @@ export function ModelSwitcher({
               {TIERS.map(({ tier, title, rule }) => (
                 <div className="sm-col" key={tier}>
                   <div className="switcher-head">
-                    {title} {rule && <span className="sm-head-rule">{rule}</span>}
+                    {title} {prices && rule && <span className="sm-head-rule">{rule}</span>}
                   </div>
                   {models.filter((m) => m.tier === tier).slice(0, TOP).map(item)}
                 </div>
@@ -181,7 +183,7 @@ export function ModelSwitcher({
 
           <div className="sm-updated">
             {fetchedAt
-              ? `Most used on OpenRouter this week. Prices are per million tokens. ${failed ? "Couldn't refresh, list from" : "Updated"} ${ago(fetchedAt)}.`
+              ? `Most used on OpenRouter this week. ${prices ? "Prices are per million tokens. " : ""}${failed ? "Couldn't refresh, list from" : "Updated"} ${ago(fetchedAt)}.`
               : failed
                 ? "Couldn't load the model list. Check your connection."
                 : "Loading models"}{" "}

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useModelOrigin } from "@/app/lib/companies";
 import { filterChips } from "@/app/lib/filters";
 import { count, plural, price } from "@/app/lib/format";
+import { usePrices } from "@/lib/settings";
 import type { Thorough } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
@@ -47,6 +48,7 @@ export function PlanCard({ id, question, data, model, fresh, vaultId, busy, onCh
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { plan, error, retry, chosen, tokens, cost, likely, maybe } = planned;
+  const prices = usePrices();
   const listed = choosing === id;
 
   // the list takes room from the chat, which can push this out of sight
@@ -63,7 +65,7 @@ export function PlanCard({ id, question, data, model, fresh, vaultId, busy, onCh
         ? titleOf(planned, data, false)
         : unclear
         ? `It isn’t clear which notes you mean. ${plural(unclear, "note")} listed, ${chosen.length ? `${count(chosen.length)} ticked` : "none ticked yet"}.`
-        : `${plural(chosen.length, "note")} to read, ${price(cost)}`,
+        : `${plural(chosen.length, "note")} to read${prices ? `, ${price(cost)}` : ""}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per plan, not for every tick
   }, [plan]);
@@ -143,10 +145,12 @@ export function PlanCard({ id, question, data, model, fresh, vaultId, busy, onCh
                   <dt>Size</dt>
                   <dd>about {count(tokens)} tokens</dd>
                 </div>
-                <div>
-                  <dt>Cost</dt>
-                  <dd>{price(cost)}</dd>
-                </div>
+                {prices && (
+                  <div>
+                    <dt>Cost</dt>
+                    <dd>{price(cost)}</dd>
+                  </div>
+                )}
               </dl>
               <Recipient model={plan.model} cost={cost} one={chosen.length === 1} />
             </>
@@ -213,10 +217,11 @@ function titleOf({ plan, likely, maybe, chosen, untouched }: Planned, { scope }:
 
 function Recipient({ model, cost, one }: { model: string; cost: number | null; one: boolean }) {
   const origin = useModelOrigin(model);
+  const prices = usePrices();
   return (
     <p className="plan-say">
       {one ? "It goes" : "They go"} in full to {origin}
-      {cost === null && " The price of this model isn’t known, so there is no estimate in dollars. The reading stops and asks if it uses 25% more tokens than expected."}
+      {cost === null && `${prices ? " The price of this model isn’t known, so there is no estimate in dollars." : ""} The reading stops and asks if it uses 25% more tokens than expected.`}
       {!!cost && " The reading stops and asks if it goes 25% over."}
     </p>
   );

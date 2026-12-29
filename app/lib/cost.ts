@@ -57,12 +57,12 @@ export function chatCost(messages: { role: string; metadata?: unknown; parts?: U
 }
 
 /** "62% reused", and what that means, or null when nothing was saved. */
-export function reusedPart(usage: Usage): { text: string; title: string } | null {
+export function reusedPart(usage: Usage, prices = true): { text: string; title: string } | null {
   const reused = reusedTokens(usage);
   if (!usage || reused <= 0) return null;
   return {
     text: `${Math.max(1, Math.floor((reused / usage.input) * 100))}% reused`,
-    title: `${count(reused)} of ${count(usage.input)} tokens were still held by the provider from the step before, and cost less.`,
+    title: `${count(reused)} of ${count(usage.input)} tokens were still held by the provider from the step before${prices ? ", and cost less" : ""}.`,
   };
 }
 

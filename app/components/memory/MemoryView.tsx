@@ -5,7 +5,7 @@ import { ago, count, finely, plural } from "@/app/lib/format";
 import { newNodeId, pathOf, whyStays, type Learned } from "@/lib/memory/graph";
 import { matching } from "@/lib/memory/recall";
 import { learnsFromOpened, whatItReads } from "@/lib/memory/teacher";
-import { useSettings } from "@/lib/settings";
+import { usePrices, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
@@ -258,6 +258,7 @@ function Did({ did, onChoose }: { did: Learned["did"][number]; onChoose: ((id: s
 function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
   const { memory } = useMemory();
   const graph = useGraph();
+  const prices = usePrices();
   const [stuck, setStuck] = useState<{ id: string; why: string } | null>(null);
   const undo = (id: string) => {
     const why = whyStays(graph, id);
@@ -266,7 +267,7 @@ function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
   };
   return (
     <div className="memory-list">
-      <p className="lib-meta">The last {plural(graph.learned.length, "change")}. Learning has cost {finely(graph.spent)} so far.</p>
+      <p className="lib-meta">The last {plural(graph.learned.length, "change")}.{prices && ` Learning has cost ${finely(graph.spent)} so far.`}</p>
       {!graph.learned.length && <Empty title="No changes to show" />}
       <ul className="learned">
         {graph.learned.map((l) => (

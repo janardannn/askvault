@@ -67,6 +67,8 @@ export interface Settings {
     /** For every question that has no other one. Without it, the model chooses. */
     format?: AnswerFormat;
   };
+  /** Whether chats say what things cost. Settings always does, since that is where money is agreed to. */
+  prices: boolean;
   /** What the assistant may do by itself in a chat. */
   helps: {
     /** Suggest reading every relevant note. */
@@ -105,6 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
   starts: { web: false, mode: "ask" },
+  prices: true,
   helps: { suggest: true, askBack: true, name: true },
   memory: { use: true, learn: true, since: 0 },
   copies: [],
@@ -130,7 +133,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 function parse(saved: unknown): Settings {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, starts, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, starts, prices, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -142,6 +145,7 @@ function parse(saved: unknown): Settings {
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
     starts: { web: starts?.web === true, mode: starts?.mode === "thorough" ? "thorough" : "ask", ...(formatOf(starts?.format) && { format: starts!.format }) },
+    prices: prices !== false,
     helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
     memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0, ...(typeof memory?.model === "string" && memory.model && { model: memory.model }), ...(memory?.notes === false && { notes: false }) },
     copies: texts(copies),
@@ -160,6 +164,8 @@ const settings = stored<Settings>("settings", parse, {
 
 export const getSettings = settings.get;
 export const useSettings = () => useStored(settings);
+/** Whether chats say what things cost. */
+export const usePrices = () => useSettings().prices;
 
 /** Pass a function when the change builds on what is saved, which another tab may just have changed. */
 export function saveSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): void {

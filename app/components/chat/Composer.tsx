@@ -57,7 +57,7 @@ export interface Draft {
 
 const NONE: Linked[] = [];
 const TAB_IN_BLANKS = "Tab goes to the next blank. Escape, then Tab, leaves the box.";
-export const webNote = (searches: number) => `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${searches} times for one answer.`;
+export const webNote = (searches: number, prices = true) => `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. ${prices ? `About ${money(Math.max(0.01, WEB_PRICE))} each time, at` : "At"} most ${searches} times for one answer.`;
 const messageOf = (err: unknown, otherwise: string) => (err instanceof Error && err.message ? err.message : otherwise);
 
 export function Composer({
@@ -131,7 +131,7 @@ export function Composer({
   const { facets } = useVault();
   const { openMemory, openSettings } = useActions();
   const { unlock } = useMemory();
-  const { starts } = useSettings();
+  const { starts, prices } = useSettings();
   const { textOf } = usePrompts();
   const idx = useNoteIndex();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -510,14 +510,14 @@ export function Composer({
       )}
       {thorough && (
         <div className="composer-scope">
-          <span className="composer-note">Reads every chosen note in full. You see the notes and the cost before anything is sent.</span>
+          <span className="composer-note">Reads every chosen note in full. You see the notes{prices && " and the cost"} before anything is sent.</span>
           {unused && <span className="composer-note">Thorough reads notes only, so the pictures, files, chats and reports you linked aren’t used.</span>}
         </div>
       )}
       {web && !starts.web && (
         <div className="composer-scope">
           <span className="composer-note">
-            {webNote(searches)}{" "}
+            {webNote(searches, prices)}{" "}
             <button type="button" className="text-btn" onClick={() => startWith({ web: true })}>
               Start every chat with it
             </button>

@@ -158,7 +158,8 @@ export function AboutContent() {
           <li>
             <strong>See the cost before you send.</strong> As soon as you type, askvault
             shows roughly what sending the question costs, with the chat so far and
-            everything you linked. Click it to see every piece.
+            everything you linked. Click it to see every piece. If you would rather not see
+            prices, Settings, Models has a switch that hides them in all chats.
           </li>
           <li>
             <strong>Keep the questions you ask often.</strong> Type <code>/</code> at the

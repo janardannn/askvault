@@ -5,6 +5,7 @@ import { numbersIn } from "@/app/lib/sources";
 import { costOf } from "@/app/lib/cost";
 import { plural } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
+import { usePrices } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { Markdown } from "../chat/Markdown";
 import { LocateContext, useNoteIndex } from "../chat/NoteLinks";
@@ -18,6 +19,7 @@ type Tab = "report" | "quotes" | "notes";
 /** A long report over the whole window. The message box stays under it, and one click brings the chat back. */
 export function WideReport({ report, calm }: { report: Report; /** It was open already, so the caret isn't taken from anywhere. */ calm: boolean }) {
   const { readWide } = useActions();
+  const prices = usePrices();
   const [tab, setTab] = useState<Tab>("report");
   const locate = useLocate(report);
   const idx = useNoteIndex();
@@ -41,7 +43,7 @@ export function WideReport({ report, calm }: { report: Report; /** It was open a
             <Icon name="left" size={14} />
             Back to the chat
           </button>
-          <span className="lib-meta">{[plural(report.notes.length, "note"), plural(quotes, "quote"), costOf(report)].join(", ")}</span>
+          <span className="lib-meta">{[plural(report.notes.length, "note"), plural(quotes, "quote"), ...(prices ? [costOf(report)] : [])].join(", ")}</span>
         </div>
         <h2>{report.title}</h2>
         {report.question !== report.title && (

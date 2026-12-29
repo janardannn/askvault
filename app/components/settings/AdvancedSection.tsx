@@ -43,7 +43,7 @@ function Choice({ of, title, hint, now }: { of: keyof ChatOptions; title: string
 
 /** What a chat may use: how much is reused, looked up and sent. The examples are for the model of the chat in front. */
 export function AdvancedSection({ chatPref }: { chatPref: string }) {
-  const { chat } = useSettings();
+  const { chat, prices } = useSettings();
   const { best } = useCatalog();
   const model = chatPref === AUTO_FREE ? (best.current ?? AUTO_FREE) : resolveModel(chatPref);
   const longest = findModel(model)?.longest;
@@ -53,7 +53,7 @@ export function AdvancedSection({ chatPref }: { chatPref: string }) {
     <>
       <h3>Advanced</h3>
       <p className="side-note">
-        For chats, from your next question. Thorough mode works out its own, and shows the price before it starts.
+        For chats, from your next question. Thorough mode works out its own{prices && ", and shows the price before it starts"}.
       </p>
       <Choice
         of="reuse"

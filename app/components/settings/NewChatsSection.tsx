@@ -15,7 +15,7 @@ const AUTO = "auto";
 
 /** What every new chat starts with, so that nothing has to be switched on again. */
 export function NewChatsSection({ modelPref, onModel }: { modelPref: string; onModel: (m: string) => void }) {
-  const { starts, memory, chat } = useSettings();
+  const { starts, memory, chat, prices } = useSettings();
   const { openSettings } = useActions();
   const lock = useSafeState().is;
   return (
@@ -52,7 +52,7 @@ export function NewChatsSection({ modelPref, onModel }: { modelPref: string; onM
             ]}
           />
         </div>
-        <span className="muted">{starts.mode === "ask" ? "Answers from the parts of your notes that fit." : "Reads every note you choose in full and writes a report. You see the notes and the cost before anything is read."}</span>
+        <span className="muted">{starts.mode === "ask" ? "Answers from the parts of your notes that fit." : `Reads every note you choose in full and writes a report. You see the notes${prices ? " and the cost" : ""} before anything is read.`}</span>
       </div>
       <div className="set-block">
         <strong>Layout of answers</strong>

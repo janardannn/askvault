@@ -10,6 +10,7 @@ import { withoutCoverage } from "@/lib/analysis/compose";
 import type { Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
 import type { MessageMeta } from "@/lib/engine/protocol";
+import { usePrices } from "@/lib/settings";
 import { thoroughIn, type Thorough } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { useThorough } from "@/lib/use-thorough";
@@ -105,6 +106,7 @@ export const ThoroughAnswer = memo(function ThoroughAnswer({
 function ReportAnswer({ report, selected, onSources, onGone }: { report: Report; selected: boolean; onSources: () => void; onGone: () => void }) {
   const { analysis } = useWorkspace();
   const { readWide } = useActions();
+  const prices = usePrices();
   const idx = useNoteIndex();
   const { busy, asking, result, act, take, agree, decline } = useNextStep(report, onGone);
   const here = useIsHere(report);
@@ -151,13 +153,13 @@ function ReportAnswer({ report, selected, onSources, onGone }: { report: Report;
             </>
           )}
           {done && here && (
-            <button type="button" className="foot-btn" disabled={busy} title="Reads only the notes that have changed since. You see what it costs first." onClick={() => take("rerun")}>
+            <button type="button" className="foot-btn" disabled={busy} title={`Reads only the notes that have changed since. You see what it ${prices ? "costs" : "reads"} first.`} onClick={() => take("rerun")}>
               Run again
             </button>
           )}
           <span className="foot-meta">
             <span title={report.model}>{labelFor(report.model)}</span>
-            {done && <span>{costOf(report)}</span>}
+            {done && prices && <span>{costOf(report)}</span>}
             {done && (
               <time className="msg-time" dateTime={asked} title={fullTime(asked)}>
                 {clock(asked)}

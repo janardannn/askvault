@@ -3,6 +3,7 @@
 import { count, money, plural, roughly } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
+import { usePrices } from "@/lib/settings";
 import { Icon } from "../ui/Icon";
 import { readCount } from "./ReportState";
 import { Unsure } from "./Unsure";
@@ -10,6 +11,7 @@ import { Unsure } from "./Unsure";
 /** How a run is going, and what can be done about it. */
 export function Progress({ report, busy, onPause, onResume }: { report: Report; busy: boolean; onPause: () => void; onResume?: () => void }) {
   const { state, cost, estimatedCost } = report;
+  const prices = usePrices();
   const total = report.notes.length;
   const done = readCount(report);
   const failed = report.notes.filter((n) => n.status === "failed").length;
@@ -43,8 +45,10 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
       {state === "over-budget" && (
         <p>
           {estimatedCost === null
-            ? "It has used over 25% more tokens than expected, and the price of this model isn’t known."
-            : `The estimate was ${money(estimatedCost)}, and it has cost ${cost < 0.01 ? "over 25% more" : `${money(cost)} so far, which is over 25% more`}.`}{" "}
+            ? `It has used over 25% more tokens than expected${prices ? ", and the price of this model isn’t known" : ""}.`
+            : !prices
+              ? "It has gone over 25% past what was expected."
+              : `The estimate was ${money(estimatedCost)}, and it has cost ${cost < 0.01 ? "over 25% more" : `${money(cost)} so far, which is over 25% more`}.`}{" "}
           Everything read up to now is saved. If you continue, it {total > done ? `reads the other ${plural(total - done, "note")} and writes` : "writes"} the report, with a new limit for
           what is left.
         </p>
@@ -65,13 +69,15 @@ export function Progress({ report, busy, onPause, onResume }: { report: Report; 
           <dt>Quotes found</dt>
           <dd>{count(findings)}</dd>
         </div>
-        <div>
-          <dt>Cost so far</dt>
-          <dd>
-            {money(cost)}
-            {!!estimatedCost && roughly(estimatedCost) !== money(cost) && <small> of {roughly(estimatedCost)}</small>}
-          </dd>
-        </div>
+        {prices && (
+          <div>
+            <dt>Cost so far</dt>
+            <dd>
+              {money(cost)}
+              {!!estimatedCost && roughly(estimatedCost) !== money(cost) && <small> of {roughly(estimatedCost)}</small>}
+            </dd>
+          </div>
+        )}
         {failed > 0 && (
           <div>
             <dt>Couldn’t be read</dt>

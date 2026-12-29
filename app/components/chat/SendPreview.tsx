@@ -7,6 +7,7 @@ import { linkName } from "@/app/lib/link-menu";
 import type { Attached, Linked } from "@/lib/attach/types";
 import { labelFor } from "@/lib/catalog";
 import type { SendCost } from "@/lib/send-cost";
+import { usePrices } from "@/lib/settings";
 import type { LinkedNow } from "@/lib/use-linked";
 import { fmtTokens } from "@/lib/usage";
 import { Dialog } from "../ui/Dialog";
@@ -25,16 +26,19 @@ interface Props {
   only: boolean;
 }
 
-/** "4.2k tokens, about $0.0084", for all that goes along with the question. Opens the details. */
+/** "4.2k tokens, about $0.0084", for all that goes along with the question. Opens the details. Only the tokens when prices are hidden. */
 export function SendSize(props: Props) {
   const [open, setOpen] = useState(false);
   const { cost, linked } = props;
+  const prices = usePrices();
   return (
     <>
-      <button type="button" className={`send-size ${cost.cost && !linked.reading ? "priced" : ""}`} title={`Sends about ${fmtTokens(cost.total)} tokens. Shows what they are, and what the price covers`} onClick={() => setOpen(true)}>
+      <button type="button" className={`send-size ${prices && cost.cost && !linked.reading ? "priced" : ""}`} title={`Sends about ${fmtTokens(cost.total)} tokens. Shows what they are${prices ? ", and what the price covers" : ""}`} onClick={() => setOpen(true)}>
         <span className="send-size-text">
           {linked.reading ? (
             "Reading what you linked"
+          ) : !prices ? (
+            `${fmtTokens(cost.total)} tokens`
           ) : (
             <>
               <span className="send-size-tokens">{fmtTokens(cost.total)} tokens, </span>
@@ -51,6 +55,7 @@ export function SendSize(props: Props) {
 
 function SendPreview({ links, linked, cost, model, only, onClose }: Props & { onClose: () => void }) {
   const { attached, blind, read, reading } = linked;
+  const prices = usePrices();
   const sent = sentOf(linked);
   const origin = useModelOrigin(model);
   const problems = links.flatMap(({ key, link }) => {
@@ -89,7 +94,7 @@ function SendPreview({ links, linked, cost, model, only, onClose }: Props & { on
           </tbody>
           <tfoot>
             <tr>
-              <th scope="row">All of it, {costOf(cost.cost)}</th>
+              <th scope="row">All of it{prices && `, ${costOf(cost.cost)}`}</th>
               <td>{fmtTokens(cost.total)}</td>
             </tr>
           </tfoot>
@@ -113,9 +118,7 @@ function SendPreview({ links, linked, cost, model, only, onClose }: Props & { on
         )}
       </div>
       <footer>
-        {notesOn(cost, model).map((line) => (
-          <p key={line}>{line}</p>
-        ))}
+        {prices && notesOn(cost, model).map((line) => <p key={line}>{line}</p>)}
         <p>{only ? "The assistant can’t open any other note." : "The assistant can still look up notes to answer."}</p>
       </footer>
     </Dialog>

@@ -5,6 +5,7 @@ import { useModelOrigin } from "@/app/lib/companies";
 import { count, plural, price } from "@/app/lib/format";
 import type { NextRun, NextStep } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
+import { usePrices } from "@/lib/settings";
 import { Icon } from "../ui/Icon";
 
 const TITLE: Record<NextStep, string> = {
@@ -16,6 +17,7 @@ const TITLE: Record<NextStep, string> = {
 /** What a next step would read and cost. Nothing is sent before the yes. */
 export function Agree({ next, model, onYes, onNo }: { next: NextRun; model: string; onYes: () => void; onNo: () => void }) {
   const origin = useModelOrigin(next.model);
+  const prices = usePrices();
   const box = useRef<HTMLElement>(null);
   // not the yes button, which would be one stray Enter away from sending
   useEffect(() => box.current?.focus(), []);
@@ -31,7 +33,7 @@ export function Agree({ next, model, onYes, onNo }: { next: NextRun; model: stri
       )}
       <p>
         <strong>
-          {next.notes ? `It reads ${notes} in full` : "It only writes the report, from the quotes it already has"}, about {count(next.tokens)} tokens, {price(next.estimatedCost)}.
+          {next.notes ? `It reads ${notes} in full` : "It only writes the report, from the quotes it already has"}, about {count(next.tokens)} tokens{prices && `, ${price(next.estimatedCost)}`}.
         </strong>
       </p>
       <p>

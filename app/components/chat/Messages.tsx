@@ -18,6 +18,7 @@ import { asChoice, EFFORT_NAMES } from "@/lib/effort";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
 import { TRIES } from "@/lib/steady";
+import { usePrices } from "@/lib/settings";
 import { isThorough, thoroughIn } from "@/lib/thorough";
 import { isMarkdown } from "@/lib/vault-browser";
 import { useInstead } from "@/lib/use-workspace";
@@ -289,7 +290,8 @@ const Answer = memo(function Answer({
   const without = useInstead() === "no notes";
   const { model, createdAt, usage, effort, cut, recalled } = metaOf(message);
   const level = asChoice(effort);
-  const reused = reusedPart(usage);
+  const prices = usePrices();
+  const reused = reusedPart(usage, prices);
   const text = textOf(message);
   const blocks = blocksOf(message);
   const suggested = question && suggestionIn(message.parts);
@@ -340,7 +342,7 @@ const Answer = memo(function Answer({
               <button
                 type="button"
                 className="foot-btn"
-                title="Read every relevant note about this in full, and write a report. You see the notes and the cost first."
+                title={`Read every relevant note about this in full, and write a report. You see the notes${prices ? " and the cost" : ""} first.`}
                 onClick={() => onThorough(question)}
               >
                 Go through all notes
@@ -349,7 +351,7 @@ const Answer = memo(function Answer({
             <span className="foot-meta">
               {model && <ModelName id={model} />}
               {level && <span title="How long the model was asked to think">{level === "none" ? "no thinking" : `${EFFORT_NAMES[level].toLowerCase()} effort`}</span>}
-              {typeof usage?.cost === "number" && <Price usage={usage} lost={(asked?.metadata as Partial<QuestionMeta> | undefined)?.lost} />}
+              {prices && typeof usage?.cost === "number" && <Price usage={usage} lost={(asked?.metadata as Partial<QuestionMeta> | undefined)?.lost} />}
               {reused && <span title={reused.title}>{reused.text}</span>}
               <Time iso={createdAt} />
             </span>

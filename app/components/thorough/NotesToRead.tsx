@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hasFilters } from "@/app/lib/filters";
 import { count, folderOf, plural, price, shortDate } from "@/app/lib/format";
 import type { PlannedNote } from "@/lib/analysis/types";
+import { usePrices } from "@/lib/settings";
 import type { Thorough } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { FilterButton, FilterChips } from "../chat/FilterBar";
@@ -25,6 +26,7 @@ const SORTS: Record<Sort, (a: PlannedNote, b: PlannedNote) => number> = {
 export function NotesToRead({ data, planned, starting, problem, onChange, onStart }: { data: Thorough; planned: Planned; starting: boolean; /** Why it couldn't start. */ problem: string | null; onChange: (data: Thorough) => void; onStart: () => void }) {
   const { scope, linked } = data;
   const { plan, error, retry, chosen, tokens, cost } = planned;
+  const prices = usePrices();
   const filters = (scope.kind === "notes" ? data.limits : scope.filters) ?? {};
   const setFilters = (next: typeof filters) => onChange({ ...data, scope: { kind: scope.kind === "filters" ? "filters" : "relevant", filters: next } });
   return (
@@ -72,7 +74,7 @@ export function NotesToRead({ data, planned, starting, problem, onChange, onStar
           )}
           <span role="status">
             <strong>
-              {chosen.length ? `${plural(chosen.length, "note")}, ${price(cost)}` : "No notes chosen"}
+              {chosen.length ? `${plural(chosen.length, "note")}${prices ? `, ${price(cost)}` : ""}` : "No notes chosen"}
             </strong>
             {chosen.length ? `about ${count(tokens)} tokens` : "Tick the ones to read"}
           </span>

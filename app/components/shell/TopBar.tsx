@@ -3,6 +3,7 @@
 import type { ChatInfo } from "../chat/ChatView";
 import { count, finely, plural } from "@/app/lib/format";
 import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
+import { usePrices } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useAccount } from "@/lib/use-account";
 import { useVault } from "@/lib/use-vault";
@@ -38,6 +39,7 @@ export function TopBar({
   onMenu: () => void;
 }) {
   const { openSettings, newChat } = useActions();
+  const prices = usePrices();
   return (
     <header className="topbar">
       <div className="topbar-group topbar-start">
@@ -56,7 +58,7 @@ export function TopBar({
         </button>
         <ModelSwitcher value={pref} onChange={onPref} chat={chat} />
         {effort && <EffortSwitcher {...effort} started={info.started} />}
-        <Cost info={info} />
+        {prices && <Cost info={info} />}
         <ContextRing usage={info.usage} onClick={() => openSettings("assistant")} />
         <IconButton icon="sliders" label="Settings" onClick={() => openSettings("models")} />
         <Person />

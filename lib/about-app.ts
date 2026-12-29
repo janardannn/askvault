@@ -68,6 +68,7 @@ const CAN_DO = [
   "A locked copy of the notes, to ask about them in a browser that doesn't have the folder. It needs a passphrase (Settings, Passphrase).",
   "Name new chats with a small model, suggest Thorough, and ask back when a question is unclear, each with a switch (Settings, Assistant).",
   "How long a model thinks, for models with levels: for all chats (Settings, Models), or for one chat (the button next to the switcher at the top).",
+  "Show or hide all prices in chats (Settings, Models).",
   "Prompt caching, steps, sections per search, web searches per answer, the most text sent at once and the longest answer (Settings, Advanced).",
 ];
 
@@ -129,6 +130,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
     },
     settings: {
       reuseOfTextAlreadySent: { off: "off", short: "standard", long: "longer" }[reuse],
+      pricesInChats: settings.prices ? "shown" : "hidden by the user, so name an amount only when they ask for one",
       stepsPerAnswer: steps,
       webSearchesPerAnswer: searches,
       sectionsPerSearch: matches,

@@ -23,7 +23,8 @@ database that belongs to you.
   it costs, with everything that goes along: your question, what you linked, the chat so far,
   and askvault's own instructions. Click it for the size of each part and every linked piece.
   Once it is sent, the real number stays under your question, and a click shows what
-  sending, looking things up and writing the answer cost.
+  sending, looking things up and writing the answer cost. Settings, Models has a switch that
+  hides every price in chats. Then you only see tokens.
 - **Small markers instead of long paths.** Where an answer names a note, you see a small
   marker. Hold the mouse over it for the full path, and click it to open the note at that line.
 - **Search the web**, off until you press Web on the message box. Every search is shown in
