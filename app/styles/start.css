@@ -63,6 +63,8 @@
   .start-head h2 { font-size: 21px; }
   .starters, .start-cols { grid-template-columns: minmax(0, 1fr); }
   .facts { display: grid; grid-template-columns: 1fr 1fr; }
+  .fact dd { font-size: 19px; }
+  .fact:last-child { padding-right: 38px; } /* a date is as wide as the box, and the icon is in the corner */
   .fact:nth-child(3) { border-left: none; }
   .fact:nth-child(n + 3) { border-top: 1px solid var(--border-subtle); }
   .offer { flex-wrap: wrap; }
