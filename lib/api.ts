@@ -66,7 +66,8 @@ export interface KeyCheck {
 
 // ---- items --------------------------------------------------------------------
 
-export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture"] as const;
+/** What is in "lock", "chunk" and "memory" was locked in the browser before, so the server can't read it either. */
+export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture", "lock", "chunk", "memory"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 export const SAFE_ID = /^[A-Za-z0-9_.-]{1,80}$/;

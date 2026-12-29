@@ -47,6 +47,8 @@ export interface Graph {
   seen: Record<string, string>;
   /** US dollars, for all that was learned. */
   spent: number;
+  /** When it was started. Chats from before are only learned from when asked. */
+  since: number;
 }
 
 export type Step =
@@ -57,7 +59,7 @@ export type Step =
   | { do: "pin" | "unpin" | "delete"; id: string };
 
 export const MOST = { nodes: 1_500, title: 80, text: 500, links: 12, from: 8, depth: 5, learned: 60 } as const;
-export const EMPTY: Graph = { v: 1, nodes: {}, learned: [], seen: {}, spent: 0 };
+export const EMPTY: Graph = { v: 1, nodes: {}, learned: [], seen: {}, spent: 0, since: 0 };
 
 export const newNodeId = () => crypto.randomUUID().slice(0, 8);
 
@@ -88,7 +90,7 @@ export function branchOf(graph: Graph, id: string): string[] {
  * node, a loop, a title without words, more than fits. `why` is null for a
  * change nobody needs to hear about.
  */
-export function apply(graph: Graph, steps: Step[], why: { from: Origin; now?: number } | null): Graph {
+export function apply(graph: Graph, steps: Step[], why: { from: Origin; now?: number; /** For the change that is written down. */ id?: string } | null): Graph {
   const now = why?.now ?? Date.now();
   const nodes = { ...graph.nodes };
   const next: Graph = { ...graph, nodes };
@@ -153,7 +155,7 @@ export function apply(graph: Graph, steps: Step[], why: { from: Origin; now?: nu
     if (!is) return [{ what: "deleted", id, title: was.title }];
     return is.title !== was.title || is.text !== was.text || is.parent !== was.parent ? [{ what: "changed", id, title: is.title }] : [];
   });
-  if (why && did.length) next.learned = [{ id: newNodeId(), at: now, from: why.from, did, before }, ...graph.learned].slice(0, MOST.learned);
+  if (why && did.length) next.learned = [{ id: why.id ?? newNodeId(), at: now, from: why.from, did, before }, ...graph.learned].slice(0, MOST.learned);
   return next;
 }
 
@@ -174,7 +176,7 @@ const KINDS: unknown[] = ["theme", "branch", "point"];
 
 /** A graph that can be shown and used, whatever was saved: no loops, no ends that lead nowhere. */
 export function sound(saved: unknown): Graph {
-  const { nodes, learned, seen, spent } = (saved ?? {}) as Partial<Graph>;
+  const { nodes, learned, seen, spent, since } = (saved ?? {}) as Partial<Graph>;
   const good = Object.fromEntries(
     Object.entries(nodes ?? {}).filter(([id, n]) => n && n.id === id && KINDS.includes(n.kind) && isText(n.title) && isText(n.text) && Array.isArray(n.links) && Array.isArray(n.from)),
   );
@@ -199,6 +201,7 @@ export function sound(saved: unknown): Graph {
     learned: Array.isArray(learned) ? learned.filter((l) => l && Array.isArray(l.did) && l.before && l.from) : [],
     seen: Object.fromEntries(Object.entries(seen ?? {}).filter(([, id]) => isText(id))),
     spent: typeof spent === "number" ? spent : 0,
+    since: typeof since === "number" ? since : 0,
   };
 }
 

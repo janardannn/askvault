@@ -1,0 +1,47 @@
+/** Keeps the open lock in this browser for some days, if the person wants that. Scripts can use the key, but not read it. */
+
+const NAME = "askvault-lock";
+const STORE = "lock";
+const DAYS = 7;
+
+interface Kept {
+  key: CryptoKey;
+  /** The account it belongs to. */
+  person: string;
+  /** The lock it opens, so that a new one isn't opened with an old key. */
+  salt: string;
+  until: number;
+}
+
+async function use<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
+  if (typeof indexedDB === "undefined") return undefined;
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open(NAME, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const request = run(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export const keepOpen = async (key: CryptoKey, person: string, salt: string, now = Date.now()): Promise<void> =>
+  void (await use("readwrite", (s) => s.put({ key, person, salt, until: now + DAYS * 86_400_000 } satisfies Kept, STORE)));
+
+/** Null when there is none, it is too old, or it is somebody else's. */
+export async function keptKey(person: string, salt: string, now = Date.now()): Promise<CryptoKey | null> {
+  const kept = (await use("readonly", (s) => s.get(STORE)).catch(() => undefined)) as Kept | undefined;
+  if (!kept) return null;
+  if (kept.person === person && kept.salt === salt && kept.until > now) return kept.key;
+  await dropKept();
+  return null;
+}
+export const dropKept = async (): Promise<void> => void (await use("readwrite", (s) => s.delete(STORE)).catch(() => {}));

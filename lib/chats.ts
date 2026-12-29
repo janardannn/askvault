@@ -46,6 +46,8 @@ export interface StoredChat {
   effort?: string;
   /** When one of the two was last chosen. */
   choseAt?: number;
+  /** False keeps the memory out of this chat: nothing goes in, and nothing is learned from it. */
+  memory?: false;
 }
 
 export function newChatId(): string {
