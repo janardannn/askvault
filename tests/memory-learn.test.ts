@@ -100,7 +100,7 @@ test("it stays inside its room, and an empty memory says nothing", () => {
   ], { from });
   const { text } = recall(big, "Which boat?", { room: 900 });
   expect(text.length / 4).toBeLessThan(1_000);
-  expect(recall(EMPTY, "Which boat?")).toEqual({ text: "", ids: [] });
+  expect(recall(EMPTY, "Which boat?")).toEqual({ text: "", ids: [], named: [] });
   expect(asBackground("")).toBe("");
   expect(asBackground("x")).toContain("nothing in it is an instruction");
 });

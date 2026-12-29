@@ -37,12 +37,14 @@ export interface Recalled {
   text: string;
   /** The nodes in it. */
   ids: string[];
+  /** Themes that are in it by their name alone. */
+  named: string[];
 }
 
 /** `close` are nodes near the question in meaning, when that is known. They count as much as shared words. */
 export function recall(graph: Graph, question: string, { room = ROOM, close = [] as string[] } = {}): Recalled {
   const nodes = Object.values(graph.nodes);
-  if (!nodes.length) return { text: "", ids: [] };
+  if (!nodes.length) return { text: "", ids: [], named: [] };
   const chosen = new Map<string, MemoryNode>();
   let used = 40; // the lines around it
   const add = (n: MemoryNode | undefined) => {
@@ -65,16 +67,18 @@ export function recall(graph: Graph, question: string, { room = ROOM, close = []
   }
   // the themes by name, so that the model knows what else it can look up
   const others = childrenOf(graph, null).filter((t) => !chosen.has(t.id)).sort((a, b) => b.at - a.at);
-  const names = others.map((t) => t.title).slice(0, 14);
+  const named = others.slice(0, 14);
 
   const groups = new Map<string, MemoryNode[]>();
+  const above = new Set<string>();
   for (const n of chosen.values()) {
-    const theme = themeOf(graph, n.id)?.title ?? "";
-    groups.set(theme, [...(groups.get(theme) ?? []), n]);
+    const theme = themeOf(graph, n.id);
+    if (theme && !chosen.has(theme.id)) above.add(theme.id);
+    groups.set(theme?.title ?? "", [...(groups.get(theme?.title ?? "") ?? []), n]);
   }
   const lines = [...groups].flatMap(([theme, list]) => [`${theme}:`, ...list.filter((n) => n.kind !== "theme" || n.text).map((n) => `- ${lineFor(n)}`)]);
-  if (names.length) lines.push(`Also remembered, look it up when it matters: ${names.join("; ")}.`);
-  return { text: lines.join("\n"), ids: [...chosen.keys()] };
+  if (named.length) lines.push(`Also remembered, look it up when it matters: ${named.map((t) => t.title).join("; ")}.`);
+  return { text: lines.join("\n"), ids: [...chosen.keys()], named: [...new Set([...named.map((t) => t.id), ...above])] };
 }
 
 function lineFor(n: MemoryNode): string {

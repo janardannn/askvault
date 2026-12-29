@@ -12,7 +12,8 @@ import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
 import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
-import { asBackground, recall } from "./memory/recall";
+import { asBackground, recall, type Recalled } from "./memory/recall";
+import { withoutForgotten } from "./memory/tools";
 import { catchUp } from "./settings";
 import { reportsIn, withReports } from "./thorough";
 
@@ -36,11 +37,13 @@ const SHORT = 60;
 const wordsOf = (m: UIMessage) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 export function createVaultTransport(opts: VaultTransportOptions): ChatTransport<UIMessage> {
-  /** What went along from the memory, by question. Sent again in the same words, so that providers can reuse what they have read. */
-  const recalled = new Map<string, { text: string; ids: string[] }>();
+  /** What went along from the memory, by question. Sent again in the same words, so that providers can reuse what they have read, but not once an entry in it was deleted. */
+  const recalled = new Map<string, Recalled>();
   const remember = async (messages: UIMessage[]) => {
     const memory = opts.getMemory?.();
     if (!memory) return recalled.clear();
+    const { nodes } = memory.graph;
+    for (const [id, { ids, named }] of recalled) if ([...ids, ...named].some((n) => !nodes[n])) recalled.delete(id);
     const [question, before] = messages.filter((m) => m.role === "user").reverse();
     if (!question) return;
     const words = wordsOf(question).length < SHORT && before ? `${wordsOf(question)}\n${wordsOf(before)}` : wordsOf(question);
@@ -83,6 +86,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         .filter((m) => m.role === "user" || hasAnswer(m)) // some companies refuse a chat with an answer that is only thoughts
         .map(withLastWords)
         .map((m) => forModel(m, { sees }))
+        .map((m) => withoutForgotten(m, opts.getMemory?.()?.graph))
         .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere()))
         .map(withMemory) as never[];
       // an answer that fails or is stopped ends without what it cost, so that goes along as soon as it is known
