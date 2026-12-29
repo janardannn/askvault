@@ -36,7 +36,8 @@ async function withStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectSto
 /** The last one opened comes first. */
 export const keptFolders = async (): Promise<KeptFolder[]> => (await withStore<KeptFolder[] | undefined>("readonly", (store) => store.get(KEY))) ?? [];
 
-export const lastFolder = async (): Promise<KeptFolder | null> => (await keptFolders())[0] ?? null;
+/** The last one of these vaults. Somebody else who uses this browser can have opened the others. */
+export const lastFolder = async (vaults: { id: string }[]): Promise<KeptFolder | null> => (await keptFolders()).find((kept) => vaults.some((v) => v.id === kept.vaultId)) ?? null;
 
 const isSame = (a: FileSystemDirectoryHandle, b: FileSystemDirectoryHandle) => a.isSameEntry(b).catch(() => false);
 

@@ -7,7 +7,7 @@ import { resolveModel } from "@/lib/catalog";
 import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
 import { Desk, desk, setDesk } from "@/lib/desk";
 import { folderName, type FolderSource } from "@/lib/folder";
-import { ensureReadPermission, lastFolder } from "@/lib/folder-store";
+import { ensureReadPermission, forgetFolders, lastFolder } from "@/lib/folder-store";
 import { dropKept } from "@/lib/lock-store";
 import { lookInto, type ChosenFolder } from "@/lib/look-into";
 import { remote, ServerProblem } from "@/lib/remote";
@@ -77,7 +77,7 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
       onMe,
       leaveFor: (url) => void close().catch(nothing).then(() => go.to(url)),
       startAgain: () => void close().catch(nothing).then(go.again),
-      onDeleted: () => void dropKept().then(go.again),
+      onDeleted: () => void Promise.allSettled([dropKept(), forgetFolders()]).then(go.again),
       signOut: async () => {
         await close().catch(nothing);
         await dropKept();
@@ -210,7 +210,8 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
     if (settingUp) return setStep(null);
     let live = true;
     void (async () => {
-      const [vaults, kept] = await Promise.all([desk().list<KnownVault>("vault").catch(() => NONE), lastFolder().catch(() => null)]);
+      const vaults = await desk().list<KnownVault>("vault").catch(() => NONE);
+      const kept = await lastFolder(vaults).catch(() => null);
       if (!live) return;
       setKnown(vaults);
       setLast(kept?.handle ?? null);

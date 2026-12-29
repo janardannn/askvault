@@ -8,7 +8,7 @@ import { go } from "@/lib/account";
 import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
 import { deskIfOpen } from "@/lib/desk";
 import { folderName } from "@/lib/folder";
-import { forgetFolders, keepFolder, lastFolder } from "@/lib/folder-store";
+import { forgetFolders, keepFolder, keptFolders } from "@/lib/folder-store";
 import { ServerProblem } from "@/lib/remote";
 import { DEFAULT_SETTINGS, getSettings, leaveOut } from "@/lib/settings";
 import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-server";
@@ -77,6 +77,11 @@ function answers(given: Record<string, () => Response | Promise<Response>>) {
   });
   return asked;
 }
+/** The person has opened the folder in this browser before. */
+async function openedBefore() {
+  await keepFolder("id of Fjord notes", folder);
+  serverInUse().put("vault", "id of Fjord notes", { id: "id of Fjord notes", name: "Fjord notes", notes: 2, sample: [], openedAt: 1 });
+}
 async function openByHand() {
   show();
   await press(/^Choose (the|your|a) ?.*folder/);
@@ -118,12 +123,41 @@ test("the folder is asked for read-only, and the next time it opens by itself", 
   expect(calls()[0].folder).toEqual({ kind: "handle", handle: folder });
 
   root.unmount();
-  await keepFolder("id of Fjord notes", folder); // createWorkspace does it, which is played here
-  expect((await lastFolder())?.handle).toBe(folder);
+  await openedBefore(); // createWorkspace does it, which is played here
   picker.mockClear();
   show();
   await until(() => $(".app .starter"));
   expect(picker).not.toHaveBeenCalled();
+});
+
+test("a folder that somebody else opened in this browser is neither opened nor named", async () => {
+  await keepFolder("id of Ada's vault", folder);
+  serverInUse().me = { ...serverInUse().me, person: { name: "Bo", email: "bo@example.test", work: false } };
+  serverInUse().put("vault", "id of Bo's vault", { id: "id of Bo's vault", name: "Bo's notes", notes: 2, sample: [], openedAt: 1 });
+  show();
+  await until(() => page().includes("Welcome back"));
+  expect(control(/^Open /)).toBeUndefined();
+  expect(page()).not.toContain("Fjord notes");
+  expect(createWorkspace).not.toHaveBeenCalled();
+});
+
+test("one's own folder opens also when somebody else opened another one since", async () => {
+  await openedBefore();
+  await keepFolder("id of Bo's vault", named("Bo's notes"));
+  show();
+  await until(() => $(".app .starter"));
+  expect(folderName(calls()[0].folder!)).toBe("Fjord notes");
+});
+
+test("deleting the account also forgets the folders", async () => {
+  await openByHand();
+  await keepFolder("id of Fjord notes", folder);
+  answers({ "DELETE /api/me": () => Response.json({}) });
+  await press("Account");
+  await press("Delete my account", await until(() => $(".settings-body")));
+  await press("Yes, delete my account");
+  await until(() => vi.mocked(go.again).mock.calls.length);
+  expect(await keptFolders()).toEqual([]);
 });
 
 test("somebody new sets things up first, and the folders to leave out are known before a note is read", async () => {
@@ -153,7 +187,7 @@ test("without notes the chats are there, and it always says that the model can't
 
 test("while the settings can't be loaded no folder is opened, and nothing looks as if nothing were left out", async () => {
   const server = serverInUse();
-  await keepFolder("id of Fjord notes", folder);
+  await openedBefore();
   server.put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true, excluded: { "id of Fjord notes": ["Health"] } });
   const { items } = server.remote;
   server.remote.items = async () => {
@@ -211,7 +245,7 @@ test("a problem that has nothing to do with the database doesn't ask for another
 
 test("damaged settings open no folder either, and are left as they are", async () => {
   const server = serverInUse();
-  await keepFolder("id of Fjord notes", folder);
+  await openedBefore();
   server.damaged.add("setting/settings");
   show();
   await until(() => $("[role=alert]"));

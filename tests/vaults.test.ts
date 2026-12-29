@@ -296,17 +296,20 @@ test("choosing the folder again takes its place, unless it is clearly another va
 // ---- the folder that Chrome keeps ----------------------------------------------------
 
 test("the last folder is kept, one for each vault and one vault for each folder", async () => {
-  expect(await lastFolder()).toBeNull();
+  const mine = [{ id: "a" }, { id: "b" }];
+  expect(await lastFolder(mine)).toBeNull();
   await keepFolder("a", handleFor("/A"));
   await keepFolder("b", handleFor("/B"));
-  expect(await lastFolder()).toMatchObject({ vaultId: "b", handle: handleFor("/B") });
+  expect(await lastFolder(mine)).toMatchObject({ vaultId: "b", handle: handleFor("/B") });
+  expect(await lastFolder([{ id: "a" }])).toMatchObject({ vaultId: "a", handle: handleFor("/A") }); // the other one is somebody else's
+  expect(await lastFolder([{ id: "c" }])).toBeNull();
   expect(await vaultIn(handleFor("/A"))).toBe("a");
   expect(await vaultIn(handleFor("/C"))).toBeNull();
   await keepFolder("a", handleFor("/C")); // moved
   await keepFolder("c", handleFor("/B")); // another vault stands there now
   expect((await keptFolders()).map((k) => [k.vaultId, (k.handle as any).path])).toEqual([["c", "/B"], ["a", "/C"]]);
   await forgetFolders();
-  expect(await lastFolder()).toBeNull();
+  expect(await lastFolder([...mine, { id: "c" }])).toBeNull();
 });
 
 test("permission is only ever asked for reading, and only when told to", async () => {
