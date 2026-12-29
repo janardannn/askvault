@@ -47,6 +47,7 @@ test("changed notes are looked for before each question", async () => {
   const before = engine.named("sync").length;
   await ask("what about booking?");
   expect(engine.named("sync").length).toBe(before + 1);
+  await until(() => answers().length === 1); // or it would end in the middle of the next test
 });
 
 test("a source opens the note at the lines that were found", async () => {
