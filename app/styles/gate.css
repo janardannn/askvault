@@ -161,3 +161,27 @@
   .setup-body { padding: 4px 13px 15px; }
   .setup-row { flex-direction: column-reverse; }
 }
+
+/* ---- opening notes, and what else can be opened ---- */
+.other-ways { display: grid; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
+.other-ways .list-row { gap: 13px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--well); text-align: left; }
+.other-ways .list-row:hover:not(:disabled) { border-color: var(--border-strong); background: var(--hover); }
+.other-ways .list-row > .icon:first-child { color: var(--accent-soft); }
+.other-ways .list-main { white-space: normal; font-weight: 550; line-height: 1.4; }
+.other-ways .list-main small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.gate-card > .form + .drop-folder, .open-notes .form + .drop-folder { margin-top: 16px; }
+
+.locks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.locks li { display: flex; gap: 13px; align-items: center; padding: 13px 15px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--well); }
+.locks li > .icon { flex-shrink: 0; align-self: flex-start; margin-top: 2px; color: var(--c-memory); }
+.locks li + li > .icon { color: var(--c-note); }
+.locks li > span { flex: 1; min-width: 0; }
+.locks strong { display: block; color: var(--text); font-size: 14px; font-weight: 600; }
+.locks small { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+.old-data { display: grid; gap: 12px; margin-top: 22px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--warn) 24%, var(--border-subtle)); border-radius: 18px; background: color-mix(in srgb, var(--warn) 4%, transparent); color: var(--muted); font-size: 13px; line-height: 1.55; }
+.old-data strong { color: var(--text); font-weight: 600; }
+.old-data .setup-row { flex-direction: row; flex-wrap: wrap; }
+
+.dialog.open-notes { width: min(480px, calc(100vw - 24px)); max-height: min(760px, calc(100dvh - 24px)); padding: 26px 24px; overflow-y: auto; }
+.open-notes .primary { width: 100%; min-height: 44px; }

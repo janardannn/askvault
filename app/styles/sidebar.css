@@ -97,3 +97,8 @@
 .saved-to:focus-visible { outline-offset: -2px; }
 .saved-to > .icon { color: var(--faint); }
 .saved-to.problem > .icon { color: var(--warn); }
+
+/* four of them only fit without their counts, which every list says as well */
+.sidebar .tabs:has(button:nth-child(4)) { gap: 0; }
+.sidebar .tabs:has(button:nth-child(4)) button { flex: 1 1 auto; justify-content: center; padding-inline: 4px; }
+.sidebar .tabs:has(button:nth-child(4)) .count { display: none; }

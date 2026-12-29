@@ -100,3 +100,15 @@
 }
 .set-block .segmented { flex-wrap: wrap; }
 .set-lead { margin: 0 0 14px; color: var(--muted); line-height: 1.6; }
+
+/* ---- how many people use it ---- */
+.usage-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.usage-facts > div { display: flex; flex-direction: column-reverse; padding: 13px 15px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--well); }
+.usage-facts dt { color: var(--muted); font-size: 12.5px; }
+.usage-facts dd { font-size: 25px; font-weight: 620; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.usage-bars { margin: 0; padding: 14px 15px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--well); }
+.usage-bars figcaption { margin-bottom: 12px; color: var(--muted); font-size: 13px; }
+.usage-bars > div[role="img"] { display: flex; gap: 3px; align-items: flex-end; height: 92px; }
+.usage-bars span { flex: 1; min-height: 2px; border-radius: 4px 4px 1px 1px; background: var(--accent); }
+.usage-ends { display: flex; justify-content: space-between; margin-top: 7px; color: var(--faint); font-size: 12px; }
+.usage-ends span { flex: none; min-height: 0; background: none; }

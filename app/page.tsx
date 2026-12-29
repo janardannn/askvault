@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { go } from "@/lib/account";
 import type { Me } from "@/lib/api";
@@ -9,8 +10,16 @@ import { GateFrame } from "./components/gate/GateFrame";
 import { LoadFailed } from "./components/gate/LoadFailed";
 import { OldData } from "./components/gate/OldData";
 import { NotSetUp, SignIn } from "./components/gate/SignIn";
-import { SignedIn } from "./components/SignedIn";
 import { Loading } from "./components/ui/controls";
+
+const opening = () => (
+  <GateFrame active>
+    <Loading label="Opening askvault" />
+  </GateFrame>
+);
+/** Most of askvault. Nobody has to load it only to see how to sign in. */
+const load = () => import("./components/SignedIn").then((m) => m.SignedIn);
+const SignedIn = dynamic(load, { loading: opening });
 
 const WORDS: Record<string, string> = {
   "sign-in": "Google didn’t sign you in. Try again.",
@@ -33,7 +42,7 @@ export default function Page() {
 
   const look = useCallback(() => {
     setError(null);
-    remote.me().then(setMe, (err: Error) => setError(err.message));
+    remote.me().then((now) => (now.person && void load(), setMe(now)), (err: Error) => setError(err.message));
   }, []);
   useEffect(() => {
     setCame(wordFromAddress());
