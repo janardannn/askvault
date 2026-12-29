@@ -94,7 +94,7 @@ export const ThoroughAnswer = memo(function ThoroughAnswer({
           <ReportAnswer report={report} selected={selected} onSources={() => onSources(message.id)} onGone={focus} />
         </ErrorBoundary>
       ) : reports ? (
-        <p className="plan-say">This report isn’t here. It was deleted, or it hasn’t been copied to this browser yet.</p>
+        <p className="plan-say">This report isn’t here. It was deleted.</p>
       ) : (
         <Loading label="Opening the report" />
       )}

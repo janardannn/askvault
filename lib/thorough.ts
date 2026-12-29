@@ -98,7 +98,7 @@ export function chatFor({ id, title, question, scope = { kind: "relevant" }, mod
 // ---- what the model reads ----------------------------------------------------
 
 const NOT_READY = "(This question was given to askvault's thorough mode, which reads whole notes and writes a report. There is no report yet.)";
-const GONE = "(This question was answered with a report that isn't in this browser. It was deleted, or it hasn't been copied here yet.)";
+const GONE = "(This question was answered with a report that has been deleted.)";
 const DAMAGED = "(This question was answered with a report that can't be read any more.)";
 const CUT = "(The report goes on. The rest didn't fit here, but the user can read all of it.)";
 

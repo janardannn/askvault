@@ -91,11 +91,12 @@ test("a PDF that needs a password says so", async () => {
 test("stopping ends it at once, with the reason that was given", async () => {
   const file = samplePdf(Array.from({ length: 200 }, () => written(["Hello"])));
   const stop = new AbortController();
-  const reading = readPdf(file, "a.pdf", { sees: false, signal: stop.signal });
   const reason = new DOMException("Not needed any more", "AbortError");
-  await until(() => running.size === 1);
-  stop.abort(reason);
+  // as soon as it starts, since all of it takes less time than looking for it now and then
+  const started = vi.spyOn(running, "add").mockImplementationOnce((port) => (queueMicrotask(() => stop.abort(reason)), Set.prototype.add.call(running, port)));
+  const reading = readPdf(file, "a.pdf", { sees: false, signal: stop.signal });
   await expect(reading).rejects.toBe(reason);
+  expect(started).toHaveBeenCalledOnce();
   await expect(readPdf(file, "a.pdf", { sees: false, signal: stop.signal })).rejects.toBe(reason);
 });
 

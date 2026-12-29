@@ -428,7 +428,7 @@ test("a deleted report leaves a sentence in its chat", async () => {
   await until(() => card()?.textContent?.includes("This report isn’t here."));
   await ask("And now?");
   await until(() => bodies.length === 1);
-  expect(JSON.stringify(bodies[0].messages)).toContain("a report that isn't in this browser");
+  expect(JSON.stringify(bodies[0].messages)).toContain("a report that has been deleted");
 });
 
 test("running a report again shows what it reads and costs before anything is sent", async () => {

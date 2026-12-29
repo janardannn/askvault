@@ -10,7 +10,7 @@ export interface EmbeddingModel {
 
 export const EMBEDDING_MODELS: EmbeddingModel[] = [
   { id: "openai/text-embedding-3-small", label: "Text Embedding 3 Small", maker: "OpenAI", price: 0.02, note: "A good default. Cheap and quick." },
-  { id: "openai/text-embedding-3-large", label: "Text Embedding 3 Large", maker: "OpenAI", price: 0.13, note: "Finds subtler matches. Uses more space in this browser." },
+  { id: "openai/text-embedding-3-large", label: "Text Embedding 3 Large", maker: "OpenAI", price: 0.13, note: "Finds subtler matches. Uses more space in your database." },
   { id: "baai/bge-m3", label: "BGE M3", maker: "BAAI", price: 0.01, note: "The cheapest. Handles many languages." },
   { id: "google/gemini-embedding-001", label: "Gemini Embedding 001", maker: "Google", price: 0.15, note: "Strong across languages. The most expensive." },
 ];

@@ -36,36 +36,31 @@ export function AboutContent() {
       <section className="about-section">
         <h2>How it works</h2>
         <p>
-          I didn&apos;t want my notes (or my API key) sitting on someone&apos;s
-          server, so askvault has no backend at all — it&apos;s just static files
-          running in your browser.
+          I didn&apos;t want my notes on someone&apos;s server, so they never go to one.
+          The files stay on your computer and are read there. What has to be kept, such
+          as your chats, goes into a database that belongs to you.
         </p>
         <ul className="about-points">
           <li>
-            <strong>Bring your own key.</strong> Your OpenRouter key is encrypted in
-            the browser with a passphrase and stored locally; it only leaves to call
-            OpenRouter directly.
-          </li>
-          <li>
             <strong>Your vault, read-only.</strong> You pick a folder with the
-            browser&apos;s file picker; askvault asks for read access only and has no
-            way to write, rename, or delete anything in it.
+            browser&apos;s file picker. askvault asks for read access only and has no
+            way to write, rename, or delete anything in it. No file of it is ever
+            uploaded, and the folders you leave out are never read at all.
           </li>
           <li>
             <strong>Search runs on your computer.</strong> askvault builds its own
-            index of your notes inside the browser. Searching by words sends nothing.
+            index of your notes in the browser&apos;s memory, and it is gone when you
+            close the tab. Searching by words sends nothing.
           </li>
           <li>
             <strong>You decide what is sent.</strong> To answer, the parts of your
-            notes the model needs go through OpenRouter, which picks the company that
-            runs the model you chose. A thorough analysis sends the notes you picked
-            in full, after showing you the list and the price. What you link or add to
-            a question goes along with it: the text of notes and files, and the
-            pictures themselves. PDFs are read in your browser, and only their text is
-            sent, unless they are scans. Search by meaning is
-            off until you agree to send every note once, and a second model that puts
-            matches in order is off until you agree as well. Only the companies named
-            there get anything. None of it comes to me.
+            notes the model needs go through the askvault server to OpenRouter, which
+            picks the company that runs the model you chose. The server adds your key
+            and passes them on. It keeps none of it. A thorough analysis sends the notes
+            you picked in full, after showing you the list and the price. What you link
+            or add to a question goes along with it. Search by meaning is off until you
+            agree to send every note once, and a second model that puts matches in order
+            is off until you agree as well.
           </li>
           <li>
             <strong>The web is off until you turn it on.</strong> With Web on, the
@@ -73,11 +68,61 @@ export function AboutContent() {
             search can come from your notes, and go through OpenRouter to Exa, a search
             company. You see every search in the chat, and the pages it found.
           </li>
+        </ul>
+      </section>
+
+      <section className="about-section">
+        <h2>What is saved, and who can read it</h2>
+        <ul className="about-points">
           <li>
-            <strong>Your chats are yours.</strong> Chats, reports and the prompts you
-            write stay in this browser. If you want copies, save them to a folder of
-            your own, or to your own database, where they are encrypted before they are
-            sent. Pictures you add are kept in the chat, so they are in its copies too.
+            <strong>In your own database:</strong> chats, reports, prompts, settings, and
+            the numbers search by meaning works with. Saved chats hold your questions and
+            the answers, but not the text that was read in your notes, only where it was.
+            Answers can quote your notes, of course. The askvault server encrypts all of
+            it first, so whoever runs your database sees only how much there is. The
+            server itself has the key to it, or it couldn&apos;t show you your chats.
+          </li>
+          <li>
+            <strong>Locked with your passphrase, if you set one:</strong> your memory, and
+            a copy of your notes cut into chunks, so that you can ask about them in a
+            browser that doesn&apos;t have the folder. Both are locked in your browser
+            before they are sent. Neither the server nor your database can open them, and
+            nobody can recover them if you forget the passphrase. When the model needs a
+            part of them for an answer, that part is sent like any other part of a note.
+          </li>
+          <li>
+            <strong>With askvault:</strong> your name and email address from Google, your
+            OpenRouter key and the address of your database, both encrypted, and on which
+            days you were here. Settings, Account deletes all of it.
+          </li>
+          <li>
+            <strong>Counted:</strong> how many people visit, from which country and with
+            which browser, through Vercel Analytics, without cookies. Never what you ask,
+            and nothing about your notes.
+          </li>
+        </ul>
+      </section>
+
+      <section className="about-section">
+        <h2>It gets to know you, if you want</h2>
+        <ul className="about-points">
+          <li>
+            <strong>A memory you can look at.</strong> With a passphrase, askvault learns
+            from your chats what matters to you, and keeps it as a graph of themes with
+            what belongs to them. You can correct, move and forget anything in it, see
+            what it learned when, and keep it out of a single chat. Once a chat is quiet, a
+            small model reads what is new in it to learn from.
+          </li>
+          <li>
+            <strong>It says when a closer look would help.</strong> When a question needs
+            more than a search can show, the assistant suggests reading all the notes about
+            it, with the list and the cost. When a question can mean two things, it asks
+            back once.
+          </li>
+          <li>
+            <strong>Chats get a proper name.</strong> A small model reads the first question
+            and the start of its answer. You can type your own name, or turn this off under
+            Settings, Assistant.
           </li>
         </ul>
       </section>
@@ -165,10 +210,11 @@ export function AboutContent() {
           <div><span className="ag-k">Frontend</span><span className="ag-v">Next.js 15, React 19, TypeScript</span></div>
           <div><span className="ag-k">AI</span><span className="ag-v">Vercel AI SDK v6, OpenRouter (BYOK)</span></div>
           <div><span className="ag-k">Vault</span><span className="ag-v">File System Access API (read-only)</span></div>
-          <div><span className="ag-k">Search</span><span className="ag-v">SQLite in a web worker, kept in the browser</span></div>
-          <div><span className="ag-k">Crypto &amp; storage</span><span className="ag-v">Web Crypto, localStorage, IndexedDB</span></div>
+          <div><span className="ag-k">Search</span><span className="ag-v">SQLite in a web worker, only in memory</span></div>
+          <div><span className="ag-k">Storage</span><span className="ag-v">Your own Postgres, MySQL or Turso, through Prisma</span></div>
+          <div><span className="ag-k">Encryption</span><span className="ag-v">AES-256-GCM on the server, and once more in the browser for what your passphrase locks</span></div>
           <div><span className="ag-k">UI</span><span className="ag-v">Hand-rolled CSS, canvas constellation</span></div>
-          <div><span className="ag-k">Hosting</span><span className="ag-v">Fully static — no server</span></div>
+          <div><span className="ag-k">Hosting</span><span className="ag-v">Vercel</span></div>
         </div>
       </section>
 
@@ -176,7 +222,7 @@ export function AboutContent() {
         <h2>Open source</h2>
         <p>
           It&apos;s open source — poke around the read-only vault layer, the
-          encryption, and the in-browser agent on{" "}
+          encryption, and the agent on{" "}
           <a href="https://github.com/janardannn" target="_blank" rel="noopener noreferrer">
             GitHub
           </a>

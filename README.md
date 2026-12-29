@@ -1,11 +1,12 @@
 # askvault
 
 Ask your Obsidian vault questions in plain language, and see exactly which notes
-the answer came from. askvault is a website for Chrome. It uses your own
-[OpenRouter](https://openrouter.ai) key and a model of your choice.
+the answer came from. You sign in with Google, and bring your own
+[OpenRouter](https://openrouter.ai) key and your own database.
 
-**There is no server.** The site is a set of static files. Your vault is read,
-indexed and searched inside your browser.
+**Your notes never leave your computer as files.** They are read, indexed and searched
+inside your browser. What has to be kept, such as chats, is encrypted and saved in the
+database that belongs to you.
 
 ## What it does
 
@@ -63,63 +64,101 @@ indexed and searched inside your browser.
   all chats, and the button next to the model changes it for one. A model without the
   chosen level gets its closest one. Settings, Advanced can also limit how long an answer
   may get. An answer that was cut off says so.
-- **Copies you own.** Chats, reports and your own prompts live in your browser. You can
-  also save them to a folder, or to your own Turso database.
+- **Your own database.** Chats, reports, prompts, settings and what search by meaning needs
+  are saved in your Postgres, MySQL or Turso database. You can move to another one, and export
+  or import chats and reports as a file.
+- **A memory you can look at.** With a passphrase, askvault learns from your chats what
+  matters to you, and keeps it as a graph of themes with what belongs to them. You can
+  correct, move and forget anything in it, and keep it out of a single chat.
+- **Your notes in any browser.** With a passphrase, a copy of your notes, cut into chunks, is
+  locked in your browser and saved in your database. In a browser that doesn't have the
+  folder, the passphrase opens it. A line above the message box always says when the model
+  works from that copy, or can't look at notes at all.
+- **It suggests and asks back.** When a question needs more than a search can show, the
+  assistant suggests going through all the notes about it, with the list and the cost. When a
+  question can mean two things, it asks once. Both have a switch.
+- **Chats get a proper name** from a small model, unless you type one or turn that off.
 
 ## What leaves your browser
 
-| What | Goes to | When |
+Everything goes to the askvault server first. It adds your OpenRouter key, passes requests on
+without keeping them, and encrypts what is saved.
+
+| What | Ends up with | When |
 |---|---|---|
 | Your question, the chat so far, and the parts of notes the answer needs | The chosen model, through OpenRouter | When you ask |
 | What you link or add: the text of notes, chats, reports and files, and pictures | The chosen model, through OpenRouter | When you ask, and again with later questions in that chat |
+| What fits your question in your memory | The chosen model, through OpenRouter | When you ask, if you have a memory and it is on in that chat |
 | Every note you selected, in full | The chosen model, through OpenRouter | When you press Start reading in Thorough |
-| Every note once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
+| Every note and memory entry once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | The words of each web search, which the assistant writes and which can come from your notes | A small model and [Exa](https://exa.ai), a search company, through OpenRouter | Only for questions you ask with Web turned on |
+| The first question of a chat and the start of its answer | A small model, through OpenRouter | Once per chat, to name it, unless you turn that off |
+| Your questions and the answers in a chat that has gone quiet | A small model, through OpenRouter | Only if you have a memory that learns from chats |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
-| Chats with the pictures in them, reports, your own prompts and assistant preferences, encrypted first | Your own Turso database | Only if you connect one |
-| Your OpenRouter key | OpenRouter | With each of the requests to it |
+| Chats with the pictures you added, reports, prompts, settings, and the numbers for search by meaning | Your own database, encrypted by the server | As you go |
+| Your memory, and your notes as chunks | Your own database, locked with your passphrase in the browser before they are sent | Only if you set a passphrase |
+| Your name, email address, OpenRouter key and database address, and the days you were here | askvault's own database. The key and the address are encrypted | When you sign in and set up |
+| Which page was visited, with country, browser and device | Vercel Analytics, without cookies | When you visit |
 
 PDFs are opened in the browser, and only their text is sent, unless they are scans.
-Pictures are made smaller first, and are kept in the chat, so copies and exports of the
-chat hold them too.
+Pictures are made smaller first, and are kept in the chat, so exports of the chat hold them too.
+By default, requests that carry your notes only go to providers that promise not to train on them.
 
-Nothing is sent to the people who made askvault. By default, requests that carry
-your notes only go to providers that promise not to train on them.
+## Who can read what is saved
+
+- **Whoever runs your database** sees that there are items, of which kind, how large and from when.
+- **The askvault server** holds the key to chats, reports, prompts, settings and the numbers for
+  search by meaning. It has to, or it couldn't show them to you. Those numbers aren't text, but parts of a
+  text can be guessed from them, which is why they are encrypted too.
+- **Only you, with your passphrase,** can open the memory and the copy of your notes. The passphrase
+  is never sent or saved, and nobody can recover it.
+- **Saved chats** hold your questions and the answers. The text that was read in notes isn't saved with
+  them, only where it was found. Answers can quote your notes.
 
 ## What it can't do
 
 - **Change your notes.** Chrome is asked for read access only, and no code can write
-  to the vault. If you choose a folder for copies, askvault writes only there, and it
-  refuses the vault, any folder inside it, and any folder that contains it.
+  to the vault.
 - **See anything outside the folder you pick,** or inside folders you leave out.
-- **Recover your passphrase.** It encrypts your key and database token in this
-  browser, and is never stored.
-
-Two things are not encrypted: the search index in Chrome's storage, which holds the
-text of your notes, and copies saved to a folder. Anyone who can use your computer
-account can read them, as they can your vault.
+- **Recover your passphrase.** You can start over with a new one, which deletes the memory and
+  the copy of the notes. Chats, reports and the notes themselves stay.
 
 ## Use it
 
-You need Chrome on a computer. Safari and Firefox don't let websites read a folder.
+1. Sign in with Google.
+2. Connect a database: Postgres (Neon and Supabase have free ones), MySQL or Turso.
+3. Connect OpenRouter, or paste a key.
+4. Choose your vault folder, the folders to leave out, and a passphrase if you want one.
 
-1. Enter your OpenRouter key and choose a passphrase.
-2. Choose your vault folder and allow read access.
-3. Ask something. Next time, only the passphrase is needed.
-
-One tab at a time holds a vault's index. A second tab offers to take over.
+In Chrome on a computer, askvault remembers the folder. Firefox, Zen and Safari have you choose it each time,
+because they don't let a website keep a folder. There, and on a phone, a saved copy of the notes helps.
 
 ## Work on it
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
-npm test           # unit and interface tests
+npm run dev            # http://localhost:3000
+npm test               # unit and interface tests
+npm run test:databases # real Postgres and MySQL servers, started for the test
 npm run typecheck
-npm run build      # a static site
-npm run eval       # search quality on a made-up vault
+npm run build          # also brings the accounts database up to date
+npm run eval           # search quality on a made-up vault
 ```
+
+The server needs these. Without one of them, the page says which is missing.
+
+| Name | What |
+|---|---|
+| `ACCOUNTS_DATABASE_URL` | Postgres for the accounts. `ACCOUNTS_DATABASE_URL_UNPOOLED` too, if the first goes through a pooler |
+| `MASTER_SECRET` | At least 32 random characters. Everything the server encrypts depends on it, so keep a copy: without it nothing saved can be opened again |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | From the Google Cloud console, with `https://your-site/api/auth/callback/google` as the redirect address |
+| `APP_URL` | Where the site is. Not needed on Vercel |
+| `OWNER_EMAIL` | Optional. Who sees how many people use the site, under Settings, People |
+| `SIGN_UPS` | Optional. `closed` lets nobody new in |
+
+To try it without Google, start it with `TRY_LOCALLY=1` and a local Postgres, and sign in with
+`scripts/make-session.mjs`.
 
 `npm run eval` measures how often each kind of search finds the right note, and how
 high it puts it: the old search, search by words, both kinds together, and those put in
@@ -134,7 +173,11 @@ git ignores. They cost a little, and send only the made-up notes.
 | `lib/thorough.ts` | How a report sits in a chat, and what a model gets of it |
 | `lib/attach/` | What goes with a question: links, pictures, PDFs and other files |
 | `lib/prompts.ts` | Saved prompts and their blanks |
-| `lib/storage/` | Copies in a folder or database. The only code that writes files |
+| `app/api/`, `lib/server/` | The server: accounts, encryption, people's databases, OpenRouter |
+| `lib/desk.ts` | What is loaded from the database, and the saving behind it |
+| `lib/keep.ts` | What of a chat is saved, so that no text from notes is |
+| `lib/lock.ts`, `lib/safe.ts` | The passphrase, and what is locked with it |
+| `lib/memory/` | The memory graph: learning, recalling, correcting |
 | `lib/agent.ts` | What the model is told, and the tools it can use |
 | `lib/web-search.ts` | Web search: what is sent for one, and what comes back |
 | `lib/steady.ts` | Asking a failed model again, and reading tool calls it wrote as text |

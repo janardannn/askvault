@@ -34,7 +34,7 @@ test("the model reads the report, and is told when there is none", () => {
   expect(withReports([q, a], find(done), here).map(said)).toEqual(["Pricing?", "It went up."]);
   expect(said(withReports(ask(), find(), here)[1])).toContain("There is no report yet");
   expect(said(withReports([q, a], find({ ...done, markdown: "", state: "running" }), here)[1])).toContain("There is no report yet");
-  expect(said(withReports([q, a], find(), here)[1])).toContain("isn't in this browser");
+  expect(said(withReports([q, a], find(), here)[1])).toContain("has been deleted");
 });
 
 test("the notes a report quotes go along, so it can be held back when one of them is left out", () => {
