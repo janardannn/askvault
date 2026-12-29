@@ -139,6 +139,24 @@ test("in Settings it can be switched off, forgotten, and the passphrase locked",
   await until(() => control("Open", $(".settings-body")!) ?? $(".settings-body")!.textContent?.includes("Your passphrase"));
 });
 
+test("what was deleted can be forgotten for good too, when nothing else is left", async () => {
+  const lock = await prepare();
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
+  const elsewhere = await Memory.open(remote, lock);
+  elsewhere.steps(Object.keys(elsewhere.graph.nodes).map((id) => ({ do: "delete", id })), { kind: "self", id: "", title: "Changed by you", at: 2 });
+  await elsewhere.save();
+  const text = async () => JSON.stringify((await Memory.open(remote, lock)).graph);
+  expect(await text()).toContain("Sailing");
+  await openApp({ remote });
+  await press("Settings");
+  await press("Memory", await until(() => $(".settings-nav")));
+  await until(() => $(".settings-body")?.textContent?.includes("Nothing remembered yet"));
+  await press("Forget everything");
+  await press("Delete all of it?");
+  await until(() => $(".settings-body")?.textContent?.includes("There is nothing to forget yet."));
+  await eventually(async () => !(await text()).includes("Sailing"));
+});
+
 test("notes are read once the price was shown, folder by folder", async () => {
   await prepare();
   saveSettings({ memory: { use: true, learn: false, since: 0 } });

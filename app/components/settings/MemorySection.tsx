@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { downloadText } from "@/app/lib/download";
-import { count, finely, plural } from "@/app/lib/format";
+import { finely, plural } from "@/app/lib/format";
 import { resolveModel } from "@/lib/catalog";
 import { hasNotes } from "@/lib/engine/none";
 import { asMarkdown } from "@/lib/memory/export";
@@ -29,6 +29,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
   const [learning, setLearning] = useState(false);
   const nodes = Object.values(graph.nodes);
   const themes = nodes.filter((n) => n.kind === "theme").length;
+  const isEmpty = !nodes.length && !graph.learned.length; // what was deleted is still in the list of changes
 
   const learns = (
     <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
@@ -73,8 +74,8 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
               Export
             </button>
           </Row>
-          <Row title="Forget everything" hint={`Deletes all ${count(nodes.length)} for good. Your chats stay, and it doesn’t learn from them again.`}>
-            <ConfirmButton confirm="Delete all of it?" disabled={!nodes.length} onConfirm={() => memory.forgetAll()}>
+          <Row title="Forget everything" hint={isEmpty ? "There is nothing to forget yet." : "Deletes all of it for good, also what could still be undone. Your chats stay, and it doesn’t learn from them again."}>
+            <ConfirmButton confirm="Delete all of it?" disabled={isEmpty} onConfirm={() => memory.forgetAll()}>
               Forget everything
             </ConfirmButton>
           </Row>
