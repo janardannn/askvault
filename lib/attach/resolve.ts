@@ -5,16 +5,19 @@ import type { NoteIndex } from "@/app/lib/note-index";
 import { seenIn } from "@/app/lib/seen-text";
 import type { Report } from "../analysis/types";
 import type { StoredChat } from "../chats";
-import { countTokens, fitting } from "../engine/parse";
+import { fold } from "../engine/filters";
+import { cleanText, countTokens, fitting } from "../engine/parse";
 import type { Engine, MessageMeta } from "../engine/protocol";
+import { fingerprintOf } from "../fingerprint";
 import { namesFolder } from "../history";
+import { NOT_KEPT } from "../keep-shapes";
 import { reportsIn, withReports } from "../thorough";
-import { isLeftOut } from "../vault-browser";
+import { isLeftOut, isMarkdown } from "../vault-browser";
 import type { VaultFiles } from "../vault-files";
-import { isPdf, readPdf, readTextFile } from "./documents";
+import { contentsOf, sourceOf, type InVault } from "./contents";
+import { isPdf } from "./documents";
 import { MOST_PICTURES } from "./dropped";
 import { covers, embeddedIn, filtersFor, MOST_ALONG, notesIn, readPart, type NoteLink } from "./links";
-import { isPicture, readPicture } from "./pictures";
 import { attachedIn } from "./send";
 import type { Attached, AttachedNote, AttachedRecord, Link, Linked } from "./types";
 
@@ -108,7 +111,9 @@ async function wholesOf(link: Link, from: ReadFrom, signal?: AbortSignal): Promi
     case "lines": {
       // the engine refuses a note whose folder was left out since
       const { path, modifiedAt } = await from.engine.readNote(link.path);
-      const { startLine, endLine, text, elsewhere } = link;
+      const { startLine, endLine, elsewhere, was } = link;
+      const [text] = link.text !== NOT_KEPT ? [link.text] : was && !elsewhere ? await from.engine.recall([{ path, startLine, endLine, was }]) : [null];
+      if (text === null) throw new Error(`What you selected in "${fileName(link.path)}" has changed since. Select it again.`);
       if (elsewhere && isLeftOut(link.path, from.leftOutAnywhere ?? [])) throw new Error(`What you selected in "${fileName(link.path)}" is from a folder you have left out, so it can't be sent.`);
       return [{ piece: { kind: "note", title: fileName(path), tokens: countTokens(text), path, startLine, endLine, text, modifiedAt, ...(elsewhere && { elsewhere }) } }];
     }
@@ -137,16 +142,19 @@ async function wholesOf(link: Link, from: ReadFrom, signal?: AbortSignal): Promi
       return [{ piece: placed(piece, report.vaultId === from.vaultId, from) }];
     }
     case "file": {
-      const file = await from.files.open(link.path);
-      const version = `${link.path}\n${file.lastModified}\n${file.size}`;
-      return openFile(file, link.path.split("/").at(-1)!, from.sees, (work) => once(from.files, `${version}\n${from.sees}`, work), link.path);
+      return openFile(await from.files.open(link.path), fileNameIn(link.path), from.sees, { files: from.files, path: link.path });
     }
-    case "dropped":
-      return openFile(link.file, link.file.name || "File without a name", from.sees, (work) => once(link.file, String(from.sees), work));
+    case "dropped": {
+      const known = await inVault(link.file, from);
+      if (known) return wholesOf(known, from, signal);
+      return openFile(link.file, link.file.name || "File without a name", from.sees);
+    }
     case "kept":
       return link.attached.map((piece) => ({ piece }));
   }
 }
+
+const fileNameIn = (path: string) => path.split("/").at(-1)!;
 
 function record(kind: "chat" | "report", { id, title }: { id: string; title: string }, text: string, paths: string[]): AttachedRecord {
   return { kind, id, title, tokens: countTokens(text), text, paths };
@@ -191,37 +199,37 @@ async function transcript(chat: StoredChat, from: ReadFrom): Promise<Whole & { e
   return { piece: record("chat", chat, text, paths), turns, elsewhere };
 }
 
-type Once = <T>(work: () => Promise<T>) => Promise<T>;
+const SAME_NAME = 5;
 
-async function openFile(file: File, title: string, sees: boolean, once: Once, path?: string): Promise<Whole[]> {
-  const about = { title, ...(path && { path }) };
-  if (isPdf(title) || file.type === "application/pdf") {
-    const { text, pages, pictures, cut } = await once(() => readPdf(file, title, { sees }));
-    const part = cut && { cut };
-    if (text.trim()) return [{ piece: { kind: "document", ...about, tokens: countTokens(text), text, pages, ...part } }];
-    if (!pictures.length)
-      throw new Error(`"${title}" has no text, only pictures of its pages.${sees ? " They couldn't be opened." : " Choose a model that can look at pictures to send them."}`);
-    return pictures.map((p, i) => ({ piece: { kind: "picture", ...about, ...p, ...(i === 0 && part) }, of: pages }));
+/** A file from the open vault that was dropped by hand. It goes the way of any other note or file, so its text isn't saved with the chat. */
+async function inVault(file: File, { engine, files, idx }: ReadFrom): Promise<Link | null> {
+  try {
+    if (!isMarkdown(file.name)) {
+      const found = await files.find(file.name);
+      if (!found) return null;
+      const there = await files.open(found.path);
+      const isSame = there.size === file.size && (await sourceOf(there, { files, path: found.path })) === (await sourceOf(file));
+      return isSame ? { kind: "file", path: found.path } : null;
+    }
+    const paths = [...new Set(idx?.byName.values())].filter((path) => fold(fileNameIn(path)) === fold(file.name)).slice(0, SAME_NAME);
+    const was = paths.length ? fingerprintOf(cleanText(await file.text())) : "";
+    const texts = await engine.recall(paths.map((path) => ({ path, was })));
+    const at = texts.findIndex((text) => text !== null);
+    return at < 0 ? null : { kind: "note", path: paths[at] };
+  } catch {
+    return null; // then it is a file like any other
   }
-  if (isPicture(title) || file.type.startsWith("image/")) return [{ piece: { kind: "picture", ...about, ...(await once(() => readPicture(file, title))) } }];
-  const text = await once(() => readTextFile(file, title));
-  return [{ piece: { kind: "document", ...about, tokens: countTokens(text), text } }];
 }
 
-const FILES_HELD = 12;
-const held = new WeakMap<object, Map<string, Promise<unknown>>>();
-
-/** Pictures and PDFs take long to read, so what they gave is held until the file changes. */
-function once<T>(owner: object, version: string, work: () => Promise<T>): Promise<T> {
-  const mine = held.get(owner) ?? new Map<string, Promise<unknown>>();
-  held.set(owner, mine);
-  const before = mine.get(version) as Promise<T> | undefined;
-  if (before) return before;
-  const made = work();
-  mine.set(version, made);
-  made.catch(() => mine.delete(version));
-  if (mine.size > FILES_HELD) mine.delete(mine.keys().next().value!);
-  return made;
+/** `at` when it is in the vault. */
+async function openFile(file: File, title: string, sees: boolean, at?: InVault): Promise<Whole[]> {
+  const { text, pages, pictures, cut } = await contentsOf(file, title, sees, at);
+  const about = { title, ...(at && { path: at.path }) };
+  if (text !== undefined) return [{ piece: { kind: "document", ...about, tokens: countTokens(text), text, ...(pages && { pages }), ...(cut && { cut }) } }];
+  if (!pictures.length)
+    throw new Error(`"${title}" has no text, only pictures of its pages.${sees ? " They couldn't be opened." : " Choose a model that can look at pictures to send them."}`);
+  const source = at && { source: await sourceOf(file, at) };
+  return pictures.map((p, i) => ({ piece: { kind: "picture", ...about, ...p, ...source, ...(i === 0 && cut && { cut }) }, ...(p.page && { of: pages }) }));
 }
 
 // ---- making it fit --------------------------------------------------------------

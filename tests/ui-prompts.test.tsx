@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteMeta, NotePage } from "@/lib/engine/protocol";
 import { addPrompt, BUILT_IN, loadPrompts, LONGEST_PROMPT, ownPrompts, showBuiltIn } from "@/lib/prompts";
@@ -15,7 +15,11 @@ import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 beforeEach(resetApp);
-afterEach(closeApp);
+const roots: Root[] = [];
+afterEach(async () => {
+  await act(async () => roots.splice(0).forEach((root) => root.unmount()));
+  await closeApp();
+});
 
 const NOTES: Record<string, FakeNote> = {
   "Prompts/Standup.md": { date: "2026-12-01", text: "---\ntags: [a]\n---\nWhat did I finish {{yesterday}}?" },
@@ -225,6 +229,7 @@ async function list(paths: string[] | null) {
     );
   }
   const root = createRoot(document.createElement("div"));
+  roots.push(root);
   await act(async () =>
     root.render(
       <WorkspaceContext.Provider value={workspace}>

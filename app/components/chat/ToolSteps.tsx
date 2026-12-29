@@ -4,6 +4,7 @@ import { useState } from "react";
 import { isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
 import { sourcesOf, type Source, type SourceSection } from "@/app/lib/sources";
 import { pagesOf } from "@/app/lib/web-pages";
+import { NOT_KEPT } from "@/lib/keep-shapes";
 import { useActions } from "@/lib/use-actions";
 import { Icon } from "../ui/Icon";
 import { NoteLink } from "./NoteLinks";
@@ -77,7 +78,7 @@ function Step({ part }: { part: any }) {
           )}
         </div>
       )}
-      {hasFailed(part) && <p className="step-error">Couldn’t finish: {part.errorText}</p>}
+      {hasFailed(part) && <p className="step-error">Couldn’t finish: {part.errorText === NOT_KEPT ? "The reason wasn’t saved." : part.errorText}</p>}
       {open && (
         <ul className="step-detail">
           {detail.slice(0, SHOWN).map((d) => (
@@ -127,7 +128,7 @@ function detailOf(part: any): { key: string; node: React.ReactNode }[] {
 export function Found({ path, section, short = false }: { path: string; section: SourceSection; short?: boolean }) {
   const { openNote } = useActions();
   const { heading, startLine, endLine, text, via, claim } = section;
-  const where = [claim?.trim().replace(/[.:;,]$/, "") || heading || (short ? "Top of the note" : ""), `line${endLine > startLine ? `s ${startLine} to ${endLine}` : ` ${startLine}`}`];
+  const where = [claim?.trim().replace(/[.:;,]$/, "") || heading || (short && startLine <= 1 ? "Top of the note" : ""), `line${endLine > startLine ? `s ${startLine} to ${endLine}` : ` ${startLine}`}`];
   return (
     <button type="button" className="found" onClick={() => openNote({ path, startLine, endLine, heading })}>
       <span className="found-head">
@@ -144,6 +145,7 @@ export function Found({ path, section, short = false }: { path: string; section:
 
 /** The first lines worth reading: no heading marks, rules or properties. */
 function preview(text: string): string {
+  if (text === NOT_KEPT) return "This part of the note has changed, or can’t be read here.";
   return text
     .replace(/^---\n[\s\S]*?\n---\n/, "")
     .split("\n")

@@ -1,9 +1,13 @@
 /** Saved conversations. They are held in memory, and saved in the person's database behind that. */
 
 import type { UIMessage } from "ai";
-import { desk, type Next } from "./desk";
+import { PICTURE_URL } from "./attach/schema";
+import { attachedIn } from "./attach/send";
+import { Damaged, desk, type Next } from "./desk";
 import type { EffortChoice } from "./effort";
 import type { Filters } from "./engine/protocol";
+import { withoutNotes } from "./keep";
+import { isInVault } from "./keep-shapes";
 import { checkChat, editedAt, nextEdit } from "./records";
 import { keepReports, thoroughIn, withThorough, type Thorough } from "./thorough";
 
@@ -89,19 +93,79 @@ export async function getChat(id: string): Promise<StoredChat | null> {
 }
 
 export async function putChat(chat: StoredChat): Promise<void> {
+  putPictures(chat.id, chat.messages);
   await change(chat.id, () => chat);
 }
 
-export function deleteChat(id: string): Promise<void> {
-  return desk().remove("chat", id);
+export async function deleteChat(id: string): Promise<void> {
+  const before = desk().peek<StoredChat>("chat", id)?.value?.messages;
+  await desk().remove("chat", id);
+  dropPictures(id, before, []);
 }
 
 /**
  * Changes a chat in one step, so a deletion or an edit that happens meanwhile
  * is never undone. `next` may return null to leave everything as it is. It can
- * run more than once, so it does nothing else.
+ * run more than once, so it does nothing else. This is the only way into the
+ * database for a chat, and the text of notes stays outside.
  */
-const change = (id: string, next: Next<StoredChat>): Promise<boolean> => desk().change("chat", id, next);
+const change = (id: string, next: Next<StoredChat>): Promise<boolean> =>
+  desk().change<StoredChat>("chat", id, (now, gone) => {
+    const made = next(now, gone);
+    return made && mayBeSaved(made);
+  });
+
+const EVENT = { id: true, kind: true, label: true, reason: true, detail: false, model: true, settings: true, afterId: true } satisfies Record<keyof MetaEvt, boolean>;
+const CHAT = {
+  id: true, title: true, model: true, vaultLabel: true, createdAt: true, updatedAt: true, editedAt: true, messages: true, events: true,
+  pinned: true, titleCustom: true, pref: true, effort: true, choseAt: true,
+} satisfies Record<keyof StoredChat, boolean>;
+const only = <T extends object>(value: T, fields: Record<string, boolean>) => Object.fromEntries(Object.entries(value).filter(([key]) => fields[key])) as T;
+
+/** An error is saved without its details, since those can repeat what was sent. */
+const mayBeSaved = (chat: StoredChat): StoredChat => ({
+  ...only(chat, CHAT),
+  messages: withoutNotes(chat.messages).messages,
+  ...(Array.isArray(chat.events) && { events: chat.events.map((e) => only(e, EVENT)) }),
+});
+
+// ---- pictures from outside the vault ------------------------------------------
+
+/** Every chat has its own, so they go when it goes. */
+const pictureId = (chat: string, id: string) => `${chat.slice(0, 8)}-${id}`;
+
+/** Null when it is gone or damaged. Rejects when it can't be loaded. */
+export async function getPicture(chat: string, id: string): Promise<string | null> {
+  const found = await desk()
+    .get<{ url: string }>("picture", pictureId(chat, id))
+    .catch((err) => {
+      if (err instanceof Damaged) return null;
+      throw err;
+    });
+  return typeof found?.url === "string" && PICTURE_URL.test(found.url) ? found.url : null;
+}
+
+/** They are in memory at once, and saved behind that. Should that fail, the desk says so and tries again. */
+function putPictures(chat: string, messages: UIMessage[]): void {
+  for (const { id, url } of withoutNotes(messages).pictures) void desk().change<{ url: string }>("picture", pictureId(chat, id), (now) => (now ? null : { url })).catch(() => {});
+}
+
+const picturesIn = (messages: UIMessage[] = []): string[] =>
+  withoutNotes(messages).messages.flatMap((m) => attachedIn(m).flatMap((p) => (p.kind === "picture" && !isInVault(p) && p.was ? [p.was] : [])));
+
+/** Deletes the pictures that were in this chat `before`, and in no chat any more. */
+function dropPictures(chat: string, before: UIMessage[] | undefined, now: UIMessage[]): void {
+  const still = new Set(picturesIn(now));
+  const gone = new Set(picturesIn(before).filter((id) => !still.has(id)).map((id) => pictureId(chat, id)));
+  if (!gone.size) return;
+  void listChats()
+    .then((chats) => {
+      // the start of an id that came with an import needn't be the only one like it
+      for (const c of chats) for (const id of picturesIn(c.messages)) gone.delete(pictureId(c.id, id));
+      return Promise.all([...gone].map((id) => desk().remove("picture", id)));
+    })
+    .catch(() => {}); // then they stay, and nobody sees them
+}
 
 const time = (value: unknown, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -148,7 +212,9 @@ export async function importChats(raw: unknown): Promise<{ added: number; damage
       // importing a chat that was deleted since is a request to have it back
       return gone && gone.at >= editedAt(chat) ? { ...chat, editedAt: nextEdit(gone.at) } : chat;
     });
-    if (saved) added++;
+    if (!saved) continue;
+    putPictures(chat.id, chat.messages);
+    added++;
   }
   return { added, damaged };
 }
@@ -198,6 +264,8 @@ export async function saveTurn(params: {
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
   if (messages.length === 0) return [];
+  putPictures(params.id, messages);
+  const before = desk().peek<StoredChat>("chat", params.id)?.value?.messages;
   const isNew = (choice: string | null | undefined, before: string | undefined) => choice !== undefined && choice !== (before ?? null);
   await change(params.id, (existing, gone) => {
     if (params.late && gone) return null;
@@ -219,7 +287,9 @@ export async function saveTurn(params: {
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
-  return keepReports(messages, (await getChat(params.id))?.messages);
+  const saved = (await getChat(params.id))?.messages;
+  if (saved) dropPictures(params.id, before, saved);
+  return keepReports(messages, saved);
 }
 
 /**

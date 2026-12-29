@@ -6,6 +6,7 @@ import { ErrorPage } from "@/app/components/ErrorPage";
 import type { Report } from "@/lib/analysis/types";
 import { listChats, putChat } from "@/lib/chats";
 import { listReports, putReport } from "@/lib/reports";
+import { comesFromElsewhere } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, eventually, MODELS, openApp, press, resetApp } from "./ui-app";
 
@@ -24,7 +25,7 @@ const damaged = [
 ] as unknown as UIMessage[];
 
 test("a chat that can't be shown leaves the rest working, and can be deleted there", async () => {
-  await putChat({ ...chat, id: "bad", title: "Damaged one", messages: damaged });
+  await comesFromElsewhere("chat", "bad", { ...chat, id: "bad", title: "Damaged one", messages: damaged }); // what is saved here is always sound
   await putChat({ ...chat, id: "good", title: "Sound one", messages: says("hello there") });
   await openApp();
   await press(/^Damaged one/, $(".sidebar")!);

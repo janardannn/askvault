@@ -10,6 +10,7 @@ import { inputShare } from "./send-cost";
 import { getContextLength } from "./context";
 import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
+import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
 import { reportsIn, withReports } from "./thorough";
 
@@ -18,6 +19,8 @@ export interface VaultTransportOptions extends VaultAgentOptions {
   vaultId: string;
   /** Folders left out of any vault, for messages that aren't about this one. */
   getLeftOutAnywhere: () => string[];
+  /** Where the text of notes comes from that a saved chat only names. */
+  sources?: Sources;
   /** A report that answers a question in this chat. */
   getReport?: (id: string) => Promise<Report | null>;
   /** Gets the original error, and returns the text to show. */
@@ -29,7 +32,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
   const agent = createVaultAgent({ ...opts, onSpent: (spent) => onSpent?.(spent) });
 
   return {
-    async sendMessages({ messages, abortSignal, ...rest }) {
+    async sendMessages({ messages: shown, abortSignal, ...rest }) {
       await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
@@ -41,6 +44,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
       });
+      const messages = withoutMarks(opts.sources ? await withNotes(shown, opts.sources) : shown);
       // instructions come from askvault alone, never from a saved or imported chat
       const reports = new Map(await Promise.all(reportsIn(messages).map(async (id) => [id, await opts.getReport?.(id)] as const)));
       const room = roomFor(await getContextLength(model), opts.getOptions?.().space);

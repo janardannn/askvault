@@ -4,6 +4,7 @@ import type { UIMessage } from "ai";
 import { budgetFor } from "../context";
 import type { Filters } from "../engine/protocol";
 import { describeLimits } from "../engine/tools";
+import { NOT_KEPT } from "../keep-shapes";
 import { formatOf } from "./format";
 import { attachedSchema } from "./schema";
 import { ATTACHED, type Attached, type AttachedPart, type AttachedPicture, type QuestionMeta } from "./types";
@@ -55,6 +56,8 @@ const INTRO =
 const GROUPS = "Folders, tags and periods are only named here, without their notes. Look there with your tools.";
 const ONLY = "Use only what the user linked to this message for the answer. The tools return nothing else now. If it isn't enough, say so.";
 const BLIND = "The user linked this picture, but you can't look at pictures. If it matters, say so, and that a model that can see pictures would help.";
+const NOT_NOW = "The user linked this picture, but it can't be opened now. If it matters, say so.";
+const CHANGED = "The text of this file isn't here any more, because the file has changed or is gone. If it matters, ask the user to link it again.";
 const DAMAGED = "The user linked something here that can't be opened.\n";
 const NO_FILE = "A file was here that askvault can't send.";
 const NOT_ALL = "Part of it was left out here, and your tools can't read the rest.";
@@ -80,7 +83,9 @@ function partsOf(piece: Attached, sees: boolean): Part[] {
       const about = { path, heading, block, lines, page, pages, modified: modifiedAt, "linked-from": via };
       const same = heading ? "the same path and heading" : "the same path";
       const more =
-        page && pages && page < pages
+        piece.text === NOT_KEPT
+          ? undefined
+          : page && pages && page < pages
           ? `Only ${page === 1 ? "page 1" : `pages 1 to ${page}`} of ${pages} ${page === 1 ? "is" : "are"} here. To read on, use read_note with ${same}, and page ${page + 1}.`
           : piece.cut && `Part of it was left out here. To read all of it, use read_note with ${same}.`;
       return [text(wrapped("note", about, piece.text, more), marks)];
@@ -90,7 +95,7 @@ function partsOf(piece: Attached, sees: boolean): Part[] {
       return [text(wrapped(piece.kind, { title: piece.title }, piece.text, piece.cut && NOT_ALL), { ...marks, cites: true })];
     case "document": {
       const { title, path, pages, via } = piece;
-      return [text(wrapped("document", { title, path, pages, "linked-from": via }, piece.text, piece.cut && NOT_ALL), marks)];
+      return [text(wrapped("document", { title, path, pages, "linked-from": via }, piece.text === NOT_KEPT ? CHANGED : piece.text, piece.cut && NOT_ALL), marks)];
     }
     case "group": {
       const means = describeLimits(piece.filters) || `called "${piece.title}"`;
@@ -103,7 +108,7 @@ function partsOf(piece: Attached, sees: boolean): Part[] {
 
 function pictureParts({ title, path, page, via, url }: AttachedPicture, marks: Marks, sees: boolean): Part[] {
   const name = `<${labelled("picture", { title, path, page, "linked-from": via })} />`;
-  if (!sees) return [text(`${name} ${BLIND}\n`, marks)];
+  if (!sees || !url) return [text(`${name} ${url ? BLIND : NOT_NOW}\n`, marks)];
   const mediaType = url.slice("data:".length, url.indexOf(";"));
   return [text(`${name} The picture:\n`, marks), { type: "file", mediaType, url, providerMetadata: { askvault: { ...marks } } }];
 }

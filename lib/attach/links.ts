@@ -19,7 +19,7 @@ export function keyOf(link: Link): string {
     case "note":
       return JSON.stringify(["note", link.path, fold(link.heading ?? ""), fold(link.block ?? "")]);
     case "lines":
-      return JSON.stringify(["lines", link.path, link.startLine, link.endLine, link.text]);
+      return JSON.stringify(["lines", link.path, link.startLine, link.endLine, link.was ?? link.text]);
     case "folder":
       return JSON.stringify(["folder", link.folder]);
     case "tag":
@@ -280,7 +280,7 @@ export function linksOf(attached: Attached[], elsewhere = false): Linked[] {
       case "note": {
         const { path, heading, block, startLine, endLine = startLine, text } = piece;
         const more = piece.more || attached.some((a) => "via" in a && a.via === path);
-        if (startLine && !heading && !block) add({ kind: "lines", path, startLine, endLine: endLine!, text, ...((elsewhere || piece.elsewhere) && { elsewhere: true }) });
+        if (startLine && !heading && !block) add({ kind: "lines", path, startLine, endLine: endLine!, text, ...(piece.was && { was: piece.was }), ...((elsewhere || piece.elsewhere) && { elsewhere: true }) });
         else add({ kind: "note", path, ...(heading && { heading }), ...(block && { block }), ...(more && { more }) }, piece.token);
         break;
       }
