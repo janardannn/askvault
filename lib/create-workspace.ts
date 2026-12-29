@@ -101,7 +101,7 @@ async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, {
   const here = { id: old, name, paths, isCertain: "id" in decision && decision.isCertain, inDoubt: "ask" in decision, has: (f: string) => mayHaveFolder(root, f) };
   const id = old ?? crypto.randomUUID();
   const before = known.find((v) => v.id === id);
-  const chosen = leftOut ?? (paths && !before ? await askLeftOut?.() : null);
+  const chosen = leftOut ?? (before ? null : await askLeftOut?.()); // rejects as well when the folder can't be read
   // before the vault is saved, or closing the tab in between would lose the list
   followOthers(id, await leftOutElsewhere(here, known, getSettings()));
   if (chosen) {

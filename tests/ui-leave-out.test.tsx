@@ -75,3 +75,14 @@ test("whoever chose the wrong folder can go back, and nothing of it was saved", 
   await until(() => $(".topbar")?.textContent!.includes("2 notes"));
   expect(control("Use all of it")).toBeUndefined();
 });
+
+test("a new folder that can't be read isn't opened without the question, but says why", async () => {
+  await press("Back");
+  await until(() => page().includes("Welcome back"));
+  folder = new FakeFolder({ "Diary/One.md": "x" }, "Away");
+  folder.revoked = true;
+  await press("Choose the folder");
+  await until(() => $("[role=alert]")?.textContent!.includes("couldn’t be opened"));
+  await allSaved();
+  expect([$(".topbar"), serverInUse().ids("vault")]).toEqual([null, []]);
+});

@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { downloadText } from "@/app/lib/download";
-import { dayString, plural } from "@/app/lib/format";
-import { makeRescue } from "@/lib/backup";
+import { plural } from "@/app/lib/format";
+import { downloadRescue } from "@/app/lib/rescue";
 import { unsavedNow } from "@/lib/unsaved";
 import { useUnsaved } from "@/lib/use-unsaved";
 import { ResultLine, type Result } from "./settings/parts";
@@ -21,15 +20,6 @@ export function UnsavedDialog({ onAnswer }: { onAnswer: (leave: boolean) => void
   useEffect(() => {
     if (!count) onAnswer(true);
   }, [count, onAnswer]);
-  async function download() {
-    try {
-      const { file, missing } = await makeRescue();
-      downloadText(`askvault-${dayString()}.json`, JSON.stringify(file, null, 2), "application/json");
-      setMade({ ok: true, text: `Your chats and reports are in the file.${missing ? ` ${plural(missing, "picture")} can’t be loaded right now, so ${missing === 1 ? "it isn’t" : "they aren’t"}.` : ""}` });
-    } catch {
-      setMade({ ok: false, text: "The file couldn’t be made." });
-    }
-  }
   return (
     <Dialog label="Leave without saving?" className="unsaved-dialog" onClose={() => onAnswer(false)}>
       <h2>Leave without saving?</h2>
@@ -41,7 +31,7 @@ export function UnsavedDialog({ onAnswer }: { onAnswer: (leave: boolean) => void
       </p>
       <ResultLine result={made} />
       <div className="set-actions">
-        <button type="button" className="ghost-sm" onClick={() => void download()}>
+        <button type="button" className="ghost-sm" onClick={() => void downloadRescue().then(setMade)}>
           Download chats
         </button>
         <button type="button" className="ghost-sm danger" onClick={() => onAnswer(true)}>

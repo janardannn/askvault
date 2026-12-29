@@ -133,7 +133,7 @@ test("the folder is asked for read-only, and the next time it opens by itself", 
 
 test("a folder that somebody else opened in this browser is neither opened nor named", async () => {
   await keepFolder("id of Ada's vault", folder);
-  serverInUse().me = { ...serverInUse().me, person: { name: "Bo", email: "bo@example.test", work: false } };
+  serverInUse().me = { ...serverInUse().me, person: { id: "bo", name: "Bo", email: "bo@example.test", work: false } };
   serverInUse().put("vault", "id of Bo's vault", { id: "id of Bo's vault", name: "Bo's notes", notes: 2, sample: [], openedAt: 1 });
   show();
   await until(() => page().includes("Welcome back"));
@@ -546,6 +546,22 @@ test("another account in another tab: this one stops, says whose it is, and goes
   document.dispatchEvent(new Event("visibilitychange"));
   await until(() => server.data("setting", "settings")?.excluded["another vault"]);
   await until(() => !page().includes("Another Google account"));
+});
+
+test("while the database is away, the notice still gives the chats as a file", async () => {
+  await openByHand();
+  await allSaved();
+  const server = serverInUse();
+  server.put("picture", "elsewhere", { url: "data:image/png;base64,AA" }); // which can't be loaded now
+  server.problem = "database";
+  leaveOut("another vault", ["Work"]);
+  URL.createObjectURL = () => "blob:made-up";
+  URL.revokeObjectURL = () => {};
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await press("Download chats");
+  await until(() => page().includes("Your chats and reports are in the file."));
+  expect(click).toHaveBeenCalledOnce();
+  click.mockRestore();
 });
 
 test("signed out while working: it says so, and nothing that was done gets lost", async () => {
