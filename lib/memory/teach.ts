@@ -44,7 +44,7 @@ async function teach(memory: Memory, material: string, from: Origin, { ask, mode
 export async function learnFromChat(memory: Memory, chat: StoredChat, teacher: Teacher, hasLeftOut: () => boolean): Promise<void> {
   const last = chat.messages.at(-1);
   if (!last) return;
-  const material = materialIn(chat, memory.graph.seen[chat.id]);
+  const material = materialIn(chat, memory.graph);
   if (material)
     await teach(memory, material.text, { kind: "chat", id: chat.id, title: chat.title, at: chat.updatedAt }, teacher, hasLeftOut).catch((err) => {
       if (!(err instanceof LeftOut)) throw err;

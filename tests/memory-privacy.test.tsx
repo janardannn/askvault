@@ -45,7 +45,7 @@ async function prepare({ learn = true, open = true } = {}) {
   await memory.save();
   memory.close();
   if (!open) await dropKept();
-  saveSettings({ memory: { use: true, learn } });
+  saveSettings({ memory: { use: true, learn, since: 0 } });
   return key;
 }
 const inFront = (s: string) => $$(`.view:not([hidden]) ${s}`);
@@ -273,4 +273,78 @@ test("the next tab only gets its turn when what was learned is saved, so that no
   await openApp({ remote, vaultId: "v1", notes: NOTES });
   await until(() => seen.length);
   expect(seen[0]).toEqual({ c1: "a" });
+});
+
+// ---- what was said while learning was off, before "Forget everything", or while the memory was kept out
+
+const DAY = 24 * 60 * 60_000;
+const at = (time: number) => ({ createdAt: new Date(time).toISOString() });
+const oldTalk = (over: object = {}) => {
+  const time = Date.now() - DAY;
+  return quiet({ createdAt: time, updatedAt: time, messages: [said("user", "q", "A private matter.", [], at(time)), said("assistant", "a", "I see.", [], at(time))], ...over });
+};
+/** Goes on with the only chat there is, and has it learned from. */
+async function goOn() {
+  await act(async () => (await until(() => $(".sidebar .lib-open"))).click());
+  await until(() => inFront(".msg-foot").length === 1);
+  await ask("Something new.");
+  await answered(2);
+  await press("New chat");
+  await until(() => learned().length);
+  await pause();
+}
+
+test("switching learning on again starts with what is said from then on", async () => {
+  await prepare({ learn: false });
+  await putChat(oldTalk());
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await toMemorySettings();
+  await press("Learn from chats");
+  expect(getSettings().memory.learn).toBe(true);
+  await pause();
+  expect(learned()).toEqual([]);
+  await closeSettings();
+  await goOn();
+  expect(learned()).toHaveLength(1);
+  expect(learned()[0]).toContain("Something new.");
+  expect(learned()[0]).not.toContain("A private matter.");
+});
+
+test("after “Forget everything”, asking the last question again doesn't bring the old words back", async () => {
+  await prepare();
+  await putChat(oldTalk());
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => learned().length === 1);
+  await pause();
+  await toMemorySettings();
+  await press("Forget everything");
+  await press("Delete all of it?");
+  await closeSettings();
+  await goOn();
+  expect(learned()).toHaveLength(2);
+  await act(async () => (await until(() => $(".sidebar .lib-open"))).click());
+  await answered(2);
+  await act(async () => (inFront("button").filter((b) => b.textContent === "Edit").at(-1) as HTMLElement).click());
+  await ask("Something newer.");
+  await until(() => JSON.stringify(bodies.at(-1).messages).includes("Something newer."));
+  await answered(2);
+  await press("New chat"); // the last message that was learned from is gone by now
+  await until(() => learned().length === 3);
+  expect(learned()[2]).toContain("Something newer.");
+  expect(learned()[2]).not.toContain("A private matter.");
+});
+
+test("letting the memory into a chat again doesn't send what was said while it was kept out", async () => {
+  await prepare();
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await press("Memory", await until(() => $(".composer")));
+  await ask("My sister is ill.");
+  await answered(1);
+  await press("Memory", $(".view:not([hidden]) .composer")!);
+  await press("New chat");
+  await pause();
+  expect(learned()).toEqual([]);
+  await goOn();
+  expect(learned()[0]).toContain("Something new.");
+  expect(learned()[0]).not.toContain("My sister is ill.");
 });

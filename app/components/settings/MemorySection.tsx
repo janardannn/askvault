@@ -5,7 +5,7 @@ import { downloadText } from "@/app/lib/download";
 import { count, finely, plural } from "@/app/lib/format";
 import { hasNotes } from "@/lib/engine/none";
 import { asMarkdown } from "@/lib/memory/export";
-import { meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { learnFromChats, meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useGraph, useMemory } from "@/lib/use-memory";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -24,7 +24,6 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
   const { openMemory } = useActions();
   const graph = useGraph();
   const [learning, setLearning] = useState(false);
-  const change = (next: Partial<typeof settings>) => saveSettings((now) => ({ memory: { ...now.memory, ...next } }));
   const nodes = Object.values(graph.nodes);
   const themes = nodes.filter((n) => n.kind === "theme").length;
 
@@ -45,10 +44,10 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
             </button>
           </Row>
           <Row title="Use it in chats" hint={`What fits a question goes along with it to the model you chose, and the assistant can look for more. You can keep it out of a single chat below the message box.${meaningIsOn(all, vaultId) ? " Search by meaning is on, so its company gets the entries too." : ""}`}>
-            <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => change({ use })} />
+            <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => saveSettings((now) => ({ memory: { ...now.memory, use } }))} />
           </Row>
           <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
-            <Toggle on={settings.learn} label="Learn from chats" onChange={(learn) => change({ learn })} />
+            <Toggle on={settings.learn} label="Learn from chats" onChange={learnFromChats} />
           </Row>
           {hasNotes(engine) && (
             <Row title="Learn from notes" hint="Reads the folders you choose once. You see the cost first.">

@@ -68,6 +68,8 @@ export interface Settings {
     use: boolean;
     /** Learn from chats once they are quiet. */
     learn: boolean;
+    /** When that was last switched on. What was said before stays unread. */
+    since: number;
   };
   /** Vaults whose notes are also saved in the database, locked with the passphrase, by id. */
   copies: string[];
@@ -86,7 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
   helps: { suggest: true, askBack: true, name: true },
-  memory: { use: true, learn: true },
+  memory: { use: true, learn: true, since: 0 },
   copies: [],
   ready: false,
 };
@@ -122,7 +124,7 @@ function parse(saved: unknown): Settings {
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
     helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
-    memory: { use: memory?.use !== false, learn: memory?.learn !== false },
+    memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0 },
     copies: texts(copies),
     ready: ready === true,
   };
@@ -144,6 +146,12 @@ export const useSettings = () => useStored(settings);
 export function saveSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): void {
   const now = getSettings();
   settings.set({ ...now, ...(typeof change === "function" ? change(now) : change) });
+}
+
+/** Learning from chats starts anew each time it is switched on. */
+export function learnFromChats(on: boolean): void {
+  const since = Date.now();
+  saveSettings(({ memory }) => ({ memory: { ...memory, learn: on, ...(on && !memory.learn && { since }) } }));
 }
 
 const PATIENCE = 2_000;

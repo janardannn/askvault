@@ -242,15 +242,28 @@ const looked = { type: "tool-read_note", toolCallId: "t", state: "output-availab
 const talk = [says("1", "user", "My berth is in Oslo now."), says("2", "assistant", "Noted.", [looked])];
 
 test("only what was said and answered is read, never what stood in notes", () => {
-  const found = materialIn(chatOf(talk), undefined)!;
+  const found = materialIn(chatOf(talk), EMPTY)!;
   expect(found.text).toContain("My berth is in Oslo now.");
   expect(found.text).toContain("Noted.");
   expect(found.text).not.toContain("SECRETNOTE");
   expect(found.upTo).toBe("2");
-  expect(materialIn(chatOf(talk), "2")).toBeNull();
-  const more = materialIn(chatOf([...talk, says("3", "user", "And it has power."), says("4", "assistant", "Good.")]), "2")!;
+  expect(materialIn(chatOf(talk), { ...EMPTY, seen: { c1: "2" } })).toBeNull();
+  const more = materialIn(chatOf([...talk, says("3", "user", "And it has power."), says("4", "assistant", "Good.")]), { ...EMPTY, seen: { c1: "2" } })!;
   expect(more.text).not.toContain("Oslo");
   expect(more.text).toContain("power");
+});
+
+test("nothing is read from before the memory was started, or let into the chat again", () => {
+  const dated = (m: UIMessage, time: number) => ({ ...m, metadata: { createdAt: new Date(time).toISOString() } });
+  const chat = chatOf([...talk, dated(says("3", "user", "And it has power."), 5_000), dated(says("4", "assistant", "Good."), 5_001)]);
+  const read = (over: Partial<StoredChat>, since: number, seen = {}) => materialIn({ ...chat, ...over }, { ...EMPTY, since, seen })?.text ?? "";
+  expect(read({}, 0)).toContain("Oslo");
+  expect(read({}, 4_000)).toContain("power");
+  expect(read({}, 4_000)).not.toContain("Oslo"); // it doesn't say when, and the chat is older
+  expect(read({}, 4_000, { c1: "gone" })).not.toContain("Oslo"); // the last one that was read was replaced
+  expect(read({ createdAt: 4_500 }, 4_000)).toContain("Oslo");
+  expect(read({ learnFrom: 4_000 }, 0)).not.toContain("Oslo");
+  expect(read({ learnFrom: 6_000 }, 0)).toBe("");
 });
 
 test("a chat has to be quiet first, and some are never learned from", () => {
@@ -279,7 +292,7 @@ const teacher = (answer: string | Error, asked: AskRequest[] = []) => ({
 const adds = (title: string) => JSON.stringify({ steps: [{ do: "add", id: "a", kind: "theme", title, sure: "said" }] });
 
 test("a chat is learned from once, with where it came from and what it cost", async () => {
-  const memory = await Memory.open(remote, key);
+  const memory = await Memory.open(remote, key, 0);
   await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")), () => false);
   const [node] = Object.values(memory.graph.nodes);
   expect(node).toMatchObject({ title: "Sailing", from: [{ kind: "chat", id: "c1", title: "Berths" }] });
@@ -290,7 +303,7 @@ test("a chat is learned from once, with where it came from and what it cost", as
 });
 
 test("an answer that makes no sense isn't asked for again, but a failed call is", async () => {
-  const memory = await Memory.open(remote, key);
+  const memory = await Memory.open(remote, key, 0);
   await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")), () => false)).rejects.toThrow("no credit");
   expect(memory.graph.seen).toEqual({});
   await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."), () => false);

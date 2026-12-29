@@ -57,7 +57,7 @@ afterEach(async () => {
 
 test("a question takes along what fits, the answer says so, and one click shows it", async () => {
   await prepare();
-  saveSettings({ memory: { use: true, learn: false } });
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
   await openApp({ remote });
   await until(() => control("Memory", $(".composer")!));
   await ask("Where does Marlin lie in winter?");
@@ -77,7 +77,7 @@ test("a question takes along what fits, the answer says so, and one click shows 
 
 test("kept out of one chat, nothing goes along and nothing is learned, also when it is opened again", async () => {
   await prepare();
-  saveSettings({ memory: { use: true, learn: false } });
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
   await openApp({ remote });
   await press("Memory", await until(() => $(".composer")));
   await ask("Where does Marlin lie in winter?");
@@ -91,7 +91,7 @@ test("kept out of one chat, nothing goes along and nothing is learned, also when
 
 test("a chat that has gone quiet is learned from once, and can be undone", async () => {
   await prepare();
-  saveSettings({ memory: { use: true, learn: true } });
+  saveSettings({ memory: { use: true, learn: true, since: 0 } });
   const at = Date.now() - 20 * 60_000;
   const text = (role: string, id: string, words: string) => ({ id, role, parts: [{ type: "text", text: words }] });
   await putChat({ id: "c1", title: "Berths", model: "nvidia/super:free", vaultLabel: "x", createdAt: at, updatedAt: at, messages: [text("user", "1", "My berth is in Oslo now."), text("assistant", "2", "Noted.")] } as StoredChat);
@@ -122,7 +122,7 @@ test("without a passphrase the tab asks for one, and chats work all the same", a
 
 test("in Settings it can be switched off, forgotten, and the passphrase locked", async () => {
   const lock = await prepare();
-  saveSettings({ memory: { use: true, learn: false } });
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
   await openApp({ remote });
   await until(() => control("Memory", $(".composer")!));
   await press("Settings");
@@ -141,7 +141,7 @@ test("in Settings it can be switched off, forgotten, and the passphrase locked",
 
 test("notes are read once the price was shown, folder by folder", async () => {
   await prepare();
-  saveSettings({ memory: { use: true, learn: false } });
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
   answer = () => says(JSON.stringify({ steps: [{ do: "add", id: "a", parent: null, kind: "theme", title: "Harbour life", text: "", sure: "concluded" }] }));
   await openApp({ remote, notes: { "Journal/One.md": { text: "# One\n\nThe harbour was quiet.", date: "2026-01-02" }, "Work/Two.md": { text: "# Two\n\nSecret plan.", date: "2026-01-03" } } });
   await press("Settings");
@@ -160,7 +160,7 @@ test("notes are read once the price was shown, folder by folder", async () => {
 test("a locked memory says so at the message box, and one press leads to the passphrase", async () => {
   await prepare();
   await dropKept();
-  saveSettings({ memory: { use: true, learn: false } });
+  saveSettings({ memory: { use: true, learn: false, since: 0 } });
   await openApp({ remote });
   const button = await until(() => control("Memory is locked", $(".composer")!));
   await ask("Where does Marlin lie in winter?");
