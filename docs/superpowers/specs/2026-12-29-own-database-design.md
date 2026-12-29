@@ -1,182 +1,161 @@
-# askvault 2: a real server, your own database, and Google accounts
+# askvault 2: Google accounts, your own database, and notes that stay on your computer
 
-Status: approved by the owner on 29 December 2026, with joining open to everyone. This replaces the first draft of the same day, which had no server.
+Status: approved by the owner on 29 December 2026. Rewritten the same day after two decisions: note files are never uploaded, and an encrypted copy of the chunks is a switch that comes after the local version.
 
-## What the owner asked for
+## What the owner decided
 
-- Only reading the notes folder stays in the browser. Everything else goes into a database.
+- Anyone with a Google account can join, from the first day.
 - Each person brings their own database, of any common kind, through Prisma.
-- A full server, with as much as possible moved to it.
-- Google accounts, and a proper home for the API key.
+- Chats, reports, learnings, memories, embeddings, prompts and settings go into that database.
+- The API key gets a proper home on the server.
+- **Note files never leave the computer.** The model reads them through the browser, a part at a time, as today.
+- Chunks may be kept in the database only if they are encrypted with a passphrase of the person's own. Off at first, built right after the local version.
+- Chrome comes first. Firefox and Zen work if that costs nothing in Chrome.
 - A fresh start: nothing saved by today's version is carried over.
 
 ## Now and future
 
 | | Now | Future |
 |---|---|---|
-| Where the app runs | All in Chrome | Screens in the browser, the work on the askvault server |
 | Sign-in | None, a passphrase per browser | Google account |
 | Chats, reports, prompts, settings | In one Chrome profile, readable | Your database, encrypted |
+| Embeddings | In one Chrome profile | Your database, encrypted, so each note is paid for once |
 | API key | In Chrome, locked with a passphrase | On the server, encrypted. Never sent back to the browser |
-| Calls to the models | From your browser | From the server |
-| Search index | In Chrome, with the text of your notes | On the server, from an encrypted copy of your notes in your database |
-| Notes folder | Read by Chrome, never written | The same. Changed notes are also copied to the server |
-| Left-out folders | Never sent to a model | Never leave your computer at all |
-| Database | Optional second copy, Turso only | The main copy: Postgres, MySQL, MariaDB, SQL Server or SQLite (Turso) |
-| Closing the tab during an answer | The answer stops | It finishes and is there when you return |
-| Thorough reading | Needs the tab open | Runs with the laptop closed |
-| Browsers | Chrome on a computer only | Firefox, Zen, Safari, Chrome and Edge |
-| Other devices | One Chrome per computer | Same chats everywhere, also on a phone. The folder is needed only to pick up changed notes |
-| Who can read your data | You, and whoever has that Chrome profile | You. The database company can't. Whoever runs the askvault server technically could |
+| Calls to the models | Straight from your browser | Through the server, which adds your key and keeps nothing |
+| Notes | Read by the browser | The same |
+| Search index and chunks | Saved in Chrome, with the text of your notes | In the browser's memory while askvault is open, gone when you close it |
+| Note text inside saved chats | Saved in full | Left out. Read again from your folder when you open the chat |
+| Thorough | Needs the tab open | The same |
+| Browsers | Chrome on a computer | Chrome and Edge remember the folder. In Firefox, Zen and Safari you choose it each time |
+| Phone, or without the folder | Nothing | Read and go on with chats. Notes can't be searched |
 
 ## Goals
 
-1. Your database holds everything you make in askvault, and askvault opens the same on any device.
-2. No key, database address, chat or note stays in the browser.
-3. Answers and readings don't depend on an open tab.
+1. Your database holds everything askvault makes, and askvault opens the same on any computer.
+2. No key, database address, chat or note stays in the browser's storage.
+3. No note is stored anywhere but in your folder.
 4. One code for every supported database.
 
-**Not goals:** writing to the vault, moving old data over, sharing chats between people, a desktop app.
+**Not goals:** writing to the vault, moving old data over, sharing chats, a desktop app, answering while the tab is closed.
 
-**It has failed if** one person can ever see another's data, a left-out folder reaches the server, or a chat is lost without a word.
+**It has failed if** one person can see another's data, the text of a note is found in a database or a log, a left-out folder reaches a model, or a chat is lost without a word.
 
 ## Approaches
 
 | Option | Trade-off | |
 |---|---|---|
-| Server inside today's Vercel project | One project, one release. A single call may last 5 minutes, so long readings run in steps | **Chosen** |
-| Separate server that is always on | No time limit. A monthly bill and a machine to look after | Later, if ever needed |
-| No server (first draft) | Nobody else handles your data. Reaches only Neon and Turso, and stops with the tab | Set aside by the owner |
-
-For search:
-
-| Option | Trade-off | |
-|---|---|---|
-| Today's search engine, run on the server | Same results on every database, and contents stay encrypted. Loads your notes after a pause in use | **Chosen** |
-| The database's own search | Faster for huge vaults. Different on each database, and contents must be readable there | Set aside |
+| Notes and search in the browser, everything else on the server | Notes stay private. No notes on a phone, and Thorough needs the tab | **Chosen by the owner** |
+| Encrypted copy of all notes on the server | Works everywhere. All notes leave the computer, and the server could read them | Refused by the owner |
+| No server | Nobody else handles your data. Reaches only Neon and Turso, and the key stays in the browser | Set aside by the owner |
 
 ## What was tested first
 
 | Question | Result |
 |---|---|
-| Does one Prisma model work for several databases? | Yes, with Prisma 7.10. Real Postgres 17, MySQL 8 and SQLite ran the same code: of two saves at once exactly one won, and a 1 MB item came back intact |
-| Is it fast enough? | 3,000 encrypted-size notes (9 MB) were written in 0.4 to 0.5 s and read in 0.1 s, on this Mac without a network |
-| SQL Server? | Prisma makes the client and tables for it. **Not run against a real one yet** |
+| One Prisma model for several databases? | Yes, Prisma 7.10. Real Postgres 17, MySQL 8 and SQLite ran the same code: of two saves at once exactly one won, and a 1 MB item came back intact |
+| SQL Server? | Prisma makes the client and tables. **Not run against a real one yet** |
 | MongoDB? | No. Prisma 7 doesn't support it, and Prisma 8 only as a preview |
-| Why not Prisma 8? | Only Postgres is finished there. The sign-in library also supports Prisma up to 7 |
-| How long may the server work? | 5 minutes per call on Vercel's free plan. Vercel Workflows has no limit in total, with 50,000 events a month included |
-| Building the search index | 1.2 s for 3,008 notes and 3.3 s for 10,008, measured in Chrome with today's engine |
+| Google sign-in, Prisma and all four kinds in one Next 15.5 build? | Yes. Built and started, the sign-in leads to Google, and a request from another website is refused |
+| Reading the folder again each time? | 1.2 s for 3,008 notes and 3.3 s for 10,008, in Chrome |
 
 ## Design
 
-### 1. Four parts
+### 1. Three places
 
-- **Browser:** the screens, and reading the notes folder.
-- **askvault server:** accounts, keys, models, search, web search, Thorough and costs. Next.js routes in today's project.
-- **Accounts database,** one for the whole site, set up by the owner: who has an account, sign-ins, and each person's encrypted API key and database address. No chats and no notes.
-- **Your database:** everything else.
+- **Browser:** screens, the folder, the search engine, and the assistant's steps. The engine's index lives in memory only.
+- **askvault server:** accounts, keys, the way to the database, and the way to OpenRouter. Next.js routes in today's Vercel project.
+- **Two databases:** the *accounts database*, one for the whole site, with names, sign-ins, and each person's encrypted key and database address. And *your database*, with everything else.
 
 ### 2. Accounts
 
-- "Continue with Google", through Better Auth. askvault asks only for name and email address, nothing in Drive or Gmail.
-- A work or school account gets a notice: its administrator can close it. A personal account is suggested.
-- You stay signed in for 7 days. With "This isn't my own computer" it ends after 12 hours, or earlier when Chrome closes. Settings has "Sign out everywhere".
-- **Who may join:** anyone with a Google account, from the first day (decided by the owner). One value in the server's settings, `SIGN_UPS=closed`, stops new accounts without affecting the ones that exist.
-- Because strangers can join, sign-in shows in plain words what the server can see, a privacy page says what is kept and how to delete it, and each account may try only a few database addresses an hour.
+- "Continue with Google", through Better Auth. Only name and email address. Google's own tokens aren't kept.
+- A work or school account gets a notice: its administrator can close it, so a personal account is better.
+- Signed in for 7 days. With "This isn't my own computer", 12 hours, or until the browser closes. "Sign out everywhere" in settings.
+- `SIGN_UPS=closed` in the server's settings stops new accounts.
 - "Delete my account" removes the account and keys, and asks whether to empty your database too.
 
-### 3. How your data is protected
+### 3. Protection
 
-- Each person gets a random data key. Everything askvault writes to your database is encrypted with it, so the database company sees only kinds, sizes and times.
-- The data key, API key and database address are encrypted with a master secret that exists only in the server's settings. A stolen copy of either database is useless without it.
-- The browser never gets the API key or address back, only their last four characters.
-- The server takes your database from your sign-in, never from anything the browser sends. A test tries to reach another person's data through every route.
-- A database address must be a public one and use an encrypted connection. Internal addresses are refused, also after a redirect or name change.
-- Logs hold no contents, keys or addresses. Error texts from databases are cleaned first.
-- **What this means:** today nobody but you handles your data. With a server, your notes and chats pass through it readable for a moment, and whoever holds the master secret could decrypt them. The About page and README will say so.
+- Each person gets a random data key. Everything written to their database is encrypted with it (AES-256-GCM, bound to its kind and number, so two items can't be swapped). The database company sees kinds, sizes and times.
+- The data key, API key and address are encrypted with a master secret that exists only in the server's settings.
+- The browser gets back only the last four characters of the key, and the kind and host of the database.
+- The server finds your database through your sign-in, never through anything the browser sends. A test tries to reach another person's data through every route.
+- Changes are only accepted from askvault's own pages.
+- A database address must be public and encrypted on the way. The server looks the name up itself, refuses internal addresses, and connects to exactly the address it checked.
+- Each account may try 10 database addresses and 10 keys an hour.
+- Logs hold no contents, keys or addresses. Texts of database errors are replaced by our own sentences.
+- **Said openly on the sign-in page, About and README:** what an answer needs passes through the server readable for a moment, and whoever holds the master secret could decrypt chats. Embeddings aren't text, but parts of a text can be guessed from them, so they are encrypted as well.
 
 ### 4. Your database
 
-- You paste its address. The server recognises the kind, tests the connection, and shows which tables it will add before adding them. There is a short guide for a free Neon database.
-- Supported: **Postgres** (also Neon and Supabase), **MySQL and MariaDB** (also PlanetScale), **SQL Server**, and **SQLite through Turso**. Each kind is only offered once the tests pass against a real one.
-- The database must be reachable from the internet. One that runs only on your laptop isn't.
-- Items: chat, message, report, reading progress, note, vectors, prompt, setting, vault, picture. Each has a version, so a save based on an old one is refused and repeated on the new one.
-- Messages are items of their own and only the server adds them. Two devices can't overwrite each other's chat.
-- "Move to another database" copies everything and checks the count before switching. Export stays.
-- If the database can't be reached, askvault says so and keeps a finished answer on the screen with Save again and Download.
+- You paste its address. The server recognises the kind, tests it, shows which three tables it will add, and adds them after your yes. A short guide leads to a free Neon database.
+- **Postgres** (also Neon, Supabase), **MySQL and MariaDB** (also PlanetScale), **SQL Server**, **SQLite through Turso**. A kind is offered only once the tests pass against a real one.
+- It must be reachable from the internet.
+- Items: `chat`, `report`, `progress`, `picture`, `setting`, `vault`, later `memory` and `chunk`. Each has a version. A save based on an old version is refused, and the browser repeats its change on the new one.
+- A deleted item leaves a mark, so that another tab can't bring it back.
+- Embeddings are kept in packs, by model.
+- "Move to another database" copies everything and checks the count before switching.
+- If the database can't be reached, askvault says so, keeps what isn't saved in memory, tries again, and offers a download.
 
-### 5. Your notes
+### 5. What a saved chat holds
 
-> **On hold, 29 December 2026.** The owner is deciding whether notes are copied to the database at all, or stay in the browser. Nothing in parts 5 to 8 that depends on it is built until then.
+- Questions and answers in full, web pages, costs, and pictures and files that you added from outside the vault.
+- For notes: path, lines and a fingerprint, **not the text**. This covers what the tools found, what you linked, and text selected in a note.
+- When a chat is opened where the folder is, askvault reads those places again. If the fingerprint no longer fits, the place shows "changed since", and the model is told to read it again if it needs it.
+- An answer that quotes your notes contains those quotes. So do a report's findings. These are the learnings, and they are saved.
 
-- Two ways to pick up notes, behind one interface, and both only read:
-  - **Chrome and Edge** keep a link to the folder. When askvault opens and when you return to the tab, changed notes are sent by themselves.
-  - **Firefox, Zen and Safari** can't keep such a link. There you choose the folder with the ordinary folder upload, or drop it on the window, and choose it again when you want changes picked up. A button says when that last happened. Chrome's way isn't available there, and no website can change that.
-- In both, askvault compares first and sends only the notes that are new or changed.
-- Before the first copy, a screen shows the folders, how many notes each has, and which are left out. Nothing is sent before you confirm.
-- **Left-out folders are filtered in the browser, before sending.** The server checks again. Leaving out a folder later deletes its copy, its vectors and its place in search.
-- If the list of left-out folders can't be loaded, nothing is sent.
-- On another computer askvault recognises the vault by name and contents, and asks when it isn't sure.
-- On a phone, or without the folder, you ask about the last copy, in any browser. The date of that copy is shown.
-- Pictures and PDFs in the vault are sent only when you attach them.
+### 6. The folder
 
-### 6. Search
+- Chrome and Edge keep a link to it. The browser asks for permission again when it wants to.
+- Firefox, Zen and Safari can't keep one. You choose the folder each time, or drop it on the window. Their button may say "Upload". askvault says beside it that nothing is uploaded.
+- On another computer askvault recognises a vault by its name and a sample of its paths, kept as fingerprints. When unsure it asks, and leaves out whatever any other vault leaves out until you have answered.
+- If your settings can't be loaded, no folder is opened, because the left-out folders wouldn't be known.
+- "Continue without notes" opens your chats. The assistant is told that it can't see the notes.
 
-- The same engine as today, with the same tests for quality, running in the server's memory. It stays ready between questions and is loaded again after a pause.
-- Search by meaning stays optional and asks first. Vectors are saved, so each note is paid for once.
-- Tested up to 10,000 notes.
+### 7. Models
 
-### 7. Chat
-
-- The server calls OpenRouter with your key and streams the answer. It saves every few seconds and finishes when the tab is closed. Stop still works, from any device.
-- Retries, plain error messages, web search, costs before and after sending, effort, linked notes and per-chat models work as now.
+- The browser asks the server, and the server adds your key and passes the answer on as it comes. Only the addresses askvault needs are passed on. One step of an answer may take up to 5 minutes.
 - **Connect OpenRouter** makes a key for askvault only, with a suggested limit of $10 and an end after 90 days. Pasting a key stays possible.
+- Search by meaning stays optional and asks first, because it is the one thing that sends the text of all notes to a company once, through the server, which doesn't keep it.
+- The list of models comes from the server too, so the page talks only to askvault.
 
-### 8. Thorough
+### 8. The browser keeps
 
-- Runs as a Vercel Workflow, in steps of a few notes each. A failed step is repeated, and notes already paid for are skipped.
-- Steps pass only numbers of items, so no note text ends up in Vercel's own records.
-- Your spending limit is checked by the server before each step.
+The sign-in cookie, which scripts can't read, the link to the folder, and panel sizes. The test for this searches the files of a whole Chrome profile for marked words after a session.
 
-### 9. The browser keeps
+### 9. Encrypted chunks, off at first (stage 5)
 
-The sign-in cookie (scripts can't read it), the link to your folder, panel sizes, and the public list of models. Everything else is marked not to be stored. The page talks only to askvault itself, also for the list of models. The test for this searches the files of a whole Chrome profile for marked words after a session.
+- A passphrase of your own, apart from Google, which never gives askvault a password.
+- The browser makes a key from it, encrypts chunks and sends them. Neither the database nor the server can read the saved copy.
+- With it, a phone or Firefox can search notes without the folder.
+- A forgotten passphrase can't be recovered. The copy is then made again from the folder.
+- What an answer needs still passes through the server readable, as in part 7.
 
 ### 10. Today's data
 
-On the first visit, askvault says what the old version left in this browser and offers Export and Delete. It never deletes by itself, because other people use the site.
+On the first visit askvault says what the old version left in this browser and offers Export and Delete. It never deletes by itself.
 
 ## Order of work
 
-All on a separate branch. **The live site stays as it is until stage 5 is done and checked.**
+On a separate branch. **The live site stays as it is until stage 4 is done, checked, and set up.**
 
-1. **Foundation:** accounts, the database layer for all kinds, encryption, chats and settings.
-2. **Models:** chat, web search, costs and Connect OpenRouter on the server.
-3. **Notes:** copying, left-out folders, search.
-4. **Thorough** in the background.
-5. **Switch over:** all screens connected, phone layout, old data notice, About and README, security review. Then live.
-6. **Memory,** with a design of its own.
+1. **Server:** accounts, encryption, the database layer, the way to OpenRouter.
+2. **Browser:** chats, reports, settings and embeddings saved through the server, chats without note text, the index in memory.
+3. **Screens:** sign-in, connecting, settings, all browsers, phone.
+4. **Checks:** real databases, Chrome, security review, About and README. Then live.
+5. **Encrypted chunks,** then **memory,** each with a short design of its own.
 
 ## What the owner has to set up
 
 - A free Neon project for the accounts database, and one for their own data. Personal account.
 - A Google sign-in client. Personal account.
-- Four values in the Vercel project's settings: the accounts database address, the two Google values and the master secret. Losing the master secret means everyone's data can't be opened, so it needs a safe copy.
+- Four values in Vercel: `ACCOUNTS_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MASTER_SECRET`. Losing the last one means nobody's data can be opened again, so it needs a safe copy.
 
-The first is needed after stage 1, for a trial. Claude gives exact steps. No secret goes into the chat or the repository.
+No secret goes into the chat or the repository.
 
-## Calls made by Claude, accepted with the plan
+## Calls made by Claude
 
-1. An encrypted copy of the notes goes to your database. Without it, search would stay in the browser, and phones and closed laptops wouldn't work.
-2. No passphrase any more. It would stop the server from working while you are away.
+1. No passphrase for the API key any more. The server has to use it.
+2. The assistant's steps stay in the browser, because its tools read the notes there.
 3. Prisma 7 instead of 8, and no MongoDB.
-
-## For the builder
-
-- Next.js 15.5 and AI SDK 6 stay. Changing them is separate work.
-- One Prisma template makes four schemas, clients and sets of table statements. Text keys need a length on MySQL and SQL Server. Each database notes which set it has.
-- Connections: at most 3 per person, closed when idle.
-- `lib/engine/core.ts` and `indexer.ts` take a folder today. They get a source of notes instead: the folder in the browser, stored notes on the server. The browser keeps only the walk through the folder.
-- `lib/agent.ts`, `lib/analysis`, `lib/web-search.ts` and the calls to OpenRouter move behind server routes. `lib/analysis/lock.ts` and `lib/storage` go, and so do the passphrase parts of `lib/secrets.ts` and the gate.
-- Copies of notes are sent compressed, in parts below Vercel's limit of 4.5 MB.
-- Tests run on SQLite for every change, and on real Postgres, MySQL and SQL Server before a release.
+4. The copies in a folder or in Turso, from today's version, go. Your database takes their place, and Export stays.
