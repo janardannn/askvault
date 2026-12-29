@@ -27,7 +27,7 @@ export function meOf(asking: Asking | null, env: ServerEnv | null, missing: stri
   return {
     missing,
     open: env?.signUps ?? false,
-    person: asking && { name: asking.name, email: asking.email, work: !!asking.person.hd },
+    person: asking && { id: asking.userId, name: asking.name, email: asking.email, work: !!asking.person.hd },
     database: database && { kind: database.kind, host: database.host },
     key: key && { last4: key.value.slice(-4), connected: key.connected, expiresAt: key.expiresAt },
     offers: OFFERS,
@@ -110,10 +110,23 @@ export async function chooseDatabase(request: Request, { address, erase, move }:
     return json(await meNow(asking, server));
   }
   const old = await storeOf(asking.keeper);
+  const [here, there] = [await lockIn(old), await lockIn(store)];
+  if (here && there && here !== there)
+    throw new Refused("That database has a memory of its own, locked with another passphrase. Moving would make it unreadable. Use an empty database, or disconnect this one first and then connect that one.");
   return lines(request, () => moving(request, old, store, async () => {
     await accounts.setDatabase(asking.userId, database);
     return meNow(asking, server);
   }));
+}
+
+/** Which lock the memory in a database has. It stays the same with a new passphrase, see LockedKey. */
+async function lockIn(store: Store): Promise<string | null> {
+  const [row] = await store.read("lock", ["key"]);
+  try {
+    return row?.body ? (JSON.parse(JSON.parse(new TextDecoder().decode(row.body))).id ?? null) : null;
+  } catch {
+    return null; // damaged, so there is nothing to lose
+  }
 }
 
 /** A request that knew only the old address can still be on its way when it changes over. */

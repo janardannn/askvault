@@ -3,7 +3,7 @@
  * to it, saved behind what is on the screen. Nothing here is kept in the browser.
  */
 
-import { ITEM_KINDS, type Item, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Problem } from "./api";
+import { type Item, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Problem } from "./api";
 import { ServerProblem, type Remote } from "./remote";
 
 /**
@@ -37,7 +37,7 @@ const TRIES = 4;
 type Code = ServerProblem["code"];
 const among = (...codes: Code[]) => (code: Code) => codes.includes(code);
 /** The person has to do something first, and then calls `retry`. */
-const needsPerson = among("signed-out", "no-database", "no-key");
+const needsPerson = among("signed-out", "someone-else", "no-database", "no-key");
 /** This item can't be saved the way it is now. */
 const isNo = among("refused", "too-large");
 /** It may have been saved all the same, so exactly the same save is sent again. */
@@ -200,7 +200,7 @@ export class Desk {
 
   private async look(): Promise<void> {
     await Promise.all([this.loaded("setting"), this.loaded("chat")]);
-    const { versions, now } = await this.asked(() => this.remote.versions([...ITEM_KINDS]));
+    const { versions, now } = await this.asked(() => this.remote.versions(this.groups.flatMap((g) => g.kinds)));
     this.setClock(now);
     const news: Entry[] = [];
     for (const v of versions) {

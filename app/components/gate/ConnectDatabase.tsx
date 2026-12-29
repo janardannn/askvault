@@ -104,7 +104,7 @@ export function ConnectDatabase({ me, onDone, moving = false }: { me: Me; onDone
             Change
           </button>
         </div>
-        {found.holds === "yours" && <p className="lead">Your askvault data is in this database. Connecting brings all of it back.</p>}
+        {found.holds === "yours" && <p className="lead">{moving ? "Some of your askvault data is in this database already. What you have now is added to it, and the newer version of each thing stays." : "Your askvault data is in this database. Connecting brings all of it back."}</p>}
         {found.holds === "nothing" && (
           <>
             <p className="lead">It can be reached. askvault will add one table of its own, called askvault_store, and touch nothing else in there.</p>

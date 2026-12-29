@@ -1,6 +1,6 @@
 /** The browser's calls to the askvault server. Nothing else in the browser talks to the network. */
 
-import { LARGEST_BODY, PACKED, type Item, type ItemClash, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Me, type Problem } from "./api";
+import { LARGEST_BODY, PACKED, PERSON, type Item, type ItemClash, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Me, type Problem } from "./api";
 
 /** The server said no, or couldn't be reached. Its message is written for the person. */
 export class ServerProblem extends Error {
@@ -41,11 +41,16 @@ async function packed(body: string): Promise<{ body: BodyInit; headers: Record<s
 const problemIn = (said: Partial<Problem> | null, status: number) =>
   new ServerProblem(said?.code ?? "failed", said?.message ?? `The askvault server answered with an error (${status}).`, status);
 
+/** The first one who was signed in here. It stays the same until the page is loaded again. */
+let openedFor: string | null = null;
+export const forgetPersonForTests = () => void (openedFor = null);
+const forWhom = (): Record<string, string> => (openedFor ? { [PERSON]: openedFor } : {});
+
 /** One of askvault's own addresses. Answers only when all went well, or with one of the `also` statuses. */
 export async function call(path: string, init: { method?: string; json?: unknown; body?: BodyInit; signal?: AbortSignal } = {}, also: number[] = []): Promise<Response> {
   const { json, body, ...rest } = init;
   const sent = json === undefined ? { body, headers: {} } : await packed(JSON.stringify(json));
-  const headers = { ...(json !== undefined && { "content-type": "application/json" }), ...sent.headers };
+  const headers = { ...(json !== undefined && { "content-type": "application/json" }), ...sent.headers, ...forWhom() };
   const response = await fetch(path, { ...rest, body: sent.body, headers, cache: "no-store", credentials: "same-origin" }).catch((err) => {
     if (init.signal?.aborted) throw err;
     throw new ServerProblem("offline", OFFLINE);
@@ -88,7 +93,11 @@ export async function eachLine(response: Response, use: (value: unknown) => void
 const kindsIn = (kinds: ItemKind[]) => `/api/items?kinds=${kinds.join()}`;
 
 export const remote: Remote = {
-  me: async () => jsonOf(await call("/api/me")),
+  async me() {
+    const me: Me = await jsonOf(await call("/api/me"));
+    openedFor ??= me.person?.id ?? null;
+    return me;
+  },
 
   async items(kinds, onList, onItem) {
     let listed: ItemList | null = null;
@@ -126,6 +135,7 @@ export const remote: Remote = {
 export const askOpenRouter: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.delete("authorization"); // the server has the key
+  for (const [name, value] of Object.entries(forWhom())) headers.set(name, value);
   if (typeof init.body !== "string") return fetch(input, { ...init, headers });
   const sent = await packed(init.body);
   for (const [name, value] of Object.entries(sent.headers)) headers.set(name, value);

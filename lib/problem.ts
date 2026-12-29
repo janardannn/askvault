@@ -4,7 +4,7 @@ import type { Problem } from "./api";
 import { ServerProblem } from "./remote";
 
 const CODES: Record<Problem["code"], true> = {
-  "signed-out": true, "no-database": true, "no-key": true, database: true, refused: true, "too-large": true, "too-often": true, "not-set-up": true, failed: true,
+  "signed-out": true, "someone-else": true, "no-database": true, "no-key": true, database: true, refused: true, "too-large": true, "too-often": true, "not-set-up": true, failed: true,
 };
 
 /** The server's own problem in the body of an answer, or null. OpenRouter puts its errors below "error". */

@@ -128,7 +128,7 @@ test("what is there is counted, before and after signing in", async () => {
   expect((await until(notice)).textContent).toContain("2 chats, 1 report, 1 prompt of your own and your encrypted key.");
   leave();
 
-  serverInUse().me = { ...serverInUse().me, person: { name: "Ada", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" } };
+  serverInUse().me = { ...serverInUse().me, person: { id: "ada", name: "Ada", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" } };
   serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true });
   show(true);
   await until(() => control(/^Go on without notes/));

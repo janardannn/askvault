@@ -47,7 +47,7 @@ export function listCompanies(byModel: Record<string, [name: string, tag: string
 
 /** Somebody who is signed in, with everything set up. */
 export const ADA: Me = {
-  missing: [], open: true, person: { name: "Ada Holm", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
+  missing: [], open: true, person: { id: "ada", name: "Ada Holm", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
   key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"], owner: false,
 };
 export const accountOf = (over: Partial<Account> = {}): Account => ({ me: ADA, onMe: () => {}, leaveFor: () => {}, startAgain: () => {}, signOut: async () => {}, onDeleted: () => {}, ...over });

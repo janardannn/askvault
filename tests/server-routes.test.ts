@@ -48,7 +48,7 @@ describe("who is there", () => {
     const nobody: Me = await (await me.GET(ask(null, "GET", "/api/me"))).json();
     expect(nobody).toEqual({ missing: [], open: true, person: null, database: null, key: null, offers: ["postgresql", "mysql", "sqlite"], owner: false });
     const a: Me = await (await me.GET(ask("a", "GET", "/api/me"))).json();
-    expect(a.person).toEqual({ name: "Person a", email: "a@example.com", work: false });
+    expect(a.person).toEqual({ id: "a", name: "Person a", email: "a@example.com", work: false });
     expect((await (await me.GET(ask("work", "GET", "/api/me"))).json()).person.work).toBe(true);
   });
 
@@ -164,6 +164,22 @@ describe("a database", () => {
     expect(answer.at(-2)).toEqual({ done: 6, total: 6 });
     expect(answer.at(-1).me.database).toEqual({ kind: "sqlite", host: "new.turso.io" });
     expect(await linesOf(await items.GET(ask("a", "GET", "/api/items?kinds=chat")))).toHaveLength(6);
+  });
+
+  test("a move never replaces the lock of another memory", async () => {
+    const lock = (id: string, salt = "s") => JSON.stringify({ v: 1, id, salt, rounds: 600000, iv: "i", key: "k" });
+    const saveLock = (data: string, base = 0) => save("a", { kind: "lock", id: "key", base, token: `${data.length}-${base}-${Math.random().toString(36).slice(2)}`, data });
+    const move = async (name: string) => linesOf(await database.PUT(ask("a", "PUT", "/api/me/database", { json: { address: databaseAt(name), move: true } })));
+    await connect("a", "first");
+    await saveLock(lock("one"));
+    await connect("a", "second");
+    await saveLock(lock("two"));
+    expect(await move("first")).toEqual([{ code: "refused", message: expect.stringContaining("another passphrase") }]);
+    expect(server.accounts.keepers.get("a")?.database?.host).toBe("second.turso.io");
+    // the same lock with a newer passphrase is fine
+    expect((await move("third")).at(-1).me.database.host).toBe("third.turso.io");
+    await saveLock(lock("two", "newer"), 1);
+    expect((await move("second")).at(-1).me.database.host).toBe("second.turso.io");
   });
 
   test("when moving fails, everything stays with the old one", async () => {

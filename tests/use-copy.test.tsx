@@ -253,3 +253,32 @@ test("once the copy is deleted it isn't made again", async () => {
   await allSaved();
   expect(server.ids("chunk")).toEqual([]);
 });
+
+test("a copy that was deleted on another device doesn't come back from here", async () => {
+  await openAndSave();
+  const settings = server.data("setting", "settings");
+  for (const id of server.ids("chunk")) server.delete("chunk", id);
+  server.put("setting", "settings", { ...settings, copies: [] });
+  const so = chunkSaves();
+  vault.write("Work/New.md", "Something new.", 99);
+  view.sync();
+  await until(() => state.is === "off");
+  await pause();
+  expect(chunkSaves()).toBe(so);
+  expect(server.ids("chunk")).toEqual([]);
+});
+
+test("after somebody started over on another device, nothing is saved with the old key", async () => {
+  await openAndSave();
+  const there = new Safe(server.remote, "ada", 100_000);
+  await there.look();
+  await there.startOver();
+  await there.create("the next passphrase", false);
+  const so = chunkSaves();
+  vault.write("Work/New.md", "Something new.", 99);
+  view.sync();
+  await until(() => state.is === "waiting");
+  await pause();
+  expect(safe.state.is).toBe("closed");
+  expect(chunkSaves()).toBe(so);
+});

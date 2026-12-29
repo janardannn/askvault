@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { after } from "next/server";
 import type { z } from "zod";
-import { LARGEST_BODY, PACKED, type Problem } from "@/lib/api";
+import { LARGEST_BODY, PACKED, PERSON, type Problem } from "@/lib/api";
 import { accountsDb, dayOf, prismaAccounts, type Accounts, type Keeper } from "./accounts";
 import { googleSignIn } from "./auth";
 import { OPENROUTER, readEnv, type ServerEnv } from "./env";
@@ -138,6 +138,7 @@ export const nothingHere = () => new Refused("There is nothing here.", 404);
 export async function askingOf(request: Request, { accounts, whoIs }: Server): Promise<Asking> {
   const person = await whoIs(request);
   if (!person) throw new Trouble("signed-out", "You're signed out. Sign in again to go on.");
+  if ((request.headers.get(PERSON) ?? person.id) !== person.id) throw new Trouble("someone-else", "Another Google account is signed in now, so this tab can't go on.");
   const keeper = await accounts.keeper(person.id);
   if (keeper.activeOn !== dayOf(Date.now())) afterwards(() => accounts.seen(person.id));
   return { userId: person.id, name: person.name, email: person.email, person, keeper };

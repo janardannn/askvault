@@ -7,6 +7,8 @@
 /** Saved as the item `lock/key`. Useless without the passphrase. */
 export interface LockedKey {
   v: 1;
+  /** Random. A new passphrase keeps it, and starting over makes another, so it tells whether an open key still belongs to this lock. */
+  id: string;
   salt: string;
   rounds: number;
   iv: string;
@@ -57,10 +59,10 @@ async function fromPassphrase(passphrase: string, salt: Uint8Array<ArrayBuffer>,
 }
 const KEY_NAME = bytes("askvault/lock/key");
 
-async function lockKey(raw: Uint8Array<ArrayBuffer>, passphrase: string, rounds: number): Promise<LockedKey> {
+async function lockKey(id: string, raw: Uint8Array<ArrayBuffer>, passphrase: string, rounds: number): Promise<LockedKey> {
   const [salt, iv] = [random(16), random(12)];
   const key = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: KEY_NAME }, await fromPassphrase(passphrase, salt, rounds), raw);
-  return { v: 1, salt: toBase64(salt), rounds, iv: toBase64(iv), key: toBase64(new Uint8Array(key)) };
+  return { v: 1, id, salt: toBase64(salt), rounds, iv: toBase64(iv), key: toBase64(new Uint8Array(key)) };
 }
 async function rawKey(passphrase: string, saved: LockedKey): Promise<Uint8Array<ArrayBuffer>> {
   // a wrong number here could only come from someone who wants the browser to hang, or the lock to be weak
@@ -77,16 +79,16 @@ const usable = (raw: Uint8Array<ArrayBuffer>) => crypto.subtle.importKey("raw", 
 
 export async function makeLock(passphrase: string, rounds = ROUNDS): Promise<{ saved: LockedKey; key: CryptoKey }> {
   const raw = random(32);
-  return { saved: await lockKey(raw, passphrase, rounds), key: await usable(raw) };
+  return { saved: await lockKey(crypto.randomUUID(), raw, passphrase, rounds), key: await usable(raw) };
 }
 export const openLock = async (passphrase: string, saved: LockedKey): Promise<CryptoKey> => usable(await rawKey(passphrase, saved));
 
 /** The same key behind a new passphrase, so nothing else has to be locked again. */
-export const changePassphrase = async (now: string, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> => lockKey(await rawKey(now, saved), next, rounds);
+export const changePassphrase = async (now: string, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> => lockKey(saved.id, await rawKey(now, saved), next, rounds);
 
 export function isLockedKey(value: unknown): value is LockedKey {
-  const { v, salt, rounds, iv, key } = (value ?? {}) as Partial<LockedKey>;
-  return v === 1 && typeof rounds === "number" && [salt, iv, key].every((x) => typeof x === "string" && x.length > 0);
+  const { v, id, salt, rounds, iv, key } = (value ?? {}) as Partial<LockedKey>;
+  return v === 1 && typeof rounds === "number" && [id, salt, iv, key].every((x) => typeof x === "string" && x.length > 0);
 }
 
 // ---- locking things -----------------------------------------------------------

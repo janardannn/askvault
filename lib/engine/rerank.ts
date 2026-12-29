@@ -87,7 +87,7 @@ export class Reranker {
       const own = problemIn(body);
       if (own) {
         // signing in or adding a key helps, and only then is it worth asking again
-        if (["signed-out", "no-key", "not-set-up"].includes(own.code)) this.problem = `${own.message} ${USUAL}`;
+        if (["signed-out", "someone-else", "no-key", "not-set-up"].includes(own.code)) this.problem = `${own.message} ${USUAL}`;
         return null;
       }
       const status = res.ok ? Number(body?.error?.code) : res.status;

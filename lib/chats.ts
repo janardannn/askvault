@@ -269,10 +269,9 @@ export async function saveTurn(params: {
     (m: any) => Array.isArray(m?.parts) && m.parts.length > 0,
   );
   if (messages.length === 0) return [];
-  putPictures(params.id, messages);
   const before = desk().peek<StoredChat>("chat", params.id)?.value?.messages;
   const isNew = (choice: string | null | undefined, before: string | undefined) => choice !== undefined && choice !== (before ?? null);
-  await change(params.id, (existing, gone) => {
+  const isKept = await change(params.id, (existing, gone) => {
     if (params.late && gone) return null;
     const now = nextEdit(existing ? editedAt(existing) : 0, gone?.at);
     return {
@@ -294,6 +293,7 @@ export async function saveTurn(params: {
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
+  if (isKept) putPictures(params.id, messages); // not for a chat that was deleted while its answer was written
   const saved = (await getChat(params.id))?.messages;
   if (saved) dropPictures(params.id, before, saved);
   return keepReports(messages, saved);

@@ -70,7 +70,7 @@ test("a memory behind another passphrase is never saved over", async () => {
   await two.save();
   remote.items_.set("memory/graph", { ...theirs.items_.get("memory/graph")!, version: 7 });
   one.steps([theme("mine")], from);
-  await vi.waitFor(() => expect(one.problem ?? "").toContain("somewhere else"));
+  await vi.waitFor(() => expect(one.problem ?? "").toContain("changed on another device"));
   expect(remote.items_.get("memory/graph")!.version).toBe(7);
   one.close();
 });
@@ -140,6 +140,77 @@ test("two devices can't both set the first passphrase", async () => {
   await expect(two.create("another passphrase", false)).rejects.toThrow("on another device");
   expect(two.state.is).toBe("closed");
   await one.open("a fine passphrase", false);
+});
+
+/** One device started over and has a new passphrase, while the memory is still open on another. */
+async function startedOverElsewhere({ before, after }: { before: boolean; after: boolean }) {
+  const [here, there] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
+  await there.create("a fine passphrase", false);
+  await here.look();
+  await here.open("a fine passphrase", false);
+  const keyOf = (safe: Safe) => (safe.state as { key: CryptoKey }).key;
+  const memory = await Memory.open(remote, keyOf(here), 1, () => here.isCurrent());
+  if (before) {
+    memory.steps([theme("old")], from);
+    await memory.save();
+  }
+  await there.startOver();
+  await there.create("the next passphrase", false);
+  if (after) {
+    const next = await Memory.open(remote, keyOf(there));
+    next.steps([theme("new")], from);
+    await next.save();
+  }
+  return { here, memory, whatIsSaved: async () => titles(await Memory.open(remote, keyOf(there))) };
+}
+
+test.each([
+  { before: true, after: true },
+  { before: true, after: false },
+  { before: false, after: true },
+  { before: false, after: false },
+])("a device with the old passphrase never saves over a memory that was started over: %j", async (when) => {
+  const { here, memory, whatIsSaved } = await startedOverElsewhere(when);
+  memory.steps([theme("late")], from);
+  await memory.save();
+  expect(await whatIsSaved()).toEqual(when.after ? ["new"] : []);
+  expect(here.state.is).toBe("closed"); // so it asks for the new one
+  expect(memory.unsaved).toBe(0);
+});
+
+test("such a device finds out when it is looked at again, too", async () => {
+  const { here, memory, whatIsSaved } = await startedOverElsewhere({ before: true, after: true });
+  await memory.refresh();
+  expect(here.state.is).toBe("closed");
+  memory.steps([theme("late")], from);
+  await memory.save();
+  expect(await whatIsSaved()).toEqual(["new"]);
+});
+
+test("a new passphrase on another device changes nothing for one that is open", async () => {
+  const [here, there] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
+  await here.create("a fine passphrase", false);
+  await there.look();
+  await there.change("a fine passphrase", "the next passphrase");
+  const memory = await Memory.open(remote, (here.state as { key: CryptoKey }).key, 1, () => here.isCurrent());
+  memory.steps([theme("sea")], from);
+  await memory.save();
+  expect(here.state.is).toBe("open");
+  await there.open("the next passphrase", false);
+  expect(titles(await Memory.open(remote, (there.state as { key: CryptoKey }).key))).toEqual(["sea"]);
+});
+
+test("a memory that is damaged elsewhere is left as it is, and that is said", async () => {
+  const memory = await Memory.open(remote, key);
+  memory.steps([theme("sea")], from);
+  await memory.save();
+  const other = new LockedItems(remote, "memory");
+  await other.get("graph");
+  await other.save("graph", "bm90IGEgbWVtb3J5");
+  memory.steps([theme("late")], from);
+  await memory.save();
+  expect(memory.problem).toContain("Reload the page");
+  expect(await other.get("graph")).toBe("bm90IGEgbWVtb3J5");
 });
 
 test("starting over deletes chunks, memory and lock, and a new passphrase works", async () => {

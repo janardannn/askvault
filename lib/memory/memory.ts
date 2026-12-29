@@ -30,15 +30,19 @@ export class Memory {
     private key: CryptoKey,
     /** As it is on the server. */
     private there: Graph,
+    private isCurrent: () => Promise<boolean>,
   ) {
     this.graph = there;
   }
 
-  /** Rejects with CantOpen when it was locked with another key, so that nothing is saved over it. */
-  static async open(remote: Remote, key: CryptoKey, now = Date.now()): Promise<Memory> {
+  /**
+   * Rejects with CantOpen when it was locked with another key, so that nothing is saved over it.
+   * `isCurrent` says before each save whether this key is still the right one.
+   */
+  static async open(remote: Remote, key: CryptoKey, now = Date.now(), isCurrent = async () => true): Promise<Memory> {
     const items = new LockedItems(remote, "memory");
     const sealed = await items.get(ID);
-    return new Memory(items, key, sealed === null ? { ...EMPTY, since: now } : sound(await unseal(key, NAME, sealed)));
+    return new Memory(items, key, sealed === null ? { ...EMPTY, since: now } : sound(await unseal(key, NAME, sealed)), isCurrent);
   }
 
   /** Deletes it. The passphrase isn't needed. */
@@ -78,6 +82,11 @@ export class Memory {
   /** Another one in its place, such as from a file. */
   replace = (graph: Graph) => this.change((now) => ({ ...sound(graph), since: now.since }));
 
+  /** Changes that are only here. */
+  get unsaved(): number {
+    return this.closed ? 0 : this.waiting.length;
+  }
+
   private change(make: Change) {
     const next = make(this.graph);
     if (next === this.graph) return;
@@ -105,6 +114,7 @@ export class Memory {
       const count = this.waiting.length;
       const next = this.waiting.reduce((graph, make) => make(graph), this.there);
       try {
+        if (!(await this.isCurrent())) return this.close();
         await this.items.save(ID, await seal(this.key, NAME, next));
         this.there = next;
         this.waiting.splice(0, count);
@@ -114,7 +124,10 @@ export class Memory {
           this.show(this.graph);
         }
       } catch (err) {
-        if (err instanceof ChangedElsewhere && (await this.takeOver(err.now.data))) continue;
+        if (err instanceof ChangedElsewhere) {
+          if (await this.takeOver(err.now.data)) continue;
+          return this.giveUp();
+        }
         this.problem = err instanceof Error ? err.message : "Your memory couldn’t be saved.";
         this.show(this.graph);
         const wait = WAITS[Math.min(tries++, WAITS.length - 1)];
@@ -143,7 +156,15 @@ export class Memory {
     if (this.saving) return this.saving; // which finds out by itself
     const sealed = await this.items.get(ID).catch(() => undefined);
     if (sealed === undefined || this.waiting.length || this.closed) return;
-    await this.takeOver(sealed);
+    if (!(await this.takeOver(sealed))) await this.giveUp();
+  }
+
+  /** What is there now can't be opened with this key. Saving over it would lose it, so nothing more is saved. */
+  private async giveUp() {
+    if (!(await this.isCurrent().catch(() => true))) return this.close();
+    this.closed = true;
+    this.problem = "Your memory was changed on another device, and can’t be opened here any more. Reload the page to try again.";
+    this.show(this.graph);
   }
 
   /** Nothing more is saved after this. */

@@ -15,7 +15,7 @@ import { startDesk } from "./fake-server";
 import { $, control, press, type } from "./ui-app";
 import { until } from "./helpers";
 
-const nobody: Me = { missing: [], open: true, person: { name: "Ingrid Solberg", email: "ingrid@example.org", work: false }, database: null, key: null, offers: ["postgresql", "sqlite"], owner: false };
+const nobody: Me = { missing: [], open: true, person: { id: "ingrid", name: "Ingrid Solberg", email: "ingrid@example.org", work: false }, database: null, key: null, offers: ["postgresql", "sqlite"], owner: false };
 const withDatabase: Me = { ...nobody, database: { kind: "postgresql", host: "db.example.org" } };
 const ready: Me = { ...withDatabase, key: { last4: "9f2c", connected: false, expiresAt: null } };
 const folder: ChosenFolder = { name: "Fjord", notes: 12, leftOut: [], folders: [{ path: "Journal", notes: 8 }, { path: "Private", notes: 4 }] };

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { deleteChat, getChat, importChats, listChats, putChat, renameChat, saveTurn, setChatPinned, setThorough, type StoredChat } from "@/lib/chats";
+import { desk } from "@/lib/desk";
 import { editedAt } from "@/lib/records";
 import { deleteReport, getReport, listReports, putReport } from "@/lib/reports";
 import { thoroughIn } from "@/lib/thorough";
@@ -110,6 +111,21 @@ test("an answer that finishes after its chat was deleted leaves it deleted", asy
   await Promise.all([saveTurn({ ...turn, late: true }), deleteChat("c1"), saveTurn({ ...turn, late: true }), renameChat("c1", "Back"), setChatPinned("c1", true)]);
   expect(await getChat("c1")).toBeNull();
   expect(await deletions()).toHaveLength(1);
+});
+
+test("the pictures of a chat that was deleted while its answer was written don't come back either", async () => {
+  const url = `data:image/png;base64,${"A".repeat(400)}`;
+  const asked = [{ id: "q", role: "user", parts: [{ type: "text", text: "What is this?" }, { type: "data-attached", data: { kind: "picture", title: "scan.png", tokens: 1, url, width: 1, height: 1 } }] }] as any;
+  const turn = { id: "c1", messages: asked, model: "a/b", vaultLabel: "Garden" };
+  await saveTurn(turn);
+  await allSaved();
+  expect(server.ids("picture")).toHaveLength(1);
+  for (const kind of ["chat", "picture"] as const) for (const id of server.ids(kind)) server.delete(kind, id); // in another tab
+  await desk().refresh();
+  await saveTurn({ ...turn, late: true });
+  await allSaved();
+  expect(server.ids("chat")).toEqual([]);
+  expect(server.ids("picture")).toEqual([]);
 });
 
 test("damaged chats in a file are counted, and never stored", async () => {

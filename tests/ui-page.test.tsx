@@ -249,6 +249,21 @@ test("if the whole window can't be drawn, the notes stay open for another try", 
   expect(getSettings().ready).toBe(true);
 });
 
+test("another account in another tab: this one stops, says whose it is, and goes on once that person is back", async () => {
+  await openByHand();
+  await allSaved();
+  const server = serverInUse();
+  server.problem = "someone-else";
+  leaveOut("another vault", ["Work"]);
+  await until(() => page().includes("Another Google account is signed in now."));
+  expect(page()).toContain("This tab belongs to ada@example.test.");
+  expect(page()).toContain("keep it open");
+  server.problem = null;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await until(() => server.data("setting", "settings")?.excluded["another vault"]);
+  await until(() => !page().includes("Another Google account"));
+});
+
 test("signed out while working: it says so, and nothing that was done gets lost", async () => {
   await openByHand();
   await allSaved();

@@ -55,6 +55,18 @@ export class Safe {
     return this.state;
   }
 
+  /**
+   * False when somebody started over on another device. What the open key locks could then never be opened
+   * again, so nothing may be saved with it any more, and the new passphrase is asked for.
+   */
+  async isCurrent(): Promise<boolean> {
+    const opened = this.saved?.id;
+    await this.read();
+    if (this.saved?.id === opened) return true;
+    await this.look();
+    return false;
+  }
+
   async create(passphrase: string, keep: boolean): Promise<void> {
     const why = tooWeak(passphrase);
     if (why) throw new Error(why);

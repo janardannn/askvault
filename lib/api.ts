@@ -13,7 +13,7 @@ export interface Me {
   /** Whether new people can join. */
   open: boolean;
   /** Null when nobody is signed in. */
-  person: { name: string; email: string; /** The account belongs to an employer or school, which can close it. */ work: boolean } | null;
+  person: { /** Goes along with every request, see PERSON. */ id: string; name: string; email: string; /** The account belongs to an employer or school, which can close it. */ work: boolean } | null;
   database: { kind: DatabaseKind; host: string } | null;
   key: { last4: string; /** Made by "Connect OpenRouter". */ connected: boolean; expiresAt: number | null } | null;
   /** Kinds of database this server has been tested with. */
@@ -34,8 +34,8 @@ export interface Usage {
 
 /** Every answer that isn't 2xx, apart from those passed on from OpenRouter. */
 export interface Problem {
-  /** For code. "signed-out", "no-database" and "no-key" send the person to that step. */
-  code: "signed-out" | "no-database" | "no-key" | "database" | "refused" | "too-large" | "too-often" | "not-set-up" | "failed";
+  /** For code. "signed-out", "no-database" and "no-key" send the person to that step. "someone-else": see PERSON. */
+  code: "signed-out" | "someone-else" | "no-database" | "no-key" | "database" | "refused" | "too-large" | "too-often" | "not-set-up" | "failed";
   /** A sentence for the person. Never holds an address, a key or a database's own words. */
   message: string;
 }
@@ -143,6 +143,12 @@ export const LARGEST_PACK = 3_500_000;
  */
 export const PACKED = "x-askvault-packed";
 export const LARGEST_BODY = 4_400_000;
+
+/**
+ * Whom the page was opened for, as in Me. Another tab can sign in with another account, and the session is
+ * then theirs in every tab. Nothing of one person may be saved, read or paid with the account of the other.
+ */
+export const PERSON = "x-askvault-person";
 
 /** Where the calls to OpenRouter go. The server adds the key. */
 export const OPENROUTER = "/api/openrouter";

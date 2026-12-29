@@ -9,6 +9,25 @@ import { failure, ResultLine, Row, type Result } from "./parts";
 
 const both = (chats: number, reports: number) => [chats && plural(chats, "chat"), reports && plural(reports, "report")].filter(Boolean).join(" and ");
 
+/** Without an answer for this long, whatever is in the way won't go away by itself. */
+const STUCK = 3_000;
+
+/** Resolves with how many are left once nothing goes on any more, which is 0 when all went well. */
+const allSaved = (onLeft: (count: number) => void) =>
+  new Promise<number>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      const { count, problem } = desk().unsaved();
+      clearTimeout(timer);
+      if (!count) return end(0);
+      onLeft(count);
+      if (problem) timer = setTimeout(() => end(count), STUCK);
+    };
+    const forget = desk().onUnsaved(look);
+    const end = (left: number) => (forget(), resolve(left));
+    look();
+  });
+
 /** A one-off copy of all chats and reports, for a backup or another browser. */
 export function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
   const file = useRef<HTMLInputElement>(null);
@@ -33,6 +52,8 @@ export function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
       const { chats, reports, damaged } = await readBackup(JSON.parse(await f.text()));
       await onSaved();
       const added = both(chats, reports);
+      const left = added ? await allSaved((n) => setResult({ ok: true, text: `Saving, ${count(n)} to go. Keep this tab open.` })) : 0;
+      if (left) return setResult({ ok: false, text: `${count(left)} of what you imported ${left === 1 ? "isn’t" : "aren’t"} saved yet. Keep this tab open until they are.` });
       const text = added ? `Imported ${added}.` : damaged ? "Nothing was imported." : "Nothing to import. You already have everything in this file.";
       setResult({ ok: !!added || !damaged, text: damaged ? `${text} ${count(damaged)} ${damaged === 1 ? "was" : "were"} damaged and left out.` : text });
     } catch {

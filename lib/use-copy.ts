@@ -1,7 +1,8 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { excludedIn, useSettings } from "./settings";
+import { deskIfOpen } from "./desk";
+import { excludedIn, getSettings, useSettings } from "./settings";
 import { keepCopy } from "./saved-copy";
 import { useMemory, useSafeState } from "./use-memory";
 import type { VaultView } from "./use-vault";
@@ -30,7 +31,7 @@ const AGAIN = 5 * 60_000;
 export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet = QUIET): CopyState {
   const { vaultId, engine, folder, copy } = workspace;
   const settings = useSettings();
-  const { remote } = useMemory();
+  const { remote, safe: lock } = useMemory();
   const safe = useSafeState();
   const key = safe.is === "open" ? safe.key : null;
   const [state, setState] = useState<CopyState>({ is: "off" });
@@ -50,9 +51,15 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
     const { signal } = control;
     const onStep = (done: number, total: number) => signal.aborted || (done % 20 && done !== total) || setState({ is: "saving", done, total });
     const listing = () => (copy ? [] : (listed.current ?? []));
+    /** On another device the copy can have been deleted, or the passphrase started over, and this one mustn't undo that. */
+    const isStillWanted = async () => {
+      await deskIfOpen()?.refresh().catch(() => {});
+      return !signal.aborted && (!!copy || getSettings().copies.includes(vaultId)) && (await lock?.isCurrent()) !== false;
+    };
+    const keep = async () => ((await isStillWanted()) ? keepCopy({ remote, key, vaultId, label, notes: listing(), engine, signal, onStep: (d, t) => void onStep(d, t) }) : null);
     let again: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
-      keepCopy({ remote, key, vaultId, label, notes: listing(), engine, signal, onStep: (d, t) => void onStep(d, t) }).then(
+      keep().then(
         (kept) => signal.aborted || setState(kept ? { is: "saved", at: kept.at, notes: kept.notes } : { is: "waiting" }),
         (err) => {
           if (signal.aborted) return;
@@ -66,7 +73,7 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
       clearTimeout(again);
       control.abort();
     };
-  }, [wanted, remote, key, isRead, print, leftOut, label, vaultId, engine, copy, tries, quiet]);
+  }, [wanted, remote, lock, key, isRead, print, leftOut, label, vaultId, engine, copy, tries, quiet]);
 
   return state;
 }

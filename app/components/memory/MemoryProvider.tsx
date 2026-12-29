@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Memory } from "@/lib/memory/memory";
 import type { Remote } from "@/lib/remote";
 import { Safe } from "@/lib/safe";
+import { alsoUnsaved } from "@/lib/unsaved";
 import { MemoryContext, useSafeState } from "@/lib/use-memory";
 
 const UNREACHABLE = "The saved passphrase check couldn’t be loaded.";
@@ -29,20 +30,20 @@ export function MemoryProvider({ remote, person, children }: { remote: Remote; p
 
   return (
     <MemoryContext.Provider value={value}>
-      <Opener remote={remote} tries={tries} onMemory={setMemory} onProblem={setProblem} />
+      <Opener remote={remote} safe={safe} tries={tries} onMemory={setMemory} onProblem={setProblem} />
       {children}
     </MemoryContext.Provider>
   );
 }
 
-function Opener({ remote, tries, onMemory, onProblem }: { remote: Remote; tries: number; onMemory: (memory: Memory | null) => void; onProblem: (problem: string | null) => void }) {
+function Opener({ remote, safe, tries, onMemory, onProblem }: { remote: Remote; safe: Safe; tries: number; onMemory: (memory: Memory | null) => void; onProblem: (problem: string | null) => void }) {
   const state = useSafeState();
   const key = state.is === "open" ? state.key : null;
   useEffect(() => {
     if (!key) return;
     let live = true;
     let opened: Memory | null = null;
-    Memory.open(remote, key).then(
+    Memory.open(remote, key, undefined, () => safe.isCurrent()).then(
       (memory) => {
         if (!live) return memory.close();
         opened = memory;
@@ -53,12 +54,14 @@ function Opener({ remote, tries, onMemory, onProblem }: { remote: Remote; tries:
     );
     const onShown = () => document.visibilityState === "visible" && void opened?.refresh().catch(() => {});
     document.addEventListener("visibilitychange", onShown);
+    const uncount = alsoUnsaved(() => opened?.unsaved ?? 0);
     return () => {
       live = false;
+      uncount();
       document.removeEventListener("visibilitychange", onShown);
       opened?.close();
       onMemory(null);
     };
-  }, [remote, key, tries, onMemory, onProblem]);
+  }, [remote, safe, key, tries, onMemory, onProblem]);
   return null;
 }

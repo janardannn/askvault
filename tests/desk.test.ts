@@ -434,6 +434,16 @@ describe("refresh", () => {
     expect(server.count("read")).toBe(1);
   });
 
+  it("works when there is also something behind the passphrase, and doesn't ask about it", async () => {
+    const { server, desk } = await startDesk();
+    for (const kind of ["lock", "memory", "chunk"] as const) server.put(kind, "key", "locked");
+    server.put("setting", "settings", { excluded: { v: ["Health"] } });
+    server.put("chat", "a", { words: ["elsewhere"] });
+    await desk.refresh();
+    expect(desk.peek("setting", "settings")).toEqual({ value: { excluded: { v: ["Health"] } } });
+    expect(await desk.list("chat")).toEqual([{ words: ["elsewhere"] }]);
+  });
+
   it("brings what was read once and changed since", async () => {
     const server = new FakeServer();
     server.put("progress", "r", { tokens: 1 });

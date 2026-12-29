@@ -254,6 +254,25 @@ test("a file with everything can be taken to another account, and nothing in it 
   await until(() => result() === "Nothing to import. You already have everything in this file.");
 });
 
+test("an import isn't called done before all of it is saved", async () => {
+  await show("Database");
+  const server = serverInUse();
+  server.slow = 40;
+  choose(JSON.stringify({ chats: Array.from({ length: 30 }, (_, i) => chat({ id: `c${i}` })) }));
+  await until(() => result()?.startsWith("Saving, "));
+  expect(result()).toMatch(/^Saving, \d+ to go\. Keep this tab open\.$/);
+  await until(() => result() === "Imported 30 chats.");
+  expect(server.ids("chat")).toHaveLength(30);
+});
+
+test("an import that can't be saved says how much is left", async () => {
+  await show("Database");
+  serverInUse().problem = "database";
+  choose(JSON.stringify({ chats: [chat({ id: "c1" }), chat({ id: "c2" })] }));
+  await until(() => result()?.startsWith("2 of what"), 6000);
+  expect(result()).toBe("2 of what you imported aren’t saved yet. Keep this tab open until they are.");
+});
+
 test("an older version in a file never replaces a newer one", async () => {
   await putChat(chat({ id: "c1", title: "Now", updatedAt: 500 }));
   await show("Database");
