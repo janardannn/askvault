@@ -99,3 +99,4 @@
   .option-price { width: 100%; padding-left: 27px; }
 }
 .set-block .segmented { flex-wrap: wrap; }
+.set-lead { margin: 0 0 14px; color: var(--muted); line-height: 1.6; }

@@ -92,3 +92,12 @@ button.node-row:hover { background: var(--hover); }
   .memory-zoom { top: 6px; right: 10px; bottom: auto; left: auto; flex-direction: row; }
 }
 @keyframes node-up { from { opacity: 0; transform: translateY(18px); } }
+
+/* ---- the memory elsewhere in the window ---- */
+.side-wide { justify-content: center; width: 100%; margin-bottom: 8px; }
+.sidebar-inner .memory-closed { width: auto; margin: 0; padding: 12px 6px 24px; }
+.sidebar-inner .memory-closed h3 { font-size: 16px; }
+.recalled .picker-label small { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.recalled .kind { align-items: baseline; }
+.learn-notes { display: grid; gap: 12px; margin: 4px 0 14px; padding: 14px 16px 16px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--well); }
+.learn-notes .node-actions { align-items: center; margin-top: 0; }

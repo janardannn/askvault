@@ -160,6 +160,13 @@ function look(message: UIMessage): Seen {
       case "tool-about_askvault": // nothing about the notes, but an answer can repeat its words
         add("", "about", 0, -1, JSON.stringify(part.output));
         break;
+      case "tool-look_in_memory": // it can hold words of the notes. It isn't saved with the chat, and then nobody can tell
+        each(output.entries, (e) => add("", "memory", 0, -1, JSON.stringify(e)));
+        break;
+      case "tool-remember":
+      case "tool-ask_back":
+      case "tool-suggest_thorough":
+        break;
       default:
         seen.cut = true;
     }

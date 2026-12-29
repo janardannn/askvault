@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
+import { headline, isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
 import { sourcesOf, type Source, type SourceSection } from "@/app/lib/sources";
 import { pagesOf } from "@/app/lib/web-pages";
 import { useActions } from "@/lib/use-actions";
@@ -24,7 +24,7 @@ export function ToolSteps({ parts, live }: { parts: any[]; live: boolean }) {
     <div className={`steps ${open ? "open" : ""}`}>
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setChoice(!open)}>
         <Icon name="right" size={14} />
-        <span>{running ? (parts.at(-1)?.type === "tool-search_web" ? "Searching the web" : "Looking through your notes") : summarize(parts)}</span>
+        <span>{running ? headline(parts.at(-1)) : summarize(parts)}</span>
         {failed && !running && <span className="steps-failed">one step failed</span>}
       </button>
       {open && (
@@ -102,6 +102,8 @@ function detailOf(part: any): { key: string; node: React.ReactNode }[] {
         </span>
       ),
     }));
+  if (part.type === "tool-look_in_memory" || part.type === "tool-remember")
+    return [part.output?.entries ?? part.output?.changed].flat().flatMap((e: any, i) => (e ? [{ key: String(i), node: <span>{typeof e === "string" ? e : (e.title ?? "")}</span> }] : []));
   if (part.type === "tool-related_notes")
     return (Array.isArray(part.output) ? part.output : []).map((r: any) => ({
       key: r.path,

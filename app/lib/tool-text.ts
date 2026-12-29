@@ -92,11 +92,33 @@ export function toolText(part: any): ToolText {
     }
     case "tool-about_askvault":
       return { icon: "info", doing: "Looking up how askvault is set up", did: "Looked up how askvault is set up" };
+    case "tool-look_in_memory": {
+      const found = list(output?.entries).length;
+      const about = quoted(input?.query);
+      return {
+        icon: "memory",
+        doing: `Looking in the memory${about && ` for${about}`}`,
+        did: `Looked in the memory${about && ` for${about}`}`,
+        result: ok && output?.entries ? (found ? plural(found, "entry", "entries") : "nothing found") : undefined,
+      };
+    }
+    case "tool-remember": {
+      const changed = list(output?.changed).length;
+      return { icon: "memory", doing: "Changing the memory", did: ok && !changed ? "Left the memory as it was" : "Changed the memory", result: changed ? plural(changed, "change") : undefined };
+    }
     default: {
       const name = part.type.replace(/^tool-/, "").replace(/_/g, " ");
       return { icon: "sliders", doing: `Using ${name}`, did: `Used ${name}` };
     }
   }
+}
+
+/** While a group of steps is still going on. */
+export function headline(last: any): string {
+  if (last?.type === "tool-search_web") return "Searching the web";
+  if (last?.type === "tool-look_in_memory") return "Looking in the memory";
+  if (last?.type === "tool-remember") return "Changing the memory";
+  return "Looking through your notes";
 }
 
 /** "Searched twice, read 3 notes", for a finished group of steps. */
@@ -116,6 +138,8 @@ export function summarize(parts: any[]): string {
     links && "followed links",
     web > 0 && `searched the web ${times(web)}`,
     over > 0 && "reached the web search limit",
+    n("look_in_memory") && "looked in the memory",
+    n("remember") && "changed the memory",
     n("about_askvault") && "looked up how askvault is set up",
   ].filter(Boolean) as string[];
   const text = out.join(", ") || plural(parts.length, "step");
