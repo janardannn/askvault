@@ -36,7 +36,7 @@ async function listen(talk: (socket: Socket) => void, port = 0): Promise<{ port:
   return { port: (server.address() as AddressInfo).port, seen: () => seen, stop };
 }
 
-const at = (kind: DatabaseKind, port: number, more: Partial<Address> = {}): Address => ({ kind, host, port, name: "first", user: kind === "mysql" ? "askvault" : "postgres", password, ...more });
+const at = (kind: DatabaseKind, port: number, more: Partial<Address> = {}): Address => ({ kind, host, port, name: "hostile", user: kind === "mysql" ? "askvault" : "postgres", password, ...more });
 const why = async (work: Promise<unknown>) => {
   const err = await work.then(
     () => null,

@@ -92,7 +92,8 @@ export function openDatabase(address: Address, { ip, certified, ca }: Way): Open
   return { db: opens[kind](), cut: () => wire.cut() };
 }
 
+/** The way for browsers and the like, because the other one needs a program that Vercel leaves out. */
 async function turso(host: string, authToken: string, cut: AbortSignal): Promise<Db> {
-  const [{ PrismaLibSql }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-libsql"), import("./generated/sqlite/client")]);
+  const [{ PrismaLibSql }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-libsql/web"), import("./generated/sqlite/client")]);
   return new PrismaClient({ adapter: new PrismaLibSql({ url: `https://${host}`, authToken, fetch: guardedFetch(cut) }), errorFormat: "minimal" }) as unknown as Db;
 }

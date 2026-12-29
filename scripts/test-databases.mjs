@@ -55,13 +55,13 @@ async function startPostgres() {
   const id = container("postgres", ["-p", `127.0.0.1:${PORTS.postgres}:5432`, "-e", `POSTGRES_PASSWORD=${PASSWORD}`, "-e", `CERT=${pem(cert)}`, "-e", `KEY=${pem(key)}`, "--entrypoint", "sh", name, "-c", withKeys]);
   const sql = (text) => quiet("docker", ["exec", "-e", `PGPASSWORD=${PASSWORD}`, id, "psql", "-h", "127.0.0.1", "-U", "postgres", "-c", text]).status === 0;
   await until("Postgres", () => sql("SELECT 1"));
-  for (const database of ["first", "second", "accounts", "sign_in"]) sql(`CREATE DATABASE ${database}`);
+  for (const database of ["first", "second", "hostile", "accounts", "sign_in"]) sql(`CREATE DATABASE ${database}`);
   return { TEST_POSTGRES_PORT: String(PORTS.postgres), TEST_POSTGRES_CONTAINER: id };
 }
 
 async function startMysql() {
   const program = ["/opt/homebrew/opt/mysql@8.0/bin/mysqld", "/opt/homebrew/opt/mysql/bin/mysqld", "/usr/sbin/mysqld"].find(existsSync);
-  const setUp = [...["first", "second"].map((d) => `CREATE DATABASE ${d};`), `CREATE USER 'askvault'@'%' IDENTIFIED BY '${PASSWORD}';`, "GRANT ALL ON *.* TO 'askvault'@'%';"].join(" ");
+  const setUp = [...["first", "second", "hostile"].map((d) => `CREATE DATABASE ${d};`), `CREATE USER 'askvault'@'%' IDENTIFIED BY '${PASSWORD}';`, "GRANT ALL ON *.* TO 'askvault'@'%';"].join(" ");
   if (program) {
     const data = join(folder, "mysql");
     mkdirSync(data);

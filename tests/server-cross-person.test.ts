@@ -95,6 +95,7 @@ beforeEach(async () => {
   const store = await storeOf("a");
   await store.save({ kind: "chat", id: "shared-id", base: 0, token: "marked-token-a", body: Buffer.from('"marked-a chat"') });
   await store.save({ kind: "setting", id: "all", base: 0, token: "t", body: Buffer.from('"marked-a setting"') });
+  await store.save({ kind: "chat", id: "marked-a-id", base: 0, token: "t2", body: Buffer.from("1") });
   await store.add(kindOfModel(MODEL), "shared-pack", Buffer.from("marked-a vectors"));
 });
 afterAll(() => {
@@ -132,7 +133,7 @@ const all = files.flatMap((file) => (TABLE[file] ?? []).map((one, i) => ({ name:
 test.each(all)("$name", async ({ file, one }) => {
   const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
   const before = await ofA();
-  expect(before.rows).toHaveLength(3);
+  expect(before.rows).toHaveLength(4);
   for (const who of ["b", null, "b"]) {
     for (const request of pointingAtA(one, who)) {
       const response = await modules[file][one.method](request);
