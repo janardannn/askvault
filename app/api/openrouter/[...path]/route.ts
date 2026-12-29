@@ -5,4 +5,4 @@ import { route } from "@/lib/server/request";
 
 export const maxDuration = 300;
 
-export const POST = route((request, { keeper }, { env }) => passOn(request, keeper, env), asOpenRouter);
+export const POST = route((request, { keeper }, { env }) => passOn(request, keeper, env), asOpenRouter, "openrouter");

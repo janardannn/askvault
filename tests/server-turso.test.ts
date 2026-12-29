@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Address } from "@/lib/server/address";
+import { openDatabase } from "@/lib/server/client";
 import { newDataKey } from "@/lib/server/crypto";
 import { openStore } from "@/lib/server/store";
 import { guardedFetch } from "@/lib/server/wire";
@@ -115,4 +116,30 @@ test("an answer without end is cut off, and so is everything when the store is c
   const cut = new AbortController();
   await guardedFetch(cut.signal)("https://x.turso.io", { method: "POST" });
   expect(seen[0]).toMatchObject({ method: "POST", redirect: "error", signal: cut.signal });
+});
+
+test("an answer that names another server isn't followed, and that one never gets the token", async () => {
+  const asked: string[] = [];
+  let next = "";
+  const sendsOn = async (input: any, init: any) => {
+    const request = new Request(input, init);
+    asked.push(new URL(request.url).origin);
+    const { requests } = (await request.json()) as any;
+    const result = { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null };
+    const results = requests.map((r: any) => ({ type: "ok", response: { type: r.type, ...(r.type === "execute" && { result }), ...(r.type === "batch" && { result: { step_results: r.batch.steps.map(() => result), step_errors: r.batch.steps.map(() => null) } }) } }));
+    return Response.json({ baton: "b", base_url: next, results });
+  };
+  vi.stubGlobal("fetch", sendsOn);
+  const twice = async (to: string) => {
+    [asked.length, next] = [0, to];
+    const { db, cut } = openDatabase(at("first"), { ip: null, certified: true });
+    const work = await db;
+    await work.$transaction(async (tx) => void (await tx.$executeRawUnsafe("SELECT 1"))).finally(cut);
+  };
+  for (const inside of ["http://169.254.169.254", "https://10.0.0.1", "https://evil.example.com", "http://second.turso.io", "https://turso.io.evil.example.com", "https://second.turso.io:8443"]) {
+    await expect(twice(inside)).rejects.toThrow();
+    expect(new Set(asked)).toEqual(new Set(["https://first.turso.io"]));
+  }
+  await twice("https://second.turso.io"); // one of Turso's own
+  expect(asked).toContain("https://second.turso.io");
 });

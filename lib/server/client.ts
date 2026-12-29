@@ -1,6 +1,7 @@
 /** Opens a person's database with Prisma, whichever kind it is. */
 
-import { isIP } from "node:net";
+import type { EventEmitter } from "node:events";
+import { isIP, type Socket } from "node:net";
 import { rootCertificates } from "node:tls";
 import type { Address } from "./address";
 import type { PrismaClient } from "./generated/postgresql/client";
@@ -37,7 +38,7 @@ export function openDatabase(address: Address, { ip, certified, ca }: Way): Open
   }
   if (!ip) throw new Error("An address has to be checked first.");
 
-  const wire = new Wire(ip, port);
+  const wire = new Wire(ip, port, kind === "sqlserver");
   // the certificate has to be for the name, although the connection goes to the address behind it
   const name = isIP(host) ? { host } : { servername: host };
   const tls = { ...name, rejectUnauthorized: certified, ca: ca ?? [...rootCertificates] };
@@ -50,7 +51,7 @@ export function openDatabase(address: Address, { ip, certified, ca }: Way): Open
         stream: () => wire.socket(),
         ...{ max: MOST_CONNECTIONS, connectionTimeoutMillis: CONNECT_WITHIN, query_timeout: ANSWER_WITHIN, idleTimeoutMillis: IDLE },
       });
-      return new PrismaClient({ adapter, errorFormat: "minimal" });
+      return new PrismaClient({ adapter: counted(adapter, wire, (one) => one.connection.stream), errorFormat: "minimal" });
     },
     async mysql() {
       const [{ createConnection }, { PrismaMariaDb }, { PrismaClient }] = await Promise.all([import("mariadb"), import("@prisma/adapter-mariadb"), import("./generated/mysql/client")]);
@@ -66,7 +67,7 @@ export function openDatabase(address: Address, { ip, certified, ca }: Way): Open
       // the pool would try again and again, and then only say that it took too long
       await (await createConnection(way)).end();
       const adapter = new PrismaMariaDb({ ...way, connectionLimit: MOST_CONNECTIONS, minimumIdle: 1, acquireTimeout: CONNECT_WITHIN + 1_000, idleTimeout: IDLE / 1000 });
-      return new PrismaClient({ adapter, errorFormat: "minimal" }) as unknown as Db;
+      return new PrismaClient({ adapter: counted(adapter, wire, (one) => one.socket), errorFormat: "minimal" }) as unknown as Db;
     },
     async sqlserver() {
       const [{ PrismaMssql }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-mssql"), import("./generated/sqlserver/client")]);
@@ -90,6 +91,17 @@ export function openDatabase(address: Address, { ip, certified, ca }: Way): Open
     },
   };
   return { db: opens[kind](), cut: () => wire.cut() };
+}
+
+/** Tells the wire whenever a connection gets a question. Both drivers have a name for it, and neither has a type for its socket. */
+function counted<T extends { connect(): Promise<{ underlyingDriver(): object }> }>(adapter: T, wire: Wire, socketOf: (connection: any) => Socket): T {
+  const connect = adapter.connect.bind(adapter);
+  adapter.connect = async () => {
+    const opened = await connect();
+    (opened.underlyingDriver() as EventEmitter).on("acquire", (connection) => wire.asks(socketOf(connection)));
+    return opened;
+  };
+  return adapter;
 }
 
 /** The way for browsers and the like, because the other one needs a program that Vercel leaves out. */

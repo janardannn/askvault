@@ -11,6 +11,7 @@ import { OPENROUTER, readEnv, type ServerEnv } from "./env";
 import { opener, storePool } from "./pool";
 import type { Store } from "./store";
 import { Refused, Trouble } from "./trouble";
+import { turnOf } from "./turns";
 
 export { Refused, Trouble };
 
@@ -110,12 +111,24 @@ export function openRoute(work: Handler, problemAs: (problem: Problem, status: n
   };
 }
 
-/** For everything that belongs to a person. */
-export function route(work: (request: Request, asking: Asking, server: Server) => Promise<Response>, problemAs?: (problem: Problem, status: number) => Response): Handler {
+/** Answers that aren't sent yet, and when they are. */
+const underway = new WeakMap<Response, Promise<void>>();
+
+/** For everything that belongs to a person. A long answer of a model in one `line` doesn't hold up what is saved in the other. */
+export function route(work: (request: Request, asking: Asking, server: Server) => Promise<Response>, problemAs?: (problem: Problem, status: number) => Response, line = "own"): Handler {
   return openRoute(async (request) => {
     const own = server();
     checkOrigin(request, own.env);
-    return work(request, await askingOf(request, own), own);
+    const asking = await askingOf(request, own);
+    const end = await turnOf(`${asking.userId}/${line}`);
+    try {
+      const response = await work(request, asking, own);
+      void (underway.get(response) ?? Promise.resolve()).then(end);
+      return response;
+    } catch (err) {
+      end();
+      throw err;
+    }
   }, problemAs);
 }
 
@@ -142,32 +155,37 @@ function afterwards(work: () => Promise<void>) {
 
 // ---- what comes in ----------------------------------------------------------------
 
-const LARGEST_UNPACKED = 60_000_000;
+/** Text gets about four times smaller when it is packed, so no real chat that may be sent is larger. */
+const LARGEST_UNPACKED = 24_000_000;
+/** For what a stranger may send. It is all read before anybody knows who asks. */
+export const SHORT = 10_000;
 /** Commas and brackets. More of them than any chat has would fill the memory once they are read. */
 const MOST_PIECES = 3_000_000;
 const TOO_LARGE = "This is too large to save or send.";
 const unpack = promisify<Uint8Array, { maxOutputLength: number }, Buffer>(gunzip);
 
-export async function bodyOf(request: Request): Promise<Uint8Array> {
-  if (Number(request.headers.get("content-length") ?? 0) > LARGEST_BODY) throw new Trouble("too-large", TOO_LARGE);
+/** `most` counts for what arrives, and for what comes out of it. */
+export async function bodyOf(request: Request, most?: number): Promise<Uint8Array> {
+  const [arriving, unpacked] = [most ?? LARGEST_BODY, most ?? LARGEST_UNPACKED];
+  if (Number(request.headers.get("content-length") ?? 0) > arriving) throw new Trouble("too-large", TOO_LARGE);
   const parts: Uint8Array[] = [];
   let size = 0;
   // not every request says how large it is, and one may lie
   for await (const part of (request.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
-    if ((size += part.length) > LARGEST_BODY) throw new Trouble("too-large", TOO_LARGE);
+    if ((size += part.length) > arriving) throw new Trouble("too-large", TOO_LARGE);
     parts.push(part);
   }
   const body = Buffer.concat(parts);
   if (request.headers.get(PACKED) !== "gzip") return body;
-  return unpack(body, { maxOutputLength: LARGEST_UNPACKED }).catch((err: NodeJS.ErrnoException) => {
+  return unpack(body, { maxOutputLength: unpacked }).catch((err: NodeJS.ErrnoException) => {
     throw err.code === "ERR_BUFFER_TOO_LARGE" ? new Trouble("too-large", TOO_LARGE) : new Refused("This didn't arrive in one piece. Try again.");
   });
 }
 
 const [COMMA, SQUARE, CURLY] = [",", "[", "{"].map((c) => c.charCodeAt(0));
 
-export async function jsonOf<T>(request: Request, shape: z.ZodType<T>): Promise<T> {
-  const body = await bodyOf(request);
+export async function jsonOf<T>(request: Request, shape: z.ZodType<T>, most?: number): Promise<T> {
+  const body = await bodyOf(request, most);
   let pieces = 0;
   for (const byte of body) if ((byte === COMMA || byte === SQUARE || byte === CURLY) && ++pieces > MOST_PIECES) throw new Trouble("too-large", TOO_LARGE);
   let value: unknown;
@@ -193,21 +211,30 @@ export const paramsOf = (request: Request) => new URL(request.url).searchParams;
 async function bitByBit(request: Request, make: () => AsyncIterable<Uint8Array>, type: string): Promise<Response> {
   const each = make()[Symbol.asyncIterator]();
   let first: IteratorResult<Uint8Array> | null = await each.next();
+  let sent = () => {};
+  const all = new Promise<void>((resolve) => (sent = resolve));
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const { done, value } = first ?? (await each.next());
         first = null;
-        if (done) controller.close();
-        else controller.enqueue(value);
+        if (!done) return controller.enqueue(value);
+        controller.close();
+        sent();
       } catch (err) {
+        sent();
         note(request, err);
         controller.error(new Error("The answer broke off."));
       }
     },
-    cancel: async () => void (await each.return?.()),
+    cancel: async () => {
+      sent();
+      await each.return?.();
+    },
   });
-  return new Response(body, { headers: { ...AS_IT_COMES, "content-type": type } });
+  const response = new Response(body, { headers: { ...AS_IT_COMES, "content-type": type } });
+  underway.set(response, all);
+  return response;
 }
 
 export const bytesOf = (request: Request, make: () => AsyncIterable<Uint8Array>) => bitByBit(request, make, "application/octet-stream");

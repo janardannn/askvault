@@ -159,8 +159,10 @@ function valueFrom(text: string, start: number): [string, number] {
   return refuse("characters");
 }
 
+export const TURSO = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.turso\.io$/;
+
 function checkTurso({ host, port, name, password }: Parts) {
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.turso\.io$/.test(host) || !/^(443)?$/.test(port) || !/^\/?$/.test(name)) refuse("turso");
+  if (!TURSO.test(host) || !/^(443)?$/.test(port) || !/^\/?$/.test(name)) refuse("turso");
   if (!/^[\w.~+/=-]+$/.test(password)) refuse("token");
 }
 

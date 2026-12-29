@@ -29,7 +29,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
     <>
       <h3>Passphrase</h3>
       <p className="set-lead">
-        It locks your memory and the saved copy of your notes, here in the browser. The server and your database only ever get what is locked, so nobody can read or recover it without your passphrase.
+        It locks your memory and the saved copy of your notes, here in the browser. They are only saved locked, so nobody can read or recover them there without your passphrase. What a question needs of them goes along with it to the model.
       </p>
       {problem && (
         <p className="set-warning" role="alert">
@@ -53,7 +53,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
               Lock now
             </button>
           </Row>
-          <Row title="Change the passphrase" hint="What is saved stays, and the old one stops working.">
+          <Row title="Change the passphrase" hint="What is saved stays. An older copy of your database still opens with the old one, so if somebody else knows that, start over below.">
             <button type="button" className="ghost-sm" aria-expanded={changing} onClick={() => setChanging(!changing)}>
               {changing ? "Close" : "Change"}
             </button>
