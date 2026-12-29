@@ -1,0 +1,100 @@
+// The accounts database, one for the whole site: who may sign in, and each person's sealed key and database address.
+// User, Session, Account and Verification have the fields that Better Auth asks for.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../lib/server/generated/accounts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  // the employer or school that owns the Google account
+  hd            String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  keeper        Keeper?
+  attempts      Attempt[]
+
+  @@index([createdAt])
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  // always empty, askvault doesn't keep them
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // always empty, askvault doesn't keep Google's tokens
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+// What the site keeps for a person. The bytes are sealed with MASTER_SECRET.
+model Keeper {
+  userId   String    @id
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dataKey  Bytes
+  key      Bytes?
+  database Bytes?
+  // the last day, without a time
+  activeOn DateTime? @db.Date
+
+  @@index([activeOn])
+}
+
+// Tries of a database address or a key, to limit them. Older than an hour, they are deleted.
+model Attempt {
+  id     String   @id @default(uuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  what   String
+  at     DateTime @default(now())
+
+  @@index([userId, what, at])
+}

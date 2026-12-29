@@ -333,7 +333,7 @@ export function Shell(props: ShellProps) {
     { label: "Clear filters", icon: "filter", hint: "Search the whole vault", run: () => setFilters(() => ({})) },
     { label: "Check for changed notes", icon: "retry", run: sync },
     ...(wide && !wideReport ? [{ label: layout.sidebarOpen ? "Hide sidebar" : "Show sidebar", icon: "sidebar", run: () => changeLayout({ sidebarOpen: !layout.sidebarOpen }) } as Command] : []),
-    { label: "Open memory", icon: "memory", hint: "What askvault remembers about you, as a graph", run: () => actions.openMemory() },
+    { label: "Open memory", icon: "memory", hint: "What askvault has learned so far, as a graph", run: () => actions.openMemory() },
     { label: "Show sources", icon: "stack", hint: "Notes behind the answer", run: showSources },
     { label: "Export or import chats and reports", icon: "download", run: () => setSettings("storage") },
     { label: "About askvault", icon: "info", run: actions.openAbout },

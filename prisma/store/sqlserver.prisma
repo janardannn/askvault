@@ -1,0 +1,23 @@
+// The one table that askvault adds to a person's own database. The same for each kind of database.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../lib/server/generated/sqlserver"
+}
+
+datasource db {
+  provider = "sqlserver"
+}
+
+model Item {
+  kind    String @db.NVarChar(60)
+  id      String @db.NVarChar(120)
+  version Int
+  at      BigInt
+  token   String @db.NVarChar(40)
+  gone    Boolean
+  body    Bytes? @db.VarBinary(Max)
+
+  @@id([kind, id])
+  @@map("askvault_store")
+}
