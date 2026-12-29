@@ -10,11 +10,12 @@ import { linkedPaths, onlyLinked } from "./attach/links";
 import { attachedIn, isOnlyLinked, mayUseWeb } from "./attach/send";
 import { ATTACHED, type Linked, type Outgoing, type QuestionMeta } from "./attach/types";
 import { AUTO_FREE, labelFor, markRefused, resolveModel } from "./catalog";
-import { filtersOf, getChat, lastQuestion, saveTurn, setThorough, type MetaEvt } from "./chats";
+import { filtersOf, getChat, getPicture, lastQuestion, saveTurn, setThorough, type MetaEvt } from "./chats";
 import type { EffortChoice } from "./effort";
 import type { Filters, MessageMeta } from "./engine/protocol";
 import { explainError, isPrivacyRefusal, rawError, settingsFor } from "./errors";
 import { repairHistory } from "./history";
+import { withNotes, type Sources } from "./keep";
 import { excludedAnywhere, excludedIn, getSettings } from "./settings";
 import { keepReports, reportsIn, thoroughIn, thoroughTurn, withThorough, type Thorough } from "./thorough";
 import { EMPTY } from "./memory/graph";
@@ -139,6 +140,10 @@ export function useChatSession(opts: SessionOptions) {
   const linkedNow = () => soundPieces(attachedIn(asked.current));
   const webNow = () => mayUseWeb(asked.current);
   const causeRef = useRef<unknown>(null);
+  const sources = useMemo<Sources>(
+    () => ({ engine: workspace.engine, files: workspace.files, picture: (picture) => getPicture(id, picture), leftOut: () => excludedIn(getSettings(), workspace.vaultId) }),
+    [id, workspace],
+  );
   const [tryNumber, setTryNumber] = useState<number | null>(null); // from the second on, while it runs
   const transport = useMemo(
     () =>
@@ -168,6 +173,7 @@ export function useChatSession(opts: SessionOptions) {
           return aboutChat({ findReport: (id) => reports.get(id), model: sentTo.current, chosenBy: chosenBy(pref, own), effort: { asked: sentWith.current, own: effort !== null }, settings: getSettings(), vaultId: workspace.vaultId, status, messages, web: webNow() });
         },
         vaultId: workspace.vaultId,
+        sources,
         getReport: (id) => workspace.analysis.get(id),
         getLeftOut: () => excludedIn(getSettings(), workspace.vaultId),
         getLeftOutAnywhere: () => excludedAnywhere(getSettings()),
@@ -182,7 +188,7 @@ export function useChatSession(opts: SessionOptions) {
           return err instanceof Error ? err.message : String(err);
         },
       }),
-    [id, workspace, setEvents],
+    [id, workspace, sources, setEvents],
   );
 
   /** Shows the readings that were started in another tab or on another device since. */
@@ -194,10 +200,17 @@ export function useChatSession(opts: SessionOptions) {
     if (opts.stored) takeReports(opts.stored);
   }, [opts.stored, takeReports]);
 
+  /** Why this chat can't be saved at all. What only takes longer is with the desk, which tries again. */
+  const [notSaved, setNotSaved] = useState<string | null>(null);
   const persist = useCallback(
     async (messages: UIMessage[], { late }: { late: boolean }) => {
       const { model: used, vaultLabel, own, effort, remembers, onSaved } = live.current;
-      takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, held, late }));
+      try {
+        takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, held, late }));
+        setNotSaved(null);
+      } catch (err) {
+        setNotSaved(err instanceof Error ? err.message : String(err));
+      }
       onSaved(id);
     },
     [id, held, takeReports],
@@ -242,6 +255,19 @@ export function useChatSession(opts: SessionOptions) {
   messagesRef.current = messages;
   for (const { id } of messages) held.add(id);
   setMessagesRef.current = setMessages as never;
+
+  // a saved chat only names its notes, so their text is put back, one message at a time. What is said from now on has it
+  useEffect(() => {
+    let isOver = false;
+    void (async () => {
+      for (const message of messagesRef.current) {
+        const [whole] = await withNotes([message], sources);
+        if (isOver) return;
+        if (whole !== message) setMessagesRef.current((all) => all.map((m) => (m === message ? whole : m)));
+      }
+    })();
+    return () => void (isOver = true);
+  }, [sources]);
 
   // save the question as soon as it is sent, so closing the tab can't lose it
   useEffect(() => {
@@ -350,5 +376,5 @@ export function useChatSession(opts: SessionOptions) {
     [id, takeReports],
   );
 
-  return { messages: messages as UIMessage[], events, model, busy, tryNumber, send, askThorough, change, isStarted, retry, stop };
+  return { messages: messages as UIMessage[], events, model, busy, tryNumber, notSaved, send, askThorough, change, isStarted, retry, stop };
 }

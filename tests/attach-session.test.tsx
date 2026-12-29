@@ -6,9 +6,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ATTACHED, type AttachedGroup, type AttachedNote, type Outgoing } from "@/lib/attach/types";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { getChat, type MetaEvt } from "@/lib/chats";
+import { desk } from "@/lib/desk";
+import { withoutNotes } from "@/lib/keep";
 import type { Filters } from "@/lib/engine/protocol";
 import { useChatSession } from "@/lib/use-chat-session";
-import { startDesk } from "./fake-server";
+import { allSaved, serverInUse, startDesk } from "./fake-server";
+import { FAKE_NOTES } from "./fake-notes";
 import { createFakeWorkspace } from "./fake-workspace";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";
 import { eventually, toolCall } from "./ui-app";
@@ -71,7 +74,8 @@ test("a question keeps everything it was sent with, text first", async () => {
   expect(question.metadata).toEqual({ createdAt: expect.any(String), filters: { folder: "Projects" }, only: true, format: "short", vaultId: "fake" });
   expect(said(bodies.at(-1))).toMatch(/We picked SQLite.*Which database.*Use only what.*at most three sentences/);
   const stored = await eventually(async () => ((await getChat("c1"))?.messages.length === 2 ? getChat("c1") : null));
-  expect(stored.messages[0].parts).toEqual(question.parts);
+  expect(stored.messages[0].parts).toEqual(withoutNotes([question]).messages[0].parts);
+  expect(JSON.stringify(stored)).not.toContain("We picked SQLite");
   expect(stored.title).toBe("Which database in [[Harbour app]]?");
 
   await ask({ text: "Thanks" }, 4);
@@ -166,4 +170,64 @@ test("a question that is no longer there is asked as a new one", async () => {
   // an answer can't be replaced by a question
   await ask({ text: "three", replaces: session.messages[1].id }, 6);
   expect(texts()).toEqual(["one", "ok", "two", "ok", "three", "ok"]);
+});
+
+// ---- a chat that was saved and opened again --------------------------------------
+
+const note = FAKE_NOTES[HARBOUR].text;
+const line = note.split("\n").findIndex((l) => l.includes("We picked SQLite")) + 1;
+const picked: AttachedNote = { kind: "note", title: "Harbour app", tokens: 9, path: HARBOUR, startLine: line, endLine: line, text: "We picked SQLite on the device" };
+const before = (): UIMessage[] => [
+  { id: "q", role: "user", metadata: { vaultId: "fake" }, parts: [{ type: "text", text: "Why SQLite?" }, { type: ATTACHED, data: picked }] } as any,
+  {
+    id: "a", role: "assistant", metadata: { vaultId: "fake", model: "maker/one" },
+    parts: [{ type: "tool-read_note", toolCallId: "r", state: "output-available", input: { path: HARBOUR }, output: { path: HARBOUR, content: note, page: 1, pages: 1, modifiedAt: "x" } }, { type: "text", text: "No signal at sea." }],
+  } as any,
+];
+
+test("an opened chat gets the text of its notes back, sends it, and is saved without it", async () => {
+  const bodies = stubOpenRouter(MODELS, () => sse("Because of the poor signal."));
+  await open(withoutNotes(before()).messages);
+  expect(JSON.stringify(session.messages)).not.toContain("We picked SQLite");
+  await until(() => JSON.stringify(session.messages) === JSON.stringify(before()));
+  await ask({ text: "And why not a server?" }, 4);
+  expect(JSON.stringify(bodies.at(-1))).toContain("A server first would have cost us");
+  await allSaved();
+  expect(serverInUse().data("chat", "c1").messages).toHaveLength(4);
+  expect(serverInUse().everything()).not.toMatch(/We picked SQLite|cost us the whole autumn/);
+});
+
+test("a question that is asked before the text is back has it all the same, and the answer being written stays", async () => {
+  const bodies = stubOpenRouter(MODELS, () => sse("Because of the poor signal."));
+  const { workspace } = await open(withoutNotes(before()).messages);
+  const recall = vi.spyOn(workspace.engine, "recall");
+  await ask({ text: "And why not a server?" }, 4);
+  expect(recall).toHaveBeenCalled();
+  expect(JSON.stringify(bodies.at(-1))).toContain("A server first would have cost us");
+  expect(texts()).toEqual(["Why SQLite?", "No signal at sea.", "And why not a server?", "Because of the poor signal."]);
+});
+
+test("a chat whose notes have changed goes on, without the old text", async () => {
+  const bodies = stubOpenRouter(MODELS, () => sse("I'd have to read it again."));
+  await open(withoutNotes([before()[0], { ...before()[1], parts: [{ ...(before()[1].parts[0] as any), output: { path: HARBOUR, content: "An older text.", page: 1, pages: 1 } }, before()[1].parts[1]] } as any]).messages);
+  await until(() => JSON.stringify(session.messages[0]).includes("We picked SQLite"));
+  await ask({ text: "Sure?" }, 4);
+  expect(JSON.stringify(bodies.at(-1))).toContain("askvault doesn't save the text of notes");
+  expect(JSON.stringify(bodies.at(-1))).not.toContain('\\"was\\"');
+});
+
+test("a chat that can't be saved any more says so", async () => {
+  stubOpenRouter(MODELS, () => sse("ok"));
+  await open();
+  await ask({ text: "One" }, 2);
+  await allSaved();
+  expect(session.notSaved).toBeNull();
+  const server = serverInUse();
+  server.put("chat", "c1", {});
+  server.damaged.add("chat/c1");
+  await desk().refresh();
+  await ask({ text: "Two" }, 4);
+  await until(() => session.notSaved);
+  expect(session.notSaved).toContain("damaged");
+  expect(texts()).toEqual(["One", "ok", "Two", "ok"]);
 });

@@ -7,7 +7,7 @@ export type Link =
   /** A note, one heading of it ("Project > Decisions" or just "Decisions"), or one block ("^id" without the "^"). `more` adds the notes and pictures it links to or embeds. */
   | { kind: "note"; path: string; heading?: string; block?: string; more?: boolean }
   /** Text selected in a note. Lines are 1-based and inclusive. */
-  | { kind: "lines"; path: string; startLine: number; endLine: number; text: string; elsewhere?: true }
+  | { kind: "lines"; path: string; startLine: number; endLine: number; text: string; elsewhere?: true; was?: string }
   | { kind: "folder"; folder: string }
   /** Without "#". */
   | { kind: "tag"; tag: string }
@@ -60,7 +60,11 @@ export interface AttachedNote extends Piece {
   more?: boolean;
   /** Selected in another vault than the one that was open. */
   elsewhere?: true;
+  was?: Was;
 }
+
+/** Stands for what lib/keep.ts took out: a fingerprint of the text, or of the picture. Missing when it is here. */
+type Was = string;
 
 /** A folder, a tag or a period. Tells the model where to look, and holds no text. */
 export interface AttachedGroup extends Piece {
@@ -87,18 +91,22 @@ export interface AttachedDocument extends Piece {
   text: string;
   pages?: number;
   via?: string;
+  was?: Was;
 }
 
 export interface AttachedPicture extends Piece {
   kind: "picture";
   path?: string;
-  /** Always "data:image/jpeg;base64,…" when made here. */
-  url: string;
+  /** Always "data:image/jpeg;base64,…" when made here. Missing in a saved chat, and when it can't be put back. */
+  url?: string;
   width: number;
   height: number;
   /** For a page of a scanned PDF. */
   page?: number;
   via?: string;
+  /** For a file in the vault: the fingerprint of the file itself. */
+  source?: string;
+  was?: Was;
 }
 
 export type Attached = AttachedNote | AttachedGroup | AttachedRecord | AttachedDocument | AttachedPicture;

@@ -170,6 +170,12 @@ function Picture({ piece }: { piece: AttachedPicture }) {
   const [open, setOpen] = useState(false);
   const { title, page, url, width, height, cut } = piece;
   const name = page && !/\bpage \d/i.test(title) ? `${title}, page ${page}` : title;
+  if (!url)
+    return (
+      <span className="piece" title="This picture has changed, or can’t be opened here">
+        <Inside piece={piece} icon="picture" />
+      </span>
+    );
   return (
     <>
       <button type="button" className="piece-picture" aria-label={`Open ${name}`} title={name} onClick={() => setOpen(true)}>

@@ -111,6 +111,8 @@ function look(message: UIMessage): Seen {
         each(part.output, (h) => {
           path(h.path);
           name(h.heading);
+          // a saved chat has no headings, and only the last one of them is in the text
+          if (!h.heading && h.startLine > 1) seen.cut = true;
           add(h.path, "sections", h.startLine, h.endLine, h.text);
         });
         break;

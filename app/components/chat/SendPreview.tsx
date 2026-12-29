@@ -183,7 +183,7 @@ function Piece({ piece, stays }: { piece: Attached; stays: boolean }) {
           {via && ` Came with ${fileName(via)}, which links to it.`}
         </p>
         {/* any other address could load something from the internet */}
-        {piece.kind === "picture" && piece.url.startsWith("data:image/") && <img src={piece.url} alt={title} />}
+        {piece.kind === "picture" && piece.url?.startsWith("data:image/") && <img src={piece.url} alt={title} />}
         {"text" in piece && (
           <>
             <button type="button" className="text-btn" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the text of ${title}`} onClick={() => setOpen((o) => !o)}>

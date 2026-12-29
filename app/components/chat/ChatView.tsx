@@ -305,6 +305,11 @@ export function ChatView(props: ChatViewProps) {
       </div>
       <div className="dock column">
         {props.notice}
+        {session.notSaved && (
+          <p className="notice notice-bad" role="alert">
+            This chat can’t be saved any more, so copy what you want to keep. {session.notSaved}
+          </p>
+        )}
         <ModelNotice pref={props.pref} onChange={props.onPref} />
         <Composer
           mode={props.mode}

@@ -10,6 +10,7 @@ import { inputShare } from "./send-cost";
 import { getContextLength } from "./context";
 import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
+import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
 import { asBackground, recall } from "./memory/recall";
 import { reportsIn, withReports } from "./thorough";
@@ -19,6 +20,8 @@ export interface VaultTransportOptions extends VaultAgentOptions {
   vaultId: string;
   /** Folders left out of any vault, for messages that aren't about this one. */
   getLeftOutAnywhere: () => string[];
+  /** Where the text of notes comes from that a saved chat only names. */
+  sources?: Sources;
   /** A report that answers a question in this chat. */
   getReport?: (id: string) => Promise<Report | null>;
   /** Ids in the memory that are close to a question in meaning. */
@@ -50,10 +53,11 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
   const agent = createVaultAgent({ ...opts, onSpent: (spent) => onSpent?.(spent) });
 
   return {
-    async sendMessages({ messages, abortSignal, ...rest }) {
+    async sendMessages({ messages: shown, abortSignal, ...rest }) {
       await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
+      const messages = withoutMarks(opts.sources ? await withNotes(shown, opts.sources) : shown);
       await remember(messages);
       const ids = recalled.get(messages.at(-1)?.id ?? "")?.ids;
       const about = { model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined, ...(ids?.length && { recalled: ids }) };
