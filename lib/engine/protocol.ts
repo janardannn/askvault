@@ -140,6 +140,20 @@ export interface Engine {
    */
   estimateEmbedding(model: string): Promise<{ sections: number; tokens: number; ready: boolean }>;
   close(): Promise<void>;
+  /** The text at each of these places when it is still the same, and null when it isn't, or can't be read. One result for each place. */
+  recall(places: NotePlace[]): Promise<(string | null)[]>;
+}
+
+/** Where a text was in a note, and its fingerprint. Without lines it is a page, or everything up to its end. */
+export interface NotePlace {
+  path: string;
+  /** 1-based and inclusive. The text can also be a part of these lines. */
+  startLine?: number;
+  endLine?: number;
+  heading?: string;
+  page?: number;
+  /** From lib/fingerprint.ts. */
+  was: string;
 }
 
 /** Stored on every chat message. */

@@ -2,6 +2,7 @@
 
 import type { Analysis, NextRun, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
 import type { Engine, EngineConfig, Filters, IndexStatus, NoteMeta, RelatedNote, SectionHit } from "@/lib/engine/protocol";
+import { recalled } from "@/lib/engine/recall";
 import type { VaultFile, VaultFiles } from "@/lib/vault-files";
 import type { Workspace } from "@/lib/workspace";
 import { FAKE_NOTES, type FakeNote } from "./fake-notes";
@@ -214,6 +215,10 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     },
     async close() {
       log("close");
+    },
+    async recall(places) {
+      log("recall", places);
+      return places.map((p) => (visible().includes(p.path) ? recalled(notes[p.path].text, p) : null));
     },
   };
   return { engine, calls, setStatus: set, named: (name: string) => calls.filter((c) => c.name === name), get config() { return config; } };

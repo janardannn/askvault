@@ -8,9 +8,10 @@ import { embedBatch, embedMissing } from "./embed";
 import { EngineError, LOST_ACCESS, readingTrouble, trouble, type Trouble } from "./errors";
 import { removeNotes, syncIndex } from "./indexer";
 import { readHeading } from "./parse";
-import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, RelatedNote, RelevantNote, SectionHit } from "./protocol";
+import type { EngineConfig, ExactResult, Facets, Filters, IndexStatus, ListQuery, NoteList, NotePage, NotePlace, RelatedNote, RelevantNote, SectionHit } from "./protocol";
 import { inOrder, RERANKED, Reranker, rerankTexts } from "./rerank";
 import { count, getMeta, isDamaged, prepareDb, rows, type Db } from "./schema";
+import { recalled } from "./recall";
 import { findRelevant } from "./relevant";
 import { facets, findExact, keywordSearch, listNotes, mergeHits, relatedNotes, resolveNote, similarByWords, toPages } from "./search";
 import { countEmbedded, countSections, dropUnused, estimateMissing, keepModels, lastModel, VectorTable } from "./vectors";
@@ -368,5 +369,27 @@ export class EngineCore {
     this.closed = true;
     this.embedding?.stop.abort();
     this.reranker?.stop();
+  }
+
+  /** From the files, since the index can be behind them. */
+  async recall(places: NotePlace[]): Promise<(string | null)[]> {
+    const notes = new Map<string, Promise<string | null>>();
+    const read = async (path: string) => {
+      try {
+        // the index also knows notes by a part of their path, but that would be another place
+        return this.checkPath(path) === path ? await (await openNote(this.root, path)).text() : null;
+      } catch {
+        return null;
+      }
+    };
+    return Promise.all(
+      places.map(async (place) => {
+        const { path } = place;
+        if (!notes.has(path)) notes.set(path, read(path));
+        const text = await notes.get(path)!;
+        // its folder can have been left out while it was read
+        return text === null || isLeftOut(path, this.config.excluded) ? null : recalled(text, place);
+      }),
+    );
   }
 }

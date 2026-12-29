@@ -203,4 +203,5 @@ export class EngineHost implements Hosted {
   related: Hosted["related"] = (...args) => this.ask((core) => core.related(...args));
   facets: Hosted["facets"] = () => this.ask((core) => core.facets());
   estimateEmbedding: Hosted["estimateEmbedding"] = (...args) => this.ask((core) => core.estimateEmbedding(...args));
+  recall: Hosted["recall"] = (...args) => this.ask((core) => core.recall(...args));
 }

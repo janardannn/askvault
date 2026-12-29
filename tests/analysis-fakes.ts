@@ -7,6 +7,7 @@ import { priceOf, tokensOf } from "@/lib/analysis/plan";
 import type { Analysis, NextStep, Report, Scope } from "@/lib/analysis/types";
 import { refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import type { Engine, Filters, IndexStatus, NoteMeta } from "@/lib/engine/protocol";
+import { recalled } from "@/lib/engine/recall";
 import { getReport } from "@/lib/reports";
 import { isLeftOut } from "@/lib/vault-browser";
 import { desk } from "@/lib/desk";
@@ -112,6 +113,7 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     facets: async () => ({ folders: [], tags: [] }),
     estimateEmbedding: async () => ({ sections: 0, tokens: 0, ready: true }),
     close: async () => {},
+    recall: async (places) => places.map((p) => (notes.has(p.path) && !isLeftOut(p.path, fake.leftOut) ? recalled(notes.get(p.path)!.text, p) : null)),
   };
   return fake;
 }
