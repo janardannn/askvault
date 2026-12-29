@@ -14,8 +14,8 @@ import { putReport } from "@/lib/reports";
 import { getSettings, leaveOut, saveSettings } from "@/lib/settings";
 import { FakeRemote } from "./fake-remote";
 import { allSaved, serverInUse } from "./fake-server";
-import { stubBrowser, until } from "./helpers";
-import { $, $$, ask, closeApp, control, openApp, press, resetApp, toolCall, type } from "./ui-app";
+import { stubBrowser, stubOpenRouter, until } from "./helpers";
+import { $, $$, ask, closeApp, control, MODELS, openApp, press, resetApp, toolCall, type } from "./ui-app";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const says = (text: string) =>
@@ -58,16 +58,9 @@ const closeSettings = () => press(/Close/, $("[role=dialog]") ?? document);
 
 beforeEach(async () => {
   await resetApp();
-  bodies = [];
   answer = () => says("Fine.");
   learns = () => says(NOTHING);
-  const rest = globalThis.fetch;
-  vi.stubGlobal("fetch", async (url: any, init: any) => {
-    if (!String(url?.url ?? url).includes("/chat/completions")) return rest(url, init);
-    const body = JSON.parse(init.body);
-    bodies.push(body);
-    return isLearning(body) ? learns(body) : answer(body);
-  });
+  bodies = stubOpenRouter(MODELS, (body) => (isLearning(body) ? learns(body) : answer(body)));
 });
 afterEach(async () => {
   await closeApp();
@@ -202,6 +195,15 @@ test.each<[string, () => Promise<void>]>([
   await until(() => !$(".learn-notes"));
   await go();
   expect(learned()).toHaveLength(1);
+});
+
+test("with “Best free” the notes go to the free model, as chats do", async () => {
+  const go = await startReading();
+  await until(() => /goes to Super.*This model is free/.test($(".learn-notes p")!.textContent!));
+  await press("Learn from them");
+  await until(() => learned().length === 1);
+  expect(bodies.find(isLearning).model).toBe("nvidia/super:free");
+  await go();
 });
 
 // ---- what another device changed a moment ago

@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { downloadText } from "@/app/lib/download";
 import { count, finely, plural } from "@/app/lib/format";
+import { resolveModel } from "@/lib/catalog";
 import { hasNotes } from "@/lib/engine/none";
 import { asMarkdown } from "@/lib/memory/export";
 import { learnFromChats, meaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
+import { useCatalog } from "@/lib/use-catalog";
 import { useGraph, useMemory } from "@/lib/use-memory";
 import { useWorkspace } from "@/lib/use-workspace";
 import { LearnNotes } from "../memory/LearnNotes";
@@ -23,6 +25,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
   const { engine, vaultId } = useWorkspace();
   const { openMemory } = useActions();
   const graph = useGraph();
+  useCatalog(); // which free model is the best one is known once the list has loaded
   const [learning, setLearning] = useState(false);
   const nodes = Object.values(graph.nodes);
   const themes = nodes.filter((n) => n.kind === "theme").length;
@@ -56,7 +59,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
               </button>
             </Row>
           )}
-          {learning && <LearnNotes chatModel={chatPref} />}
+          {learning && <LearnNotes chatModel={resolveModel(chatPref)} />}
           <Row title="Keep a copy" hint="A readable file on this computer. It isn’t locked.">
             <button type="button" className="ghost-sm" disabled={!nodes.length} onClick={() => downloadText("askvault-memory.md", asMarkdown(graph), "text/markdown")}>
               <Icon name="download" size={14} />
