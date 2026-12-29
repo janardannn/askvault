@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { ago, count, finely, plural } from "@/app/lib/format";
-import { newNodeId, pathOf, type Learned } from "@/lib/memory/graph";
+import { newNodeId, pathOf, whyStays, type Learned } from "@/lib/memory/graph";
 import { matching } from "@/lib/memory/recall";
 import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
@@ -211,6 +211,12 @@ function Did({ did, onChoose }: { did: Learned["did"][number]; onChoose: ((id: s
 function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
   const { memory } = useMemory();
   const graph = useGraph();
+  const [stuck, setStuck] = useState<{ id: string; why: string } | null>(null);
+  const undo = (id: string) => {
+    const why = whyStays(graph, id);
+    memory!.takeBack(id);
+    setStuck(why ? { id, why: `${memory!.graph === graph ? "Nothing was undone." : "Not all of it was undone."} ${why}` } : null);
+  };
   return (
     <div className="memory-list">
       <p className="lib-meta">The last {plural(graph.learned.length, "change")}. Learning has cost {finely(graph.spent)} so far.</p>
@@ -221,11 +227,16 @@ function LearnedList({ onChoose }: { onChoose: (id: string) => void }) {
             <div className="learned-head">
               <span className="lib-title">{l.from.title || "Untitled"}</span>
               <span className="lib-meta">{ago(l.at)}</span>
-              <button type="button" className="ghost-sm" onClick={() => memory!.takeBack(l.id)}>
+              <button type="button" className="ghost-sm" onClick={() => undo(l.id)}>
                 <Icon name="retry" size={13} />
                 Undo
               </button>
             </div>
+            {stuck?.id === l.id && (
+              <p className="set-warning" role="status">
+                {stuck.why}
+              </p>
+            )}
             <ul>{l.did.slice(0, SHOWN).map((d) => <Did key={d.id} did={d} onChoose={graph.nodes[d.id] ? onChoose : null} />)}</ul>
             {l.did.length > SHOWN && (
               <details>
