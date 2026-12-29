@@ -121,7 +121,7 @@ test("signing out asks before anything unsaved is lost, and staying loses nothin
   const words = (await until(question)).textContent;
   expect(words).toContain("2 changes aren’t saved and will be lost if you go on.");
   expect(words).toContain("Made up: no-database.");
-  expect(document.activeElement?.textContent).toBe("Stay here");
+  await until(() => document.activeElement?.textContent === "Stay here");
   await press("Stay here");
   await until(() => !question());
   await pause();
