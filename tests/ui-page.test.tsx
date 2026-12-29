@@ -9,12 +9,13 @@ import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
 import { deskIfOpen } from "@/lib/desk";
 import { folderName } from "@/lib/folder";
 import { forgetFolders, keepFolder, lastFolder } from "@/lib/folder-store";
+import { ServerProblem } from "@/lib/remote";
 import { DEFAULT_SETTINGS, getSettings, leaveOut } from "@/lib/settings";
 import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
 import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, control, MODELS, press, resetApp } from "./ui-app";
+import { $, $$, control, MODELS, press, resetApp, type } from "./ui-app";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -63,6 +64,18 @@ afterEach(() => {
 function show() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(<Page />);
+}
+/** Answers for the account's own addresses, by method and path. Everything else as before. */
+function answers(given: Record<string, () => Response | Promise<Response>>) {
+  const rest = globalThis.fetch;
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string | Request, init: RequestInit = {}) => {
+    const what = `${init.method ?? "GET"} ${typeof url === "string" ? url : url.url}`;
+    if (!(what in given)) return rest(url, init);
+    asked.push(what);
+    return given[what]();
+  });
+  return asked;
 }
 async function openByHand() {
   show();
@@ -157,6 +170,43 @@ test("while the settings can't be loaded no folder is opened, and nothing looks 
   const configured = opened[0].engine.named("configure").map((c) => (c.args[0] as { excluded: string[] }).excluded.join());
   expect(configured.length).toBeGreaterThan(0);
   expect(new Set(configured)).toEqual(new Set(["Health"]));
+});
+
+test.each([
+  ["the same database with a new password", "db.example.test"],
+  ["another database", "new.example.test"],
+])("a saved database that stopped working locks nobody out: %s can be connected right there", async (_, host) => {
+  const server = serverInUse();
+  const { items } = server.remote;
+  server.remote.items = async () => {
+    throw new ServerProblem("database", "Your database didn't accept the user name or the password.", 503);
+  };
+  show();
+  expect((await until(() => $("[role=alert]"))).textContent).toContain("didn't accept");
+  expect(control(/^Sign out/)).toBeTruthy();
+  await press("Enter a database address");
+  expect(page()).toContain("With the same database, everything that is still in it is back.");
+  const asked = answers({
+    "POST /api/me/database/check": () => Response.json({ ok: true, kind: "postgresql", host, holds: "yours", statements: [], certified: true }),
+    "PUT /api/me/database": () => {
+      server.remote.items = items;
+      return Response.json({ ...server.me, database: { kind: "postgresql", host } });
+    },
+  });
+  type(await until(() => $(".secret-box textarea")), `postgresql://ada:made-up@${host}/main`);
+  await press("Check it");
+  await press("Connect");
+  await until(() => page().includes("Welcome back"));
+  expect(asked).toEqual(["POST /api/me/database/check", "PUT /api/me/database"]);
+});
+
+test("a problem that has nothing to do with the database doesn't ask for another one", async () => {
+  serverInUse().remote.items = async () => {
+    throw new ServerProblem("offline", "The askvault server can't be reached.");
+  };
+  show();
+  await until(() => $("[role=alert]"));
+  expect(control("Enter a database address")).toBeUndefined();
 });
 
 test("damaged settings open no folder either, and are left as they are", async () => {

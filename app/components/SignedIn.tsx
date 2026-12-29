@@ -19,6 +19,7 @@ import { closeWorkspace } from "@/lib/use-workspace";
 import type { KnownVault } from "@/lib/vaults";
 import type { Workspace } from "@/lib/workspace";
 import { ErrorPage } from "./ErrorPage";
+import { ConnectDatabase } from "./gate/ConnectDatabase";
 import { GateFrame, messageOf } from "./gate/GateFrame";
 import { LoadFailed } from "./gate/LoadFailed";
 import { OldData } from "./gate/OldData";
@@ -38,6 +39,7 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
   const place = me.database && `${me.database.kind} ${me.database.host}`;
   const [state, setState] = useState<"loading" | "loaded" | { failed: string; code: ServerProblem["code"] }>("loading");
   const [tries, setTries] = useState(0);
+  const [entering, setEntering] = useState(false); // the address of a database, after the saved one failed
   const open = useRef<Workspace | null>(null);
 
   /** Nothing is read or sent before the settings are here: they say which folders to leave out. */
@@ -99,6 +101,26 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
       <GateFrame>
         <LoadFailed what="Your chats and settings couldn’t be loaded, so no notes were opened." why={state.failed} onRetry={() => setTries((n) => n + 1)}>
           {state.code === "database" && <p className="fineprint">Free databases can be switched off after a while without use. The company that runs it shows whether it is on.</p>}
+          {(state.code === "database" || state.code === "no-database") && (
+            <>
+              <button type="button" className="ghost" aria-expanded={entering} onClick={() => setEntering(!entering)}>
+                {entering ? "Close" : "Enter a database address"}
+              </button>
+              {entering && (
+                <>
+                  <p className="lead">With the same database, everything that is still in it is back. With a new one you start fresh.</p>
+                  <ConnectDatabase
+                    me={me}
+                    onDone={(next) => {
+                      onMe(next);
+                      setEntering(false);
+                      setTries((n) => n + 1); // a new password alone doesn't change `place`
+                    }}
+                  />
+                </>
+              )}
+            </>
+          )}
           <button type="button" className="ghost" onClick={leave}>
             Sign out
           </button>
