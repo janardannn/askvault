@@ -157,7 +157,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
   const [openAt, setOpenAt] = useState<SettingsSection | null>(keyProblem ? "key" : null);
   const [choosing, setChoosing] = useState(false); // while other notes are open
   const [question, setQuestion] = useState<Question | null>(null);
-  const [step, setStep] = useState<string | null>("Looking for your notes");
+  const [step, setStep] = useState<string | null>(settingUp ? null : "Looking for your notes");
   const [error, setError] = useState<string | null>(null);
   const [known, setKnown] = useState(NONE);
   const [last, setLast] = useState<FileSystemDirectoryHandle | null>(null);
@@ -207,7 +207,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
 
   // a folder that may be read already opens by itself
   useEffect(() => {
-    if (settingUp) return setStep(null);
+    if (settingUp) return;
     let live = true;
     void (async () => {
       const vaults = await desk().list<KnownVault>("vault").catch(() => NONE);
@@ -296,35 +296,39 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
         )}
       </ErrorBoundary>
     );
+  if (settingUp)
+    return (
+      <GateFrame wide={!which} active={!!step && !which}>
+        {which}
+        {/* stays while it opens, so that nothing has to be chosen again when that fails */}
+        <div hidden={!!which}>
+          <SetUp
+            me={me}
+            onMe={onMe}
+            onSignOut={onSignOut}
+            keyProblem={keyProblem}
+            go={account.leaveFor}
+            folder={chosen?.found ?? null}
+            onFolder={async (source) => setChosen({ source, found: await lookInto(source) })}
+            onLeaveOut={(leftOut) => setChosen((now) => now && { ...now, found: { ...now.found, leftOut } })}
+            pref={pref}
+            onPref={saveModel}
+            busy={!!step}
+            error={error}
+            onDone={({ meaning, copy }) => {
+              saveSettings({ ready: true });
+              setOpenAt(meaning ? "search" : null);
+              void openWith({ folder: chosen?.source ?? null, ...(chosen && { leftOut: chosen.found.leftOut }) }, chosen?.found.name ?? "", (workspace) => copy && startCopy(workspace.vaultId));
+            }}
+          />
+          <OldData />
+        </div>
+      </GateFrame>
+    );
   if (step || which)
     return (
       <GateFrame active={!which}>
         {which ?? <Loading label={step!} />}
-      </GateFrame>
-    );
-  if (settingUp)
-    return (
-      <GateFrame wide>
-        <SetUp
-          me={me}
-          onMe={onMe}
-          onSignOut={onSignOut}
-          keyProblem={keyProblem}
-          go={account.leaveFor}
-          folder={chosen?.found ?? null}
-          onFolder={async (source) => setChosen({ source, found: await lookInto(source) })}
-          onLeaveOut={(leftOut) => setChosen((now) => now && { ...now, found: { ...now.found, leftOut } })}
-          pref={pref}
-          onPref={saveModel}
-          busy={false}
-          error={error}
-          onDone={({ meaning, copy }) => {
-            saveSettings({ ready: true });
-            if (meaning) setOpenAt("search");
-            void openWith({ folder: chosen?.source ?? null, ...(chosen && { leftOut: chosen.found.leftOut }) }, chosen?.found.name ?? "", (workspace) => copy && startCopy(workspace.vaultId));
-          }}
-        />
-        <OldData />
       </GateFrame>
     );
   return (

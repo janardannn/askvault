@@ -177,6 +177,68 @@ test("somebody new sets things up first, and the folders to leave out are known 
   expect(serverInUse().data("setting", "settings").ready).toBe(true);
 });
 
+/** Set-up with the folder chosen and all of it used, up to the passphrase. */
+async function setUpWithFolder() {
+  serverInUse().put("setting", "settings", DEFAULT_SETTINGS);
+  show();
+  await until(() => page().includes("Set up your askvault"));
+  await press(/^Choose (the|your|a) ?.*folder/);
+  await press("Use all of it");
+}
+
+test("when askvault can't be opened after setting up, the reason is said right there and nothing has to be done again", async () => {
+  vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  expect((await until(() => $(".setup-part.open [role=alert]"))).textContent).toContain("The search engine stopped working.");
+  expect($(".setup-part.open strong")!.textContent).toContain("How it should answer");
+  expect($$(".setup-title").map((t) => t.textContent)[3]).toContain("Skipped for now");
+  await press("Open askvault");
+  await until(() => $(".app .starter"));
+});
+
+test("a copy of the notes that was declined in set-up stays declined after a failed try", async () => {
+  vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
+  await setUpWithFolder();
+  (await until(() => control("Save a locked copy of my notes"))).click();
+  for (const field of await until(() => ($$(".setup-part.open textarea.secret").length === 2 ? $$(".setup-part.open textarea.secret") : null))) type(field, "four made up words");
+  await press("Set passphrase");
+  await press("Open askvault");
+  await until(() => $(".setup-part.open [role=alert]"));
+  await press("Open askvault");
+  await until(() => $(".app .starter"));
+  await allSaved();
+  expect(serverInUse().data("setting", "settings").copies ?? []).toEqual([]);
+}, 20_000);
+
+test("while askvault is opening after set-up, the button says so and can't be pressed again", async () => {
+  let ready = () => {};
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => (await new Promise<void>((done) => (ready = done)), openFake(opts).workspace));
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => $$(".setup-part.open button").some((b) => b.textContent === "Opening askvault" && (b as HTMLButtonElement).disabled));
+  await until(() => calls().length === 1);
+  ready();
+  await until(() => $(".app .starter"));
+});
+
+test("which vault it is can be asked in set-up without starting that over", async () => {
+  const vault = { id: "old", name: "Fjord notes", notes: 2, sample: [], openedAt: 1 };
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => {
+    await opts.askWhich!([vault]);
+    throw new Error("The search engine stopped working.");
+  });
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => page().includes("Is Fjord notes one of these?"));
+  expect(control("Open askvault")).toBeUndefined();
+  await press("No, it is another vault");
+  expect((await until(() => $(".setup-part.open [role=alert]"))).textContent).toContain("stopped working");
+});
+
 test("without notes the chats are there, and it always says that the model can't read any", async () => {
   show();
   await press(/^Go on without notes/);
