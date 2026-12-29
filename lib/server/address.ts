@@ -21,9 +21,9 @@ const SAY = {
   empty: "Paste the address of your database.",
   long: "This address is too long.",
   characters: "This address has characters in it that don't belong there.",
-  unknown: "This doesn't look like the address of a database. One starts with postgresql://, mysql://, sqlserver:// or libsql://.",
-  mongo: "MongoDB doesn't work with askvault. Use Postgres, MySQL, MariaDB or Turso.",
-  file: "A database in a file on your computer can't be reached. Turso keeps the same kind of database on the internet.",
+  unknown: "This doesn't look like the address of a database. One starts with postgresql:// or mysql://.",
+  mongo: "MongoDB doesn't work with askvault. Use Postgres, MySQL or MariaDB.",
+  file: "A database in a file on your computer can't be reached. Use one on the internet, such as Postgres at Neon.",
   plain: "askvault only connects with encryption. Take out the part that turns it off, such as sslmode=disable.",
   socket: "This address leads to a socket on one computer. askvault needs a host name that can be reached from the internet.",
   user: "The user name is missing in this address.",
@@ -96,6 +96,7 @@ function readParts(address: string): Parts {
   const [, scheme = "", rest = ""] = /^([a-z][a-z0-9+]*):(?:\/\/)?(.*)$/is.exec(address) ?? [];
   if (/^mongodb/i.test(scheme)) refuse("mongo");
   if (/^(file|sqlite)$/i.test(scheme)) refuse("file");
+  if (/^https$/i.test(scheme) && !/\.turso\.io\b/i.test(rest)) refuse("unknown"); // most likely the page about the database
   const kind: DatabaseKind | undefined = KINDS[scheme.toLowerCase()];
   if (!kind || !address.startsWith("://", scheme.length)) return refuse("unknown");
   if (kind === "sqlserver" && /^[^@]*;/.test(rest)) return fromPairs(rest.slice(0, rest.indexOf(";")), rest.slice(rest.indexOf(";") + 1));

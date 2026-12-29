@@ -88,7 +88,7 @@ test.each([
   [`Server=db.example.com\\SQLEXPRESS;Database=notes;User ID=me;Password=${SECRET}`, "port"],
   [`libsql://notes.evil.example.com?authToken=${SECRET}`, "Turso"],
   [`libsql://evil-turso.io?authToken=${SECRET}`, "Turso"],
-  [`https://turso.io.evil.example.com?authToken=${SECRET}`, "Turso"],
+  [`https://turso.io.evil.example.com?authToken=${SECRET}`, "address of a database"],
   ["libsql://notes-me.turso.io", "token"],
   [`libsql://notes-me.turso.io?authToken=a%0d%0aHost:%20evil`, "token"],
   [`libsql://notes-me.turso.io:8080?authToken=${SECRET}`, "Turso"],

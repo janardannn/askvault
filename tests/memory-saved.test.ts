@@ -92,6 +92,7 @@ test("a passphrase is set, forgotten by the tab, and opens again", async () => {
   const safe = new Safe(remote, "ada", ROUNDS);
   expect((await safe.look()).is).toBe("none");
   await expect(safe.create("short", false)).rejects.toThrow("at least 10");
+  for (const easy of ["1234567890", "29.12.2026 18", "aaaaaaaaaaaa", "abababababab"]) await expect(safe.create(easy, false)).rejects.toThrow("easy to guess");
   await safe.create("a fine passphrase", false);
   expect(safe.state.is).toBe("open");
   expect(remote.text).not.toContain("fine");

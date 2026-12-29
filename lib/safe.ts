@@ -1,7 +1,7 @@
 /** The passphrase in use: setting it up, opening and closing it, and what lies behind it. */
 
 import { dropChunks } from "./chunks";
-import { changePassphrase, isLockedKey, makeLock, openLock, SHORTEST_PASSPHRASE, type LockedKey } from "./lock";
+import { changePassphrase, isLockedKey, makeLock, openLock, tooWeak, type LockedKey } from "./lock";
 import { dropKept, keepOpen, keptKey } from "./lock-store";
 import { ChangedElsewhere, LockedItems } from "./locked-items";
 import { Memory } from "./memory/memory";
@@ -56,7 +56,8 @@ export class Safe {
   }
 
   async create(passphrase: string, keep: boolean): Promise<void> {
-    if (passphrase.length < SHORTEST_PASSPHRASE) throw new Error(`Use at least ${SHORTEST_PASSPHRASE} characters. A few words in a row are easy to remember.`);
+    const why = tooWeak(passphrase);
+    if (why) throw new Error(why);
     const { saved, key } = await makeLock(passphrase, this.rounds);
     try {
       await this.items.save(ID, JSON.stringify(saved));
@@ -80,7 +81,8 @@ export class Safe {
   }
 
   async change(now: string, next: string): Promise<void> {
-    if (next.length < SHORTEST_PASSPHRASE) throw new Error(`Use at least ${SHORTEST_PASSPHRASE} characters. A few words in a row are easy to remember.`);
+    const why = tooWeak(next);
+    if (why) throw new Error(why);
     await this.read();
     if (!this.saved) return this.set({ is: "none" });
     const saved = await changePassphrase(now, next, this.saved, this.rounds);

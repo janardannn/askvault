@@ -14,6 +14,13 @@ export interface LockedKey {
 }
 
 export const SHORTEST_PASSPHRASE = 10;
+/** Why a new passphrase can't be used, or null. Whoever has the database can try as many as they like. */
+export function tooWeak(passphrase: string): string | null {
+  if (passphrase.length < SHORTEST_PASSPHRASE) return `Use at least ${SHORTEST_PASSPHRASE} characters. A few words in a row are easy to remember.`;
+  if (/^[\d\s.,/-]+$/.test(passphrase)) return "Numbers alone are easy to guess. Use a few words in a row.";
+  if (new Set(passphrase.toLowerCase()).size < 5) return "This is easy to guess. Use a few words in a row.";
+  return null;
+}
 const ROUNDS = 600_000;
 
 export class WrongPassphrase extends Error {

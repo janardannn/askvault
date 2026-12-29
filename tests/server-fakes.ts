@@ -11,6 +11,7 @@ import type { Db } from "@/lib/server/client";
 import { newDataKey } from "@/lib/server/crypto";
 import type { ServerEnv } from "@/lib/server/env";
 import { PrismaClient } from "@/lib/server/generated/sqlite/client";
+import { OFFERS } from "@/lib/server/me";
 import { opener, storePool } from "@/lib/server/pool";
 import { Trouble, type Person, type Server } from "@/lib/server/request";
 import { storeOn, type Store } from "@/lib/server/store";
@@ -83,6 +84,7 @@ export function fakeServer(folder: string, people: Record<string, Partial<Person
   };
 }
 
+OFFERS.push("sqlite"); // the databases here are files, and only this kind can be one
 export const databaseAt = (name: string) => `libsql://${name}.turso.io?authToken=token-of-${name}`;
 
 /** A request as askvault's own page makes it. `json` and `body` as in `lib/remote.ts`. */

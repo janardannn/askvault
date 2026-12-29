@@ -10,8 +10,14 @@ import { json, lines, problemOf, note, type Asking, type Server } from "./reques
 import { statementsFor, type Store } from "./store";
 import { Refused, Trouble } from "./trouble";
 
-/** SQL Server joins them once its tests have passed on a real one. */
-export const OFFERS: DatabaseKind[] = ["postgresql", "mysql", "sqlite"];
+/** SQL Server and Turso join them once the tests of `npm run test:databases` have passed on a real one. */
+export const OFFERS: DatabaseKind[] = ["postgresql", "mysql"];
+const NOT_YET: Partial<Record<DatabaseKind, string>> = { sqlserver: "SQL Server", sqlite: "Turso" };
+
+/** Before the address is looked at more closely: what is wrong with it doesn't matter then. */
+function checkOffered(kind: DatabaseKind) {
+  if (!OFFERS.includes(kind)) throw new Refused(`askvault hasn't been tested with ${NOT_YET[kind]} yet. Use Postgres, MySQL or MariaDB.`);
+}
 
 /** Only counts for someone whose address Google vouches for. */
 export const isOwner = ({ person }: Asking, { owner }: ServerEnv) => !!owner && person.verified === true && person.email.toLowerCase() === owner;
@@ -64,8 +70,9 @@ const OWN_CERTIFICATE = /\.supabase\.(com|co)$/;
 
 /** Connects to an address that isn't saved yet. */
 async function find(text: string, { keeper }: Asking, { env, storeOf }: Server): Promise<Found> {
+  if (/^\s*libsql:|\.turso\.io\b/i.test(text)) checkOffered("sqlite");
   const { kind, host } = readAddress(text, { local: env.local });
-  if (!OFFERS.includes(kind)) throw new Refused("SQL Server hasn't been tested with askvault yet. Use Postgres, MySQL, MariaDB or Turso.");
+  checkOffered(kind);
   const attempt = async (certified: boolean): Promise<Found> => {
     const database = { address: text.trim(), kind, host, certified };
     const store = await storeOf({ ...keeper, database });
@@ -109,6 +116,9 @@ export async function chooseDatabase(request: Request, { address, erase, move }:
   }));
 }
 
+/** A request that knew only the old address can still be on its way when it changes over. */
+const LAST_ONES = 1_500;
+
 /** Copies, then changes over, and then fetches what another tab saved in the old one in between. */
 async function* moving(request: Request, from: Store, to: Store, changeOver: () => Promise<Me>): AsyncGenerator<string> {
   const steps: string[] = [];
@@ -124,6 +134,7 @@ async function* moving(request: Request, from: Store, to: Store, changeOver: () 
     await from.copyTo(to, onStep);
     if (stopped) return;
     me = await changeOver();
+    await new Promise((resolve) => setTimeout(resolve, LAST_ONES));
     await from.copyTo(to, () => {});
   })()
     .catch((err) => void (failed = err))

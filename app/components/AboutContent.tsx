@@ -211,7 +211,7 @@ export function AboutContent() {
           <div><span className="ag-k">AI</span><span className="ag-v">Vercel AI SDK v6, OpenRouter (BYOK)</span></div>
           <div><span className="ag-k">Vault</span><span className="ag-v">File System Access API (read-only)</span></div>
           <div><span className="ag-k">Search</span><span className="ag-v">SQLite in a web worker, only in memory</span></div>
-          <div><span className="ag-k">Storage</span><span className="ag-v">Your own Postgres, MySQL or Turso, through Prisma</span></div>
+          <div><span className="ag-k">Storage</span><span className="ag-v">Your own Postgres or MySQL, through Prisma</span></div>
           <div><span className="ag-k">Encryption</span><span className="ag-v">AES-256-GCM on the server, and once more in the browser for what your passphrase locks</span></div>
           <div><span className="ag-k">UI</span><span className="ag-v">Hand-rolled CSS, canvas constellation</span></div>
           <div><span className="ag-k">Hosting</span><span className="ag-v">Vercel</span></div>

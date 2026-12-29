@@ -65,7 +65,7 @@ database that belongs to you.
   chosen level gets its closest one. Settings, Advanced can also limit how long an answer
   may get. An answer that was cut off says so.
 - **Your own database.** Chats, reports, prompts, settings and what search by meaning needs
-  are saved in your Postgres, MySQL or Turso database. You can move to another one, and export
+  are saved in your Postgres or MySQL database. You can move to another one, and export
   or import chats and reports as a file.
 - **A memory you can look at.** With a passphrase, askvault learns from your chats what
   matters to you, and keeps it as a graph of themes with what belongs to them. You can
@@ -127,7 +127,7 @@ By default, requests that carry your notes only go to providers that promise not
 ## Use it
 
 1. Sign in with Google.
-2. Connect a database: Postgres (Neon and Supabase have free ones), MySQL or Turso.
+2. Connect a database: Postgres (Neon and Supabase have free ones) or MySQL.
 3. Connect OpenRouter, or paste a key.
 4. Choose your vault folder, the folders to leave out, and a passphrase if you want one.
 
