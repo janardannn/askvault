@@ -7,6 +7,7 @@ import Page from "@/app/page";
 import { go } from "@/lib/account";
 import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
 import { deskIfOpen } from "@/lib/desk";
+import { noNotes } from "@/lib/engine/none";
 import { folderName } from "@/lib/folder";
 import { forgetFolders, keepFolder, keptFolders } from "@/lib/folder-store";
 import { ServerProblem } from "@/lib/remote";
@@ -268,6 +269,20 @@ test("without notes the chats are there, and it always says that the model can't
   await until(() => $(".app"));
   expect(calls()[0].folder).toBeNull();
   expect((await until(() => $(".standing"))).textContent).toContain("The model can’t read your notes here");
+});
+
+test("the empty list of reports leads to Thorough, and without notes, which that needs, to opening them", async () => {
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => ({ ...openFake(opts).workspace, engine: noNotes }));
+  show();
+  await press(/^Go on without notes/);
+  await press(/^Reports/, await until(() => $(".sidebar")));
+  await until(() => $(".sidebar")!.textContent!.includes("No reports yet"));
+  expect(control("Ask in Thorough", $(".sidebar")!)).toBeUndefined();
+  await press("Open your notes", $(".sidebar")!);
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => opened.length === 2 && !$(".open-notes") && $(".app .starter"));
+  await press(/^Reports/, $(".sidebar")!);
+  await until(() => control("Ask in Thorough", $(".sidebar")!));
 });
 
 /** Opens other notes from where askvault says that there are none, and waits until they are there. */
