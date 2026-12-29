@@ -190,16 +190,41 @@ test("a folder that is left out shows nowhere, in any letter case, and can't be 
 test("the button opens the same list, and takes its sign back when nothing is chosen", async () => {
   await open();
   write("hello");
-  await press("Link", composer());
+  await press("Add", composer());
+  await press(/^A folder or a date/, composer());
   await until(() => $(".link-menu"));
   expect(box().value).toBe("hello @");
   key("Escape", {}, box());
   await until(() => box().value === "hello ");
-  await press("Link", composer());
+  await press("Add", composer());
+  await press(/^A folder or a date/, composer());
   await until(() => $(".link-menu"));
   await press(/^Today/, $(".link-menu")!);
   await until(() => chips()[0] === "today");
   expect(box().value).toBe("hello @today ");
+});
+
+test("a saved prompt can be added in front of what is there", async () => {
+  await open();
+  write("the harbour");
+  await press("Add", composer());
+  await press(/^A saved prompt/, composer());
+  await until(() => $(".link-menu"));
+  expect(box().value).toBe("/the harbour");
+  key("Escape", {}, box());
+  await until(() => box().value === "the harbour");
+});
+
+test("the button says where the model looks", async () => {
+  await open();
+  const scope = () => $(".scope-btn")!.textContent;
+  const all = /^Looks in: All (\d+) notes$/.exec(scope()!)![1];
+  await press(/^Looks in/, composer());
+  await press(/^Health/, composer());
+  await until(() => /^Looks in: \d+ notes?$/.test(scope()!));
+  expect(Number(/\d+/.exec(scope()!)![0])).toBeLessThan(Number(all));
+  await press("Look in all notes", composer());
+  await until(() => scope() === `Looks in: All ${all} notes`);
 });
 
 test("two notes with the same name are told apart in the text", async () => {

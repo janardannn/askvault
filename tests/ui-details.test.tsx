@@ -312,7 +312,7 @@ test("the same with /", async () => {
   expect($(".link-menu")).not.toBeNull();
 });
 
-test("the Link button after a question that started with a dismissed sign", async () => {
+test("the Add button after a question that started with a dismissed sign", async () => {
   await open();
   write("@harb");
   await until(() => $(".link-menu"));
@@ -322,7 +322,8 @@ test("the Link button after a question that started with a dismissed sign", asyn
   key("Enter", {}, box());
   await until(() => answers() === 1);
   await until(() => box().value === "");
-  await press("Link", composer());
+  await press("Add", composer());
+  await press(/^A folder or a date/, composer());
   await wait(200);
   expect($(".link-menu")).not.toBeNull();
 });

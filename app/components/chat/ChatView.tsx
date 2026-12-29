@@ -308,6 +308,7 @@ export function ChatView(props: ChatViewProps) {
           onSend={send}
           onStop={() => void session.stop()}
           calm={props.again}
+          asked={!empty}
           onThorough={(question) => askThorough({ ...question, filters })}
         />
       </div>

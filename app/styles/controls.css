@@ -43,7 +43,8 @@
   border-color: var(--border-strong);
 }
 .ghost-sm:disabled { color: var(--faint); opacity: 0.7; }
-.ghost.danger, .ghost-sm.danger, .icon-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.ghost.danger, .ghost-sm.danger, .topbar .icon-btn[aria-expanded="true"] { background: none; color: var(--text); }
+.icon-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 
 .icon-btn {
   display: inline-grid;
@@ -60,6 +61,7 @@
 }
 .icon-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
 .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { color: var(--accent-soft); background: var(--accent-quiet); }
+.topbar .icon-btn[aria-expanded="true"] { background: none; color: var(--text); }
 .icon-btn.danger { width: auto; padding: 0 10px; border-radius: 99px; font-size: 12px; }
 
 .text-btn {

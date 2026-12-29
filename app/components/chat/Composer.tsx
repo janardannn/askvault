@@ -23,13 +23,15 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { WEB_COMPANY, WEB_PRICE } from "@/lib/web-search";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/controls";
-import { AddFilesButton } from "./AddFilesButton";
+import { ripple } from "../ConstellationField";
+import { AddMenu, type TypedSign } from "./AddMenu";
 import { replaceText, select } from "./edit-box";
-import { FilterButton, FilterChips } from "./FilterBar";
+import { FilterChips } from "./FilterBar";
 import { FormatPicker } from "./FormatPicker";
 import { LinkMenu, useLinkMenu } from "./LinkMenu";
 import { LinkRow } from "./LinkRow";
 import { useNoteIndex } from "./NoteLinks";
+import { ScopeButton } from "./ScopeButton";
 import { SendSize } from "./SendPreview";
 import { TokenLayer } from "./TokenLayer";
 import { addLinks, linksNow, useQuestion, type Unsent } from "./use-question";
@@ -78,6 +80,7 @@ export function Composer({
   onThorough,
   onStop,
   calm = false,
+  asked = false,
 }: {
   mode: Mode;
   onMode: (m: Mode) => void;
@@ -111,6 +114,8 @@ export function Composer({
   onStop: () => void;
   /** Drawn anew without the person having asked for it, so the caret isn't taken from anywhere else. */
   calm?: boolean;
+  /** Something was asked in this chat already. */
+  asked?: boolean;
 }) {
   const { engine } = useWorkspace();
   const { facets } = useVault();
@@ -192,7 +197,7 @@ export function Composer({
   const blanks = useMemo(() => (prompt ? blanksIn(text) : []), [text, prompt]);
   const marks = useMemo(() => [...tokens, ...blanks.map((b) => ({ ...b, blank: true }))], [tokens, blanks]);
   const menu = useLinkMenu({ text, tokens, chatId, onChoose: choose });
-  const planted = useRef<number | null>(null); // the "@" that the button put there
+  const planted = useRef<number | null>(null); // where the sign is that the Add button typed
 
   function choose(sign: Sign, { does }: Choice) {
     const el = box.current!;
@@ -235,15 +240,18 @@ export function Composer({
     }
   }
 
-  /** For people who don't know the signs: types "@" for them, and takes it back when nothing is chosen. */
-  function openMenu() {
+  /** For people who don't type the signs: types one for them, and takes it back when nothing is chosen. */
+  function openMenu(sign: TypedSign) {
     const el = box.current!;
-    if (menu.menu) return dismiss();
+    if (sign === "/") {
+      planted.current = 0; // prompts only open at the start of the box
+      return replaceText(el, 0, 0, sign);
+    }
     const { selectionStart, selectionEnd, value } = el;
     const start = blanks.some((b) => b.start === selectionStart && b.end === selectionEnd) ? selectionStart : selectionEnd;
     const gap = /\S$/.test(value.slice(0, start)) ? " " : "";
     planted.current = start + gap.length;
-    replaceText(el, start, selectionEnd, `${gap}@`);
+    replaceText(el, start, selectionEnd, gap + sign);
   }
   const isPlanted = (sign: Sign | undefined) => !!sign && !sign.query && sign.start === planted.current;
   function dismiss() {
@@ -322,7 +330,10 @@ export function Composer({
     });
   }
 
+  /** The question is out: the box empties, and the background shows it. */
   function empty() {
+    const { left, top, width } = box.current!.getBoundingClientRect();
+    ripple(left + width / 2, top);
     clear();
     setProblem(null);
     setRefused([]);
@@ -381,7 +392,7 @@ export function Composer({
 
   return (
     <form
-      className={`composer ${thorough ? "thorough" : ""} ${dropping ? "dropping" : ""}`}
+      className={`composer ${thorough ? "thorough" : ""} ${busy || reading ? "working" : ""} ${dropping ? "dropping" : ""}`}
       aria-label={thorough ? "Message in Thorough" : "Message"}
       onSubmit={(e) => {
         e.preventDefault();
@@ -435,7 +446,7 @@ export function Composer({
           aria-autocomplete="list"
           aria-haspopup="listbox"
           aria-label={thorough ? "What do you want to find out?" : "Ask your notes"}
-          placeholder={thorough ? "What should every note be read for? [[ links a note" : "Ask your notes anything. [[ links a note, / opens prompts"}
+          placeholder={thorough ? "What should every note be read for? [[ links a note" : asked ? "Ask what comes next" : "Ask anything about your notes"}
           onChange={(e) => {
             const { value } = e.target;
             change((q) => ({ text: value, prompt: q.prompt && value !== "" }));
@@ -512,25 +523,12 @@ export function Composer({
             onMode(m);
           }}
           options={[
-            { id: "ask", label: "Ask", hint: "A quick answer from the best matching sections" },
-            { id: "thorough", label: "Thorough", hint: "Reads every chosen note in full and writes a report" },
+            { id: "ask", label: "Ask", icon: "chat", hint: "Answers from the parts of your notes that fit. Says so when a closer read would help" },
+            { id: "thorough", label: "Thorough", icon: "books", hint: "Reads every note you choose in full, and writes a report" },
           ]}
         />
-        <FilterButton filters={filters} onChange={onFilters} />
-        <button
-          type="button"
-          className="tool-btn"
-          title="Link a note, folder, date, chat, report or picture"
-          aria-haspopup="listbox"
-          aria-expanded={!!menu.menu}
-          disabled={reading}
-          onMouseDown={(e) => e.preventDefault()} // the caret stays where it is
-          onClick={openMenu}
-        >
-          <Icon name="at" size={15} />
-          <span>Link</span>
-        </button>
-        <AddFilesButton onFiles={addFiles} />
+        <AddMenu disabled={reading} onSign={(sign) => setTimeout(() => openMenu(sign))} onFiles={addFiles} />
+        <ScopeButton filters={filters} onlyLinked={keepsToLinks && !thorough} onChange={onFilters} />
         {!thorough && (
           <button
             type="button"

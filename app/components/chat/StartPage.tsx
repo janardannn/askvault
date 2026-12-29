@@ -8,11 +8,12 @@ import type { StoredChat } from "@/lib/chats";
 import { meaningIsOn, useSettings } from "@/lib/settings";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
+import { useSpotlight } from "@/lib/use-spotlight";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Gem } from "../Gem";
 import { ReportState } from "../thorough/ReportState";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 import { Empty, Loading } from "../ui/controls";
 
 const RECENT = 5;
@@ -31,6 +32,7 @@ export function StartPage({
   const { label, notes, facets, status } = useVault();
   const { openNote, openChat, openReport, draft, openSettings } = useActions();
   const thorough = mode === "thorough";
+  useSpotlight();
   const recent = [...(notes ?? [])].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, RECENT);
   const starters = thorough ? thoroughStarters(facets) : askStarters(facets, recent);
   const pick = (s: Starter) => (thorough ? draft(s.text, { mode: "thorough", filters: s.filters }) : onAsk(s.text));
@@ -40,11 +42,11 @@ export function StartPage({
       <header className="start-head">
         <Gem size={44} />
         <div>
-          <h2>{thorough ? "Read everything about one question" : `What do you want to find in ${label}?`}</h2>
+          <h2>{thorough ? "Read everything about one question" : "What’s on your mind?"}</h2>
           <p>
             {thorough
-              ? "Every note you choose is read in full. Each quote is checked against the note, and you get a report that says what was covered."
-              : "Ask in your own words. askvault looks through your notes, answers, and shows exactly where it found things."}
+              ? "Every note you choose is read in full, and every quote is checked against it. You get a report that says what it covered."
+              : `Ask about ${label} the way you’d ask a friend who has read it all. You’ll see exactly where every answer comes from.`}
           </p>
         </div>
       </header>
@@ -61,10 +63,11 @@ export function StartPage({
 
       {!!notes?.length && (
         <dl className="facts">
-          <Fact n={notes.length} label={notes.length === 1 ? "note" : "notes"} />
-          <Fact n={facets.folders.length} label={facets.folders.length === 1 ? "folder" : "folders"} />
-          <Fact n={facets.tags.length} label={facets.tags.length === 1 ? "tag" : "tags"} />
+          <Fact icon="note" n={notes.length} label={notes.length === 1 ? "note" : "notes"} />
+          <Fact icon="folder" n={facets.folders.length} label={facets.folders.length === 1 ? "folder" : "folders"} />
+          <Fact icon="tag" n={facets.tags.length} label={facets.tags.length === 1 ? "tag" : "tags"} />
           <div className="fact">
+            <Icon name="calendar" size={18} />
             <dt>last edit</dt>
             <dd>{recent[0] ? shortDate(recent[0].modifiedAt) : "none"}</dd>
           </div>
@@ -77,6 +80,7 @@ export function StartPage({
           <div className="starters">
             {starters.map((s) => (
               <button key={s.text} type="button" className="starter" onClick={() => pick(s)}>
+                <Icon name={s.icon} size={18} />
                 <span>{s.text}</span>
                 <small>{s.from}</small>
               </button>
@@ -142,9 +146,10 @@ export function StartPage({
   );
 }
 
-function Fact({ n, label }: { n: number; label: string }) {
+function Fact({ icon, n, label }: { icon: IconName; n: number; label: string }) {
   return (
     <div className="fact">
+      <Icon name={icon} size={18} />
       <dt>{label}</dt>
       <dd>{count(n)}</dd>
     </div>

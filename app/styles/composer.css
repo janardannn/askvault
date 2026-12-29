@@ -1,6 +1,6 @@
 /* how much fits follows the width of the box, which the panels next to it change */
 .composer { container: composer / inline-size; position: relative; border: 1px solid var(--border-strong); border-radius: 24px; background: color-mix(in srgb, var(--bg-2) 88%, transparent); backdrop-filter: blur(18px); box-shadow: var(--sheen), 0 18px 50px -24px #000; transition: border-color 0.25s, box-shadow 0.35s var(--ease-quint); }
-.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 62%, transparent); box-shadow: var(--sheen), 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent), 0 18px 60px -26px var(--accent); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 48%, transparent); box-shadow: var(--sheen), 0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent), 0 20px 50px -34px var(--accent); }
 /* while an answer is on its way, a light runs along the edge */
 .composer.working::after { content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; background: conic-gradient(from var(--turn), transparent 0 62%, var(--c-note) 76%, var(--c-chat) 86%, var(--c-memory) 94%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 3.2s linear infinite; pointer-events: none; }
 .composer.thorough { border-color: var(--accent-line); }
@@ -37,7 +37,7 @@
 
 .composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 6px 10px 10px 12px; }
 /* stays together when the bar needs two lines */
-.composer-end { display: flex; flex: 1 1 154px; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.composer-end { display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .composer-bar .tool-btn { padding-inline: 10px; white-space: nowrap; }
 .composer-bar .tool-btn.on { color: var(--text); border-color: var(--accent); background: var(--accent-quiet); }
 .composer-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--faint); font-size: 12px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
@@ -163,8 +163,8 @@ button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-
 .preview-piece pre { max-height: 260px; margin: 7px 0 0; padding: 10px 12px; overflow: auto; border-radius: 9px; background: var(--well); color: var(--muted); font-family: var(--font-mono-stack); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-size { flex-shrink: 0; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-@container composer (max-width: 730px) {
-  .tool-extra { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container composer (max-width: 860px) {
+  .composer-hint:not(.on) { display: none; }
 }
 @container composer (max-width: 600px) {
   .composer .popover-wrap { position: static; }
@@ -179,3 +179,11 @@ button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-
   .composer-hint.on { order: -1; flex-basis: 100%; text-align: left; }
   .link-menu .list-side { max-width: 40%; }
 }
+
+/* ---- adding, and where to look ---- */
+.add-menu { width: 330px; padding: 2px 8px 8px; }
+.picker-list .kind { gap: 12px; min-height: 40px; padding: 7px 10px; border-radius: 12px; }
+.picker-list small { margin-left: 3px; color: var(--faint); font-size: 12px; }
+.scope-btn.on > .icon:first-child { color: var(--accent-soft); }
+.scope-say { padding: 12px 8px 4px; color: var(--muted); font-size: 13px; }
+.scope-say .text-btn { margin-left: 5px; }

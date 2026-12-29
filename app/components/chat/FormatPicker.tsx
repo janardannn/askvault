@@ -15,11 +15,12 @@ export function FormatPicker({ value, onChange }: { value: AnswerFormat | undefi
       buttonClass={`tool-btn ${value ? "on" : ""}`}
       button={
         <>
+          <Icon name="layout" size={15} />
           <span>
-            <span className="tool-extra">Format: </span>
+            <span className="visually-hidden">Format: </span>
             {formatOf(value)?.label ?? "Auto"}
           </span>
-          <Icon name="down" size={13} />
+          <Icon name="down" size={11} />
         </>
       }
     >
