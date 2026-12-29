@@ -3,7 +3,8 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { createWorkspace, NO_VAULT } from "@/lib/create-workspace";
+import { createWorkspace, NO_VAULT, type WorkspaceOptions } from "@/lib/create-workspace";
+import { createEngine } from "@/lib/engine/client";
 import { hasNotes, noNotes } from "@/lib/engine/none";
 import type { FolderSource } from "@/lib/folder";
 import { fromInput } from "@/lib/folder";
@@ -108,8 +109,8 @@ const source = (path: string, way: Way): FolderSource =>
   way === "handles"
     ? { kind: "handle", handle: handleFor(path) }
     : fromInput(fileList(Object.fromEntries([...disk.get(path)!.files.keys()].map((p) => [p, "x"])), path.split("/").at(-1)).list);
-const open = async (path: string, way: Way = "handles", askWhich?: (maybe: KnownVault[]) => Promise<KnownVault | null>) =>
-  (await createWorkspace({ folder: source(path, way), known, saveVault: save, askWhich, getModel: () => "m" })).vaultId;
+const open = async (path: string, way: Way = "handles", askWhich?: (maybe: KnownVault[]) => Promise<KnownVault | null>, more: Partial<WorkspaceOptions> = {}) =>
+  (await createWorkspace({ folder: source(path, way), known, saveVault: save, askWhich, getModel: () => "m", ...more })).vaultId;
 const leftOut = (id: string) => [...excludedIn(getSettings(), id)].sort();
 const told = (id: string) => getSettings().carriedOver[id] ?? [];
 
@@ -177,6 +178,51 @@ test("a new vault doesn't get a folder that another one leaves out, if it has on
   const work = await open("/Work", "lists");
   expect(leftOut(work)).toEqual(["Journal"]);
   expect(told(work)).toEqual(["Journal"]);
+});
+
+test("which folders to leave out of a new vault is asked once, before it is saved or anything in it is read", async () => {
+  make("/Garden", notesOf(50, "Private", "Health"));
+  vi.mocked(createEngine).mockClear();
+  const askLeftOut = vi.fn(async () => {
+    expect(known).toEqual([]);
+    expect(createEngine).not.toHaveBeenCalled();
+    return ["Private"];
+  });
+  const id = await open("/Garden", "handles", undefined, { askLeftOut });
+  expect(leftOut(id)).toEqual(["Private"]);
+  // from then on it is known, in this browser and in others
+  expect(await open("/Garden", "handles", undefined, { askLeftOut })).toBe(id);
+  expect(await open("/Garden", "lists", undefined, { askLeftOut })).toBe(id);
+  expect(askLeftOut).toHaveBeenCalledOnce();
+  // set-up has asked already
+  make("/Work", paths(0, 50, "Work"));
+  await open("/Work", "handles", undefined, { askLeftOut, leftOut: [] });
+  expect(askLeftOut).toHaveBeenCalledOnce();
+});
+
+test("changing one's mind about a new vault leaves nothing behind", async () => {
+  make("/Home", [...paths(0, 50, "Home"), "Journal/a.md"]);
+  leaveOut(await open("/Home"), ["Journal"]);
+  make("/Garden", notesOf(50, "Journal"));
+  const before = [known, JSON.stringify(getSettings())];
+  await expect(open("/Garden", "handles", undefined, { askLeftOut: () => Promise.reject(new Error("made up")) })).rejects.toThrow("made up");
+  expect([known, JSON.stringify(getSettings())]).toEqual(before);
+});
+
+test("what is ticked for a new vault counts, but a folder that isn't here yet couldn't be ticked and stays out", async () => {
+  make("/Garden", notesOf(5, "Private", "Health"));
+  leaveOut(await open("/Garden"), ["Private", "Health", "Later"]);
+  make("/x/Garden", notesOf(5, "Private", "Health"));
+  const other = await open("/x/Garden", "lists", async () => null, { askLeftOut: async () => ["Private"] });
+  expect(leftOut(other)).toEqual(["Later", "Private"]);
+});
+
+test("a folder that somebody else opened in this browser is asked about like a new one", async () => {
+  make("/Garden", notesOf(50, "Private"));
+  await keepFolder("a vault of somebody else", handleFor("/Garden"));
+  const askLeftOut = vi.fn(async () => ["Private"]);
+  expect(leftOut(await open("/Garden", "handles", undefined, { askLeftOut }))).toEqual(["Private"]);
+  expect(askLeftOut).toHaveBeenCalledOnce();
 });
 
 test("a vault that is surely another one isn't changed by what the others leave out later", async () => {

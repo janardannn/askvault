@@ -20,11 +20,11 @@ import type { KnownVault } from "@/lib/vaults";
 import type { Workspace } from "@/lib/workspace";
 import { ErrorPage } from "./ErrorPage";
 import { ConnectDatabase } from "./gate/ConnectDatabase";
-import { GateFrame, messageOf } from "./gate/GateFrame";
+import { GateBrand, GateFrame, messageOf } from "./gate/GateFrame";
 import { LoadFailed } from "./gate/LoadFailed";
 import { OldData } from "./gate/OldData";
 import { OpenNotes, WhichVault } from "./gate/OpenNotes";
-import { SetUp } from "./gate/SetUp";
+import { LeaveOut, SetUp } from "./gate/SetUp";
 import { MemoryProvider } from "./memory/MemoryProvider";
 import { Shell } from "./shell/Shell";
 import { Loading } from "./ui/controls";
@@ -150,6 +150,15 @@ interface Question {
   answer: (vault: KnownVault | null) => void;
 }
 
+/** Folders to leave out of notes that are new. */
+interface ToLeaveOut {
+  found: ChosenFolder;
+  answer: (folders: string[]) => void;
+  back: () => void;
+}
+/** The person chose the wrong folder, so there is nothing to say about it. */
+class WentBack extends Error {}
+
 function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account: Account; keyProblem: string | null; open: React.RefObject<Workspace | null>; onSignOut: () => void; hasDatabase: boolean }) {
   const { me, onMe } = account;
   const [settingUp, setSettingUp] = useState(() => !hasDatabase || !getSettings().ready);
@@ -157,6 +166,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
   const [openAt, setOpenAt] = useState<SettingsSection | null>(keyProblem ? "key" : null);
   const [choosing, setChoosing] = useState(false); // while other notes are open
   const [question, setQuestion] = useState<Question | null>(null);
+  const [leaving, setLeaving] = useState<ToLeaveOut | null>(null);
   const [step, setStep] = useState<string | null>(settingUp ? null : "Looking for your notes");
   const [error, setError] = useState<string | null>(null);
   const [known, setKnown] = useState(NONE);
@@ -187,6 +197,11 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
           known: vaults,
           saveVault: async (vault) => void (await desk().change<KnownVault>("vault", vault.id, () => vault)),
           askWhich: (maybe) => new Promise((answer) => setQuestion({ name: label, maybe, answer })),
+          askLeftOut: async () => {
+            const found = await lookInto(opts.folder!);
+            if (!found.folders.length) return null;
+            return new Promise((answer, refuse) => setLeaving({ found, answer, back: () => refuse(new WentBack()) }));
+          },
           getModel: () => resolveModel(prefRef.current),
         });
         then?.(workspace);
@@ -195,9 +210,10 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
         setChoosing(false);
         setSettingUp(false);
       } catch (err) {
-        setError(`Your notes couldn’t be opened. ${messageOf(err)}`);
+        if (!(err instanceof WentBack)) setError(`Your notes couldn’t be opened. ${messageOf(err)}`);
       } finally {
         setQuestion(null);
+        setLeaving(null);
         setStep(null);
       }
     },
@@ -256,7 +272,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
     }
   }
 
-  const which = question && (
+  const asking = question ? (
     <WhichVault
       name={question.name}
       maybe={question.maybe}
@@ -265,7 +281,19 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
         question.answer(vault);
       }}
     />
-  );
+  ) : leaving ? (
+    <>
+      <GateBrand>Before anything in {leaving.found.name} is read</GateBrand>
+      <LeaveOut
+        folder={leaving.found}
+        onDone={(folders) => {
+          setLeaving(null);
+          leaving.answer(folders);
+        }}
+        onBack={leaving.back}
+      />
+    </>
+  ) : null;
   const notes = (
     <OpenNotes known={known} last={opened ? null : (last?.name ?? null)} busy={!!step} error={error} onFolder={choose} onLast={() => void openLast()} onCopy={(id, key) => void useCopyOf(id, key)} onWithout={() => void openWith({ folder: null }, "")} onSignOut={onSignOut} isOpen={!!opened} />
   );
@@ -298,10 +326,10 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
     );
   if (settingUp)
     return (
-      <GateFrame wide={!which} active={!!step && !which}>
-        {which}
+      <GateFrame wide={!asking} active={!!step && !asking}>
+        {asking}
         {/* stays while it opens, so that nothing has to be chosen again when that fails */}
-        <div hidden={!!which}>
+        <div hidden={!!asking}>
           <SetUp
             me={me}
             onMe={onMe}
@@ -325,10 +353,10 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
         </div>
       </GateFrame>
     );
-  if (step || which)
+  if (step || asking)
     return (
-      <GateFrame active={!which}>
-        {which ?? <Loading label={step!} />}
+      <GateFrame active={!asking}>
+        {asking ?? <Loading label={step!} />}
       </GateFrame>
     );
   return (
