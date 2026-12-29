@@ -2,19 +2,26 @@
 
 import { connect, Socket } from "node:net";
 
-/** For one answer. What askvault asks for at once is far below it. */
-const MOST_BYTES = 64_000_000;
-const LOOK_EVERY = 100;
+/** For one answer. The largest that askvault asks for is a page of rows, or one item of 5 MB, which Postgres sends twice as large. */
+const MOST_BYTES = 16_000_000;
+const LOOK_EVERY = 25;
 const REAL_QUESTION = 60; // bytes; less than that is only the encryption keeping itself up
 
 export class Wire {
-  readonly #sockets = new Set<Socket>();
+  /** How much each had brought in when it got its last question. */
+  readonly #sockets = new Map<Socket, number>();
 
   constructor(
     readonly ip: string,
     readonly port: number,
-    readonly most = MOST_BYTES,
+    /** For a driver that never calls `asks`: takes whatever is sent for a question. A server that means harm can make us send something. */
+    readonly guess = false,
   ) {}
+
+  /** A question goes out here, or on the encrypted end of it. What comes in from now on is the answer. */
+  asks({ localPort }: Pick<Socket, "localPort">) {
+    for (const socket of this.#sockets.keys()) if (socket.localPort === localPort) this.#sockets.set(socket, socket.bytesRead);
+  }
 
   /** Not connected yet. */
   socket(): Socket {
@@ -30,15 +37,17 @@ export class Wire {
 
   /** Ends all of them at once. */
   cut() {
-    for (const socket of this.#sockets) socket.destroy();
+    for (const socket of this.#sockets.keys()) socket.destroy();
   }
 
   #watch(socket: Socket): Socket {
-    this.#sockets.add(socket);
-    let [asked, from] = [0, 0];
+    this.#sockets.set(socket, 0);
+    let sent = 0;
     const timer = setInterval(() => {
-      if (socket.bytesWritten - asked >= REAL_QUESTION) [asked, from] = [socket.bytesWritten, socket.bytesRead];
-      else if (socket.bytesRead - from > this.most) socket.destroy(new Error("The database sent too much."));
+      if (this.guess && socket.bytesWritten - sent >= REAL_QUESTION) {
+        sent = socket.bytesWritten;
+        this.#sockets.set(socket, socket.bytesRead);
+      } else if (socket.bytesRead - this.#sockets.get(socket)! > MOST_BYTES) socket.destroy(new Error("The database sent too much."));
     }, LOOK_EVERY);
     timer.unref();
     socket.once("close", () => {

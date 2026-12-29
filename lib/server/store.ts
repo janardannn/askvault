@@ -50,7 +50,7 @@ export interface Store {
 }
 
 const OWNER = { kind: "meta", id: "owner" };
-const PAGE = { rows: 100, bytes: 8_000_000 };
+const PAGE = { rows: 100, bytes: 4_000_000 };
 const LARGEST_UNPACKED = 64_000_000;
 /** An answer that takes longer isn't waited for. A sleeping database needs a few seconds. */
 const LONGEST_WAIT = 40_000;
@@ -189,10 +189,10 @@ class PrismaStore implements Store {
   }
 
   /** The rows of these heads, as they are now, in the same order. One that has vanished since is left out. */
-  async *#pages(heads: Head[], most = PAGE): AsyncGenerator<Sealed[]> {
+  async *#pages(heads: Head[]): AsyncGenerator<Sealed[]> {
     for (let from = 0; from < heads.length; ) {
       let [to, bytes] = [from, 0];
-      while (to < heads.length && to - from < most.rows && (to === from || bytes + heads[to].size <= most.bytes)) bytes += heads[to++].size;
+      while (to < heads.length && to - from < PAGE.rows && (to === from || bytes + heads[to].size <= PAGE.bytes)) bytes += heads[to++].size;
       const page = heads.slice(from, to);
       const kinds = [...new Set(page.map((head) => head.kind))];
       const where = { OR: kinds.map((kind) => ({ kind, id: { in: page.filter((head) => head.kind === kind).map((head) => head.id) } })) };
@@ -263,7 +263,7 @@ class PrismaStore implements Store {
       onStep({ ...step });
       if (!missing.length) return;
       if (round === MOST_ROUNDS) throw new Trouble("database", "Not everything arrived in the new database, so askvault stays with the old one. Try again.");
-      for await (const page of this.#pages(missing, { rows: PAGE.rows, bytes: PAGE.bytes / 2 })) {
+      for await (const page of this.#pages(missing)) {
         await other.#take(page, there);
         onStep({ ...step, done: (step.done += page.length) });
       }

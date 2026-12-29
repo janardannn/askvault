@@ -121,6 +121,14 @@ export function storeSuite(name: string, start: () => Promise<Bench>) {
       for (const kind of ["picture", "vectors"]) expect(Buffer.compare((await store.read(kind, [kind === "picture" ? "large" : "pack"]))[0].body!, large)).toBe(0);
     });
 
+    test("what comes in is counted for each question, so a connection can be used for long", async () => {
+      const [large, before] = [randomBytes(4_000_000), Date.now()];
+      expect(await store.save({ kind: "chat", id: "large", base: 0, body: large, token: token() })).toMatchObject({ ok: true });
+      // one at a time, so that they share a connection: 40 MB, and in Postgres twice that
+      for (let i = 0; i < 10; i++) expect((await store.read("chat", ["large"]))[0].body).toHaveLength(large.length);
+      expect(Date.now() - before).toBeLessThan(30_000);
+    });
+
     test("more than fits in one page comes whole, the last saved first", async () => {
       for (let i = 0; i < 230; i += 10) await Promise.all(Array.from({ length: 10 }, (_, n) => save(`c${i + n}`, 0, `chat ${i + n}`)));
       for (const id of ["l1", "l2", "l3"]) await store.add("vectors", id, randomBytes(4_000_000));
