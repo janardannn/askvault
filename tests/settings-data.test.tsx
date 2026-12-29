@@ -9,6 +9,7 @@ import { makeLock, type LockedKey } from "@/lib/lock";
 import { LockedItems } from "@/lib/locked-items";
 import { listReports, putReport } from "@/lib/reports";
 import { openCopy, savedCopies } from "@/lib/saved-copy";
+import { ServerProblem } from "@/lib/remote";
 import { getSettings, saveSettings } from "@/lib/settings";
 import type { Account } from "@/lib/use-account";
 import type { Workspace } from "@/lib/workspace";
@@ -326,6 +327,21 @@ test("deleting the copy asks twice, takes it out of the database, and it doesn't
   await allSaved();
   expect(serverInUse().ids("chunk")).toEqual([]);
   expect(control("Delete copy")).toBeUndefined();
+});
+
+test("a note that is too large for the copy is named, and the others are in it", async () => {
+  await lock();
+  // hardly packs, and is over what one request can hold
+  const pictures = Array.from({ length: 8 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(60_000))).toString("base64")).join("\n");
+  await show("Passphrase", { vaultId: V, withLock: true, notes: { "Trips/Oslo.md": { date: "2026-05-01", text: "The zebra boat." }, "Trips/Pictures.md": { date: "2026-05-02", text: pictures } } });
+  await openLock();
+  const { remote } = serverInUse();
+  const { save } = remote;
+  remote.save = async (item) => (JSON.stringify(item.data).length > 300_000 ? Promise.reject(new ServerProblem("too-large", "Made up: too large.", 413)) : save(item));
+  await press("Save a locked copy", body());
+  await until(() => /1 note, compared with the folder just now\. 1 note is too large for it: Trips\/Pictures\.md\. It stays up to date/.test(body().textContent!));
+  const { source } = (await openCopy(remote, key, V))!;
+  expect(source.files.map((f) => f.path)).toEqual(["Trips/Oslo.md"]);
 });
 
 test("when the copy can't be saved, it says so instead of looking done", async () => {

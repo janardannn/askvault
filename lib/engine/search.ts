@@ -349,7 +349,7 @@ export function toPages(text: string): string[] {
   for (let from = 0; from < text.length; ) {
     let to = Math.min(from + PAGE, text.length);
     if (to < text.length) {
-      const line = text.lastIndexOf("\n", to - 1) + 1;
+      const line = from + text.slice(from, to).lastIndexOf("\n") + 1; // only in this page, since a line can be millions of characters long
       // one line longer than a page has to be cut inside
       if (line > from + PAGE / 4) to = line;
       else for (const [, end] of cutLine(text, to - 200, text.length)) {

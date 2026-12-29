@@ -143,6 +143,8 @@ export const LARGEST_PACK = 3_500_000;
  */
 export const PACKED = "x-askvault-packed";
 export const LARGEST_BODY = 4_400_000;
+/** The server passes on one answer for this long, in milliseconds. It belongs to `maxDuration` in the route for OpenRouter, where only a plain number may stand. */
+export const LONGEST_STEP = 300_000;
 
 /**
  * Whom the page was opened for, as in Me. Another tab can sign in with another account, and the session is

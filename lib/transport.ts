@@ -4,7 +4,7 @@ import { DirectChatTransport, type ChatTransport, type UIMessage, type UIMessage
 import { createVaultAgent, longestFor, type VaultAgentOptions } from "./agent";
 import type { Spent } from "./steady";
 import type { Report } from "./analysis/types";
-import { forModel, roomFor } from "./attach/send";
+import { forModel, roomFor, withOldPictures } from "./attach/send";
 import { ensureCatalog, findModel } from "./catalog";
 import { inputShare } from "./send-cost";
 import { getContextLength } from "./context";
@@ -75,10 +75,11 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
       const said = withReports(messages, (id) => reports.get(id), { vaultId: opts.vaultId, room }).filter((m) => m.role !== "system");
       const isHere = (m: UIMessage) => (m.metadata as MessageMeta | undefined)?.vaultId === opts.vaultId;
       const sees = !!findModel(model)?.sees;
+      const old = withOldPictures(said);
       const sendable = (await modernTools(said, agent.tools))
         .filter((m) => m.role === "user" || hasAnswer(m)) // some companies refuse a chat with an answer that is only thoughts
         .map(withLastWords)
-        .map((m) => forModel(m, { sees }))
+        .map((m) => forModel(m, { sees, isOld: old.has(m.id) }))
         .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere()))
         .map(withMemory) as never[];
       // an answer that fails or is stopped ends without what it cost, so that goes along as soon as it is known

@@ -5,7 +5,8 @@
  */
 
 import type { LanguageModelMiddleware } from "ai";
-import { BadAnswer, waitFor, worthAnotherTry } from "./errors";
+import { LONGEST_STEP } from "./api";
+import { BadAnswer, waitFor, wasCutOff, worthAnotherTry } from "./errors";
 import { afterThoughts, isMarkup, safeLength, verdictOn, withoutEnding, writtenCalls, type ToolShape } from "./written-calls";
 
 type Stream = NonNullable<LanguageModelMiddleware["wrapStream"]>;
@@ -13,6 +14,9 @@ type Asked = Parameters<Stream>[0];
 type Params = Asked["params"];
 type Answer = Awaited<ReturnType<Asked["model"]["doStream"]>>["stream"];
 type Part = Answer extends ReadableStream<infer P> ? P : never;
+
+/** One that ends this late was ended by askvault's server, and asking again would only cost the same once more. */
+const TOO_LONG = LONGEST_STEP - 10_000;
 
 /** What one try used and cost. */
 export type Spent = Extract<Part, { type: "finish" }>;
@@ -54,6 +58,7 @@ async function* answerFrom(model: Asked["model"], params: Params, { onTry, onSpe
   for (let n = 1; ; n++) {
     let shown = false;
     let problem: unknown;
+    const began = Date.now();
     try {
       const { stream } = await model.doStream(ask);
       for await (const part of readAnswer(stream, ask, onSpent)) {
@@ -66,6 +71,7 @@ async function* answerFrom(model: Asked["model"], params: Params, { onTry, onSpe
       problem = err;
     }
     params.abortSignal?.throwIfAborted();
+    if (Date.now() - began >= TOO_LONG && wasCutOff(problem)) problem = new BadAnswer("too-long", problem);
     // words before a call that can't be read stay true when the model goes on after them
     const garbled = problem instanceof BadAnswer && problem.kind === "garbled";
     const again = worthAnotherTry(problem);

@@ -12,13 +12,14 @@ import { serverProblem } from "./problem";
  * - broken: the connection ended, or a server in between sent a page of its own
  * - halfway: the same, after a part of the answer was shown
  * - filtered: the company's content filter stopped it
+ * - too-long: askvault's server had to end it, and would the next time as well
  */
 export class BadAnswer extends Error {
   constructor(
-    readonly kind: "garbled" | "empty" | "broken" | "halfway" | "filtered",
+    readonly kind: "garbled" | "empty" | "broken" | "halfway" | "filtered" | "too-long",
     override readonly cause?: unknown,
   ) {
-    super(`The answer was ${kind}.`);
+    super(kind === "too-long" ? "The answer took too long." : `The answer was ${kind}.`);
     this.name = "BadAnswer";
   }
 }
@@ -83,11 +84,19 @@ const isUsedUp = ({ text }: Read) => /per-day|per day|daily limit/.test(text);
 /** It also says how much credit would raise the limit, and isn't about credit. */
 const isFreeUsedUp = (e: Read) => isUsedUp(e) && /free/.test(e.text);
 
+/** Whether an answer only ended because the connection did. 504 comes from the server in between, when it hasn't begun yet. */
+export function wasCutOff(err: unknown): boolean {
+  const e = unwrapped(err);
+  if (e instanceof BadAnswer) return e.kind === "broken";
+  const { status } = read(e);
+  return e?.name !== "AbortError" && (!status || status === 504);
+}
+
 /** Whether the same question may well be answered the next time. */
 export function worthAnotherTry(err: unknown): boolean {
   const e = unwrapped(err);
   if (e?.name === "AbortError") return false;
-  if (e instanceof BadAnswer) return e.kind !== "filtered";
+  if (e instanceof BadAnswer) return e.kind !== "filtered" && e.kind !== "too-long";
   if (isPrivacyRefusal(e)) return false;
   const own = serverProblem(e);
   if (own) return ["offline", "too-often", "failed", "database"].includes(own.code);
@@ -153,6 +162,8 @@ export function explainError(err: unknown, model: string): string {
         return `The connection to ${name} broke off, so this answer isn't finished. Retry to get a whole one.`;
       case "filtered":
         return `The content filter of the company behind ${name} stopped this answer. Choose another model, or ask in another way.`;
+      case "too-long":
+        return `${name} took longer than the 5 minutes askvault's server can wait for one step. Choose a lower thinking effort, or a faster model.`;
     }
   const own = serverProblem(bad);
   if (own) return own.message;

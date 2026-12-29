@@ -393,3 +393,26 @@ test("the ring measures a question with pieces the way it is sent", async () => 
     expect(used([q], model)).toBe(used([saved(q)], model));
   }
 });
+
+// ---- pictures and the largest request ------------------------------------------
+
+/** A scanned page of about 400 KB. It hardly packs, like a real one. */
+const scan = (page: number): AttachedPicture => {
+  const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), ...Array.from({ length: 7 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(57_000))))]);
+  return { kind: "picture", title: `scan.pdf, page ${page}`, page, tokens: 2_300, width: 1_109, height: 1_568, url: `data:image/jpeg;base64,${bytes.toString("base64")}` };
+};
+const scans = (n: number) => Array.from({ length: n }, (_, i) => scan(i + 1));
+const picturesIn = (request: any): number => JSON.stringify(request.messages).split("data:image/jpeg").length - 1;
+
+test("a chat with several scanned documents goes on, with the newest ones in it", async () => {
+  await chat([question("What is this?", scans(8)), question("And this?", scans(8)), question("Which one is older?"), question("And these two?", scans(2))], { getModel: () => "wide/model" });
+  expect(sent.map(picturesIn)).toEqual([8, 8, 8, 2]);
+  expect(body(1)).toContain("isn't sent any more, because later ones need the room. If it matters, ask the user to add it again.");
+  expect(body(0)).not.toContain("isn't sent any more");
+}, 30_000);
+
+test("pictures that fit are all sent, every time", async () => {
+  await chat([question("What is this?", scans(4)), question("And this?", scans(4)), question("Which one is older?")], { getModel: () => "wide/model" });
+  expect(sent.map(picturesIn)).toEqual([4, 8, 8]);
+  expect(changes()).toEqual([]);
+}, 30_000);

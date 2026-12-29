@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { CHUNK, cut, dropChunks, keepChunks, openChunks, type ChunkStore } from "@/lib/chunks";
 import { makeLock } from "@/lib/lock";
+import { ServerProblem } from "@/lib/remote";
 
 let key: CryptoKey;
 let there: Map<string, string>;
@@ -39,7 +40,7 @@ test("a note is the same after it was cut and put together, wherever it is cut",
 });
 
 test("every note comes back, and nothing readable is in the database", async () => {
-  expect(await keep()).toEqual({ written: 130, notes: 130, at: 1_000 });
+  expect(await keep()).toEqual({ written: 130, notes: 130, tooLarge: [], at: 1_000 });
   const found = await open();
   expect(found).toMatchObject({ label: "Fjord", at: 1_000, missing: 0 });
   expect(Object.keys(await texts(found))).toHaveLength(130);
@@ -99,6 +100,41 @@ test("stopping halfway leaves what was saved before as it was", async () => {
   await keep();
   expect(there.size).toBe(1 + 3);
   expect((await open())!.missing).toBe(0);
+});
+
+test("a note that is too large even alone is named, and all others are saved", async () => {
+  const save = store.save;
+  store.save = async (id, sealed) => {
+    if (sealed.length > 200_000) throw new ServerProblem("too-large", "This is too large to send.", 413);
+    await save(id, sealed);
+  };
+  // text that hardly packs, among the others and right after one that is empty
+  const noise = Array.from({ length: 40 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(12_000))).toString("base64")).join("\n");
+  folder = new Map([["Empty.md", { text: "", modified: 1 }], ["Pictures.md", { text: noise, modified: 1 }], ...folder]);
+  expect(await keep()).toMatchObject({ written: 131, notes: 131, tooLarge: ["Pictures.md"] });
+  const packs = there.size;
+  expect((await open())!).toMatchObject({ missing: 0 });
+  expect((await open())!.files).toHaveLength(131);
+  // nothing piles up, however often it is tried
+  await keep();
+  expect(there.size).toBe(packs);
+  // and once it is smaller it is in there as well
+  folder.set("Pictures.md", { text: "Without them", modified: 2 });
+  expect(await keep()).toMatchObject({ notes: 132, tooLarge: [] });
+});
+
+test("tries that fail halfway don't pile up", async () => {
+  const save = store.save;
+  let calls = 0;
+  store.save = async (id, sealed) => {
+    if (++calls % 3 === 0) throw new ServerProblem("offline", "Made up.");
+    await save(id, sealed);
+  };
+  for (let i = 0; i < 4; i++) await expect(keep()).rejects.toThrow("Made up.");
+  expect(there.size).toBeLessThanOrEqual(2);
+  store.save = save;
+  await keep();
+  expect(there.size).toBe(1 + 3);
 });
 
 test("a pack that went missing is written again", async () => {

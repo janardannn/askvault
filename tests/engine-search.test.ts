@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { engineFor } from "./engine-fakes";
-import { fuse, keywordQuery } from "@/lib/engine/search";
+import { fuse, keywordQuery, toPages } from "@/lib/engine/search";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", () => {
@@ -211,4 +211,14 @@ test("filler words are dropped from a query unless they are all there is", () =>
   expect(keywordQuery("where did I write about the boiler")!.words).toEqual(["write", "boiler"]);
   expect(keywordQuery("to be or not to be")!.words).toContain("be");
   expect(keywordQuery("?!")).toBeNull();
+});
+
+test("pages join back to the same text, and a line of millions of characters doesn't hold anything up", () => {
+  const picture = `Before.\n![x](data:image/png;base64,${"iVBORw0KGgo".repeat(400_000)})\nAfter.`;
+  const mixed = Array.from({ length: 3_000 }, (_, i) => "word ".repeat(i % 90)).join("\n");
+  for (const text of ["", "One line", mixed, picture]) expect(toPages(text).join("")).toBe(text);
+  for (const page of toPages(mixed).slice(0, -1)) expect(page.endsWith("\n")).toBe(true);
+  const began = performance.now();
+  for (let i = 0; i < 20; i++) toPages(picture);
+  expect(performance.now() - began).toBeLessThan(2_000); // each once took over half a second
 });

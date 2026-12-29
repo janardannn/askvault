@@ -5,6 +5,7 @@
  */
 
 import { CantOpen, seal, unseal } from "./lock";
+import { serverProblem } from "./problem";
 
 export interface NoteState {
   path: string;
@@ -61,6 +62,8 @@ export interface Kept {
   written: number;
   /** All that are saved. */
   notes: number;
+  /** Notes that don't fit in a request even alone, such as one with large pictures pasted in as text. */
+  tooLarge: string[];
   at: number;
 }
 
@@ -109,15 +112,19 @@ export async function keepChunks(opts: {
   const stale = list.packs.filter((p) => !kept.includes(p));
   const saved = new Set(kept.flatMap((p) => p.notes.map(([path]) => path)));
   const todo = opts.notes.filter((n) => !saved.has(n.path));
-  /** The old packs, and what an earlier try that stopped halfway left over. Only once the list is saved without them. */
-  const clear = async () => {
-    for (const id of there) if (id !== listId(vaultId) && !kept.some((p) => p.id === id)) await store.remove(id);
+  const clear = async (packs: PackList["packs"]) => {
+    for (const id of there) {
+      if (id === listId(vaultId) || packs.some((p) => p.id === id)) continue;
+      await store.remove(id);
+      there.delete(id);
+    }
   };
+  // what an earlier try that stopped halfway left over. Every try would add to it, until the database is full
+  await clear(list.packs);
   if (!todo.length && !stale.length) {
     const at = now();
     await store.save(listId(vaultId), await seal(key, nameOf(listId(vaultId)), { ...list, label, at } satisfies PackList));
-    await clear();
-    return { written: 0, notes: saved.size, at };
+    return { written: 0, notes: saved.size, tooLarge: [], at };
   }
 
   // what couldn't be read now is taken from the old packs
@@ -135,12 +142,20 @@ export async function keepChunks(opts: {
   let waiting: { state: NoteState; note: PackedNote }[] = [];
   let length = 0;
   let written = 0;
+  const tooLarge: string[] = [];
   const flush = async () => {
     if (!waiting.length) return;
-    const id = `${vaultId}.${crypto.randomUUID()}`;
-    await store.save(id, await seal(key, nameOf(id), waiting.map((w) => w.note)));
-    packs.push({ id, notes: waiting.map(({ state: s }) => [s.path, s.modified, s.size]) });
+    const pack = waiting;
     [waiting, length] = [[], 0];
+    const id = `${vaultId}.${crypto.randomUUID()}`;
+    try {
+      await store.save(id, await seal(key, nameOf(id), pack.map((w) => w.note)));
+    } catch (err) {
+      if (pack.length > 1 || serverProblem(err)?.code !== "too-large") throw err;
+      return void tooLarge.push(pack[0].note.path); // the others are saved without it
+    }
+    packs.push({ id, notes: pack.map(({ state: s }) => [s.path, s.modified, s.size]) });
+    written += pack.length;
   };
   for (const [i, state] of todo.entries()) {
     signal?.throwIfAborted();
@@ -148,11 +163,10 @@ export async function keepChunks(opts: {
     const note = text === null ? await before(state.path) : { path: state.path, modified: state.modified, chunks: cut(text) };
     if (note) {
       const size = note.chunks.reduce((sum, c) => sum + c.length, 0);
-      if (length && length + size > PACK) await flush();
+      if (length + size > PACK) await flush(); // so a large one is always alone
       // one that couldn't be read is marked as old, so the next time tries again
       waiting.push({ state: text === null ? { ...state, modified: 0 } : state, note });
       length += size;
-      written++;
       if (waiting.length === NOTES_IN_PACK || length > PACK) await flush();
     }
     onStep?.(i + 1, todo.length);
@@ -162,8 +176,8 @@ export async function keepChunks(opts: {
   const at = now();
   // the list first: if this stops halfway, old packs are only left over, and nothing is missing
   await store.save(listId(vaultId), await seal(key, nameOf(listId(vaultId)), { v: 1, at, label, packs } satisfies PackList));
-  await clear();
-  return { written, notes: packs.reduce((sum, p) => sum + p.notes.length, 0), at };
+  await clear(packs);
+  return { written, notes: packs.reduce((sum, p) => sum + p.notes.length, 0), tooLarge, at };
 }
 
 /** Takes notes out of what is saved, and leaves everything else as it was. For when there is no folder to compare it with. */

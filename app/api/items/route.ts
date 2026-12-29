@@ -32,5 +32,8 @@ export const PUT = route(async (request, { keeper }, { storeOf }) => {
   const saved = await store.save({ kind, id, base, body, token });
   if (saved.ok) return json(versionOf({ kind, id, version: saved.version, at: saved.at, gone: body === null }));
   if (!saved.now) return json({ now: null } satisfies ItemClash, 409);
-  return new Response(`{"now":${itemLine(saved.now)}}`, { status: 409, headers: { "content-type": "application/json" } });
+  const { now } = saved;
+  return lines(request, async function* () {
+    yield `{"now":${itemLine(now)}}`;
+  }, 409);
 });

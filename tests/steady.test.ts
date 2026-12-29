@@ -1,5 +1,5 @@
 /** What happens when a model fails, or answers with something nobody can read. */
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BadAnswer, explainError, rawError, waitFor, worthAnotherTry } from "@/lib/errors";
 import { safeLength, writtenCalls } from "@/lib/written-calls";
 import { ask, script, sent, user } from "./fake-chat";
@@ -21,6 +21,7 @@ let raw: unknown;
 let tries: (number | null)[] = [];
 let asked: any[] = [];
 beforeEach(() => ((shown = ""), (raw = undefined), (tries = []), (asked = [])));
+afterEach(() => void vi.useRealTimers());
 
 /** Asks a question that is answered with these, one per request. The last one repeats. */
 async function answers(...replies: (() => Response)[]) {
@@ -305,4 +306,73 @@ test("a provider that asks for a long wait is not waited for", () => {
   expect(waitFor(new BadAnswer("empty"), 1)).toBe(0);
   expect(worthAnotherTry(new DOMException("stopped", "AbortError"))).toBe(false);
   expect(worthAnotherTry(new TypeError("Failed to fetch"))).toBe(true);
+});
+
+// ---- the server between askvault and OpenRouter waits for five minutes ------
+
+/** An answer that goes on for so many seconds, and then ends without a word about why. */
+const endsAfter = (seconds: number, delta: object | null, how: "error" | "end" = "error") => () =>
+  new Response(
+    new ReadableStream({
+      async start(c) {
+        const bytes = new TextEncoder().encode(delta ? `data: ${JSON.stringify({ id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "", ...delta } }] })}\n\n` : ": OPENROUTER PROCESSING\n\n");
+        for (let t = 0; t < seconds; t += 10) {
+          c.enqueue(bytes);
+          await new Promise((done) => setTimeout(done, 10_000));
+        }
+        if (how === "end") c.close();
+        else c.error(new TypeError("network error"));
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+async function inTime(...replies: (() => Response)[]) {
+  vi.useFakeTimers();
+  const going = answers(...replies);
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  return going;
+}
+
+test.each([
+  ["thinks", { reasoning: "Hm. " }, "error"],
+  ["thinks, and the connection just ends", { reasoning: "Hm. " }, "end"],
+  ["says nothing yet", null, "error"],
+  ["is writing", { content: "Word after word. " }, "error"],
+] as const)("a model that is ended by the server while it %s isn't paid for again, and the reason is named", async (_, delta, how) => {
+  await inTime(endsAfter(300, delta, how));
+  expect(asked).toHaveLength(1);
+  expect(shown).toMatch(/took longer than the 5 minutes askvault's server can wait for one step\. Choose a lower thinking effort, or a faster model\./);
+});
+
+test("the server's own page after that time counts as the same", async () => {
+  vi.useFakeTimers();
+  script({});
+  const list = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    if (!String(url?.url ?? url).includes("/chat/completions")) return list(url, init);
+    asked.push(1);
+    await new Promise((done) => setTimeout(done, 300_000));
+    return new Response("FUNCTION_INVOCATION_TIMEOUT", { status: 504 });
+  });
+  const going = ask(Q, { onError: (e) => (shown = explainError(e, "small/model")) });
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  await going;
+  expect([asked.length, shown.includes("5 minutes")]).toEqual([1, true]);
+});
+
+test("a connection that breaks earlier is still tried again", async () => {
+  const { text } = await inTime(endsAfter(200, { reasoning: "Hm. " }), says("Here it is."));
+  expect([asked.length, text]).toEqual([2, "Here it is."]);
+});
+
+test("a refusal after a long time keeps its own reason", async () => {
+  const late = () => new Response(new ReadableStream({
+    async start(c) {
+      await new Promise((done) => setTimeout(done, 295_000));
+      c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(words("", "content_filter", usage(0.001)))}\n\n`));
+      c.close();
+    },
+  }), { headers: { "content-type": "text/event-stream" } });
+  await inTime(late);
+  expect(shown).toContain("content filter");
 });

@@ -12,12 +12,18 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { ConfirmButton } from "../ui/controls";
 import { failure, ResultLine, Row, type Result } from "./parts";
 
+const without = (paths: string[]): string => {
+  if (!paths.length) return "";
+  const named = paths.slice(0, 3).join(", ");
+  return ` ${plural(paths.length, "note")} ${paths.length === 1 ? "is" : "are"} too large for it: ${named}${paths.length > 3 ? ` and ${count(paths.length - 3)} more` : ""}.`;
+};
+
 const wordsFor = (state: CopyState): string => {
   switch (state.is) {
     case "saving":
       return `Saving ${count(state.done)} of ${plural(state.total, "note")}.`;
     case "saved":
-      return `${plural(state.notes, "note")}, compared with the folder ${ago(state.at)}. It stays up to date while askvault is open with your passphrase.`;
+      return `${plural(state.notes, "note")}, compared with the folder ${ago(state.at)}.${without(state.tooLarge)} It stays up to date while askvault is open with your passphrase.`;
     case "failed":
       return `It couldn’t be brought up to date. ${state.why} askvault tries again in a few minutes.`;
     default:

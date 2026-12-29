@@ -14,7 +14,7 @@ export type CopyState =
   /** It waits for the passphrase, or for the notes. */
   | { is: "waiting" }
   | { is: "saving"; done: number; total: number }
-  | { is: "saved"; at: number; notes: number }
+  | { is: "saved"; at: number; notes: number; /** Notes that can't be in it. */ tooLarge: string[] }
   | { is: "failed"; why: string };
 
 export const CopyContext = createContext<CopyState>({ is: "off" });
@@ -60,7 +60,7 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
     let again: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       keep().then(
-        (kept) => signal.aborted || setState(kept ? { is: "saved", at: kept.at, notes: kept.notes } : { is: "waiting" }),
+        (kept) => signal.aborted || setState(kept ? { is: "saved", at: kept.at, notes: kept.notes, tooLarge: kept.tooLarge } : { is: "waiting" }),
         (err) => {
           if (signal.aborted) return;
           setState({ is: "failed", why: (err as Error)?.message || "It couldn’t be saved." });

@@ -241,6 +241,7 @@ describe("items", () => {
     const clash = await save("a", { token: "t2", data: { title: "Other" } });
     expect(clash.status).toBe(409);
     expect(await clash.json()).toEqual({ now: { ...first, data: { title: "Tidewheel" } } });
+    expect(clash.headers.get("content-length")).toBeNull(); // it comes bit by bit, or Vercel would refuse a large one
     const none = await save("a", { id: "two", base: 3 });
     expect([none.status, await none.json()]).toEqual([409, { now: null }]);
     expect(await (await save("a", { base: 1, token: "t3", data: null })).json()).toMatchObject({ version: 2, gone: true });

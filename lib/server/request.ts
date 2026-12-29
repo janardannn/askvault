@@ -209,7 +209,7 @@ export const paramsOf = (request: Request) => new URL(request.url).searchParams;
 // ---- answers that come bit by bit ------------------------------------------------------
 
 /** What fails before the first bit gets an answer that says why. Later the answer breaks off, which the browser notices. */
-async function bitByBit(request: Request, make: () => AsyncIterable<Uint8Array>, type: string): Promise<Response> {
+async function bitByBit(request: Request, make: () => AsyncIterable<Uint8Array>, type: string, status = 200): Promise<Response> {
   const each = make()[Symbol.asyncIterator]();
   let first: IteratorResult<Uint8Array> | null = await each.next();
   let sent = () => {};
@@ -233,18 +233,18 @@ async function bitByBit(request: Request, make: () => AsyncIterable<Uint8Array>,
       await each.return?.();
     },
   });
-  const response = new Response(body, { headers: { ...AS_IT_COMES, "content-type": type } });
+  const response = new Response(body, { status, headers: { ...AS_IT_COMES, "content-type": type } });
   underway.set(response, all);
   return response;
 }
 
 export const bytesOf = (request: Request, make: () => AsyncIterable<Uint8Array>) => bitByBit(request, make, "application/octet-stream");
 
-/** One value on each line. */
-export function lines(request: Request, make: () => AsyncIterable<string>): Promise<Response> {
+/** One value on each line. In this way an answer can be larger than the 4.5 MB that Vercel takes in one piece. */
+export function lines(request: Request, make: () => AsyncIterable<string>, status = 200): Promise<Response> {
   const encoder = new TextEncoder();
   const encoded = async function* () {
     for await (const line of make()) yield encoder.encode(`${line}\n`);
   };
-  return bitByBit(request, encoded, "application/x-ndjson; charset=utf-8");
+  return bitByBit(request, encoded, "application/x-ndjson; charset=utf-8", status);
 }

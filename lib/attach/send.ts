@@ -1,6 +1,7 @@
 /** Turns a question with attached pieces into what the model gets. The same question always gives exactly the same text. */
 
 import type { UIMessage } from "ai";
+import { LARGEST_BODY } from "../api";
 import { budgetFor } from "../context";
 import type { Filters } from "../engine/protocol";
 import { describeLimits } from "../engine/tools";
@@ -24,8 +25,29 @@ export const mayUseWeb = (question: UIMessage | undefined) => metaOf(question).w
 
 const metaOf = (message: UIMessage | undefined) => (message?.metadata ?? {}) as Partial<QuestionMeta>;
 
-/** Attached pieces first, then the question. `sees` says whether the model can look at pictures. */
-export function forModel<T extends UIMessage>(message: T, { sees }: { sees: boolean }): T {
+/** What pictures may take of one request to askvault's server, in bytes. The rest is for the words. */
+const ROOM_FOR_PICTURES = LARGEST_BODY - 600_000;
+
+/**
+ * The questions whose pictures don't go along any more, by id. All pictures of a chat are sent with every
+ * question, so without this a chat with two scanned documents couldn't go on. The newest question keeps its
+ * own, and the others are taken out as a whole, so that what is sent stays the same for as long as possible.
+ */
+export function withOldPictures(messages: UIMessage[]): ReadonlySet<string> {
+  const old = new Set<string>();
+  let size = 0;
+  for (const m of messages.filter((m) => m?.role === "user" && Array.isArray(m.parts)).reverse()) {
+    const pictures = m.parts.flatMap((p) => (p?.type === ATTACHED ? [(p as unknown as AttachedPart).data as Partial<AttachedPicture> | null] : []));
+    const own = pictures.reduce((sum, p) => sum + (p?.kind === "picture" ? (p.url?.length ?? 0) * 0.75 : 0), 0); // base64 packs down to that
+    if (own && size && size + own > ROOM_FOR_PICTURES) size = Infinity;
+    if (own && size === Infinity) old.add(m.id);
+    size += own;
+  }
+  return old;
+}
+
+/** Attached pieces first, then the question. `sees` says whether the model can look at pictures, and `isOld` that those of this question aren't sent any more. */
+export function forModel<T extends UIMessage>(message: T, { sees, isOld = false }: { sees: boolean; isOld?: boolean }): T {
   if (message.role !== "user") return message;
   const pieces = attachedIn(message);
   const format = formatOf(metaOf(message).format);
@@ -41,7 +63,7 @@ export function forModel<T extends UIMessage>(message: T, { sees }: { sees: bool
   else if (wishes) said.push(text(wishes));
 
   const intro = pieces.length ? [text([INTRO, pieces.some((p) => p?.kind === "group") && GROUPS].filter(Boolean).join(" ") + "\n")] : [];
-  return { ...message, parts: [...intro, ...pieces.flatMap((p) => (attachedSchema.safeParse(p).success ? partsOf(p, sees) : [text(DAMAGED)])), ...said] };
+  return { ...message, parts: [...intro, ...pieces.flatMap((p) => (attachedSchema.safeParse(p).success ? partsOf(p, sees, isOld) : [text(DAMAGED)])), ...said] };
 }
 
 /** Tokens that attached pieces may take together: half of what can be sent at once. */
@@ -56,6 +78,7 @@ const INTRO =
 const GROUPS = "Folders, tags and periods are only named here, without their notes. Look there with your tools.";
 const ONLY = "Use only what the user linked to this message for the answer. The tools return nothing else now. If it isn't enough, say so.";
 const BLIND = "The user linked this picture, but you can't look at pictures. If it matters, say so, and that a model that can see pictures would help.";
+const TOO_MANY = "The user linked this picture earlier. It isn't sent any more, because later ones need the room. If it matters, ask the user to add it again.";
 const NOT_NOW = "The user linked this picture, but it can't be opened now. If it matters, say so.";
 const CHANGED = "The text of this file isn't here any more, because the file has changed or is gone. If it matters, ask the user to link it again.";
 const DAMAGED = "The user linked something here that can't be opened.\n";
@@ -74,7 +97,7 @@ interface Marks {
   elsewhere?: true;
 }
 
-function partsOf(piece: Attached, sees: boolean): Part[] {
+function partsOf(piece: Attached, sees: boolean, isOld: boolean): Part[] {
   const marks: Marks = { paths: pathsOf(piece), tokens: piece.tokens, ...("elsewhere" in piece && piece.elsewhere && { elsewhere: true as const }) };
   switch (piece.kind) {
     case "note": {
@@ -102,13 +125,13 @@ function partsOf(piece: Attached, sees: boolean): Part[] {
       return [text(harmless(oneLine(`"${piece.token ?? piece.title}" in the message means the notes ${means}: ${piece.notes} ${piece.notes === 1 ? "note" : "notes"}.`)) + "\n", marks)];
     }
     case "picture":
-      return pictureParts(piece, marks, sees);
+      return pictureParts(piece, marks, sees, isOld);
   }
 }
 
-function pictureParts({ title, path, page, via, url }: AttachedPicture, marks: Marks, sees: boolean): Part[] {
+function pictureParts({ title, path, page, via, url }: AttachedPicture, marks: Marks, sees: boolean, isOld: boolean): Part[] {
   const name = `<${labelled("picture", { title, path, page, "linked-from": via })} />`;
-  if (!sees || !url) return [text(`${name} ${url ? BLIND : NOT_NOW}\n`, marks)];
+  if (!sees || !url || isOld) return [text(`${name} ${!url ? NOT_NOW : sees ? TOO_MANY : BLIND}\n`, marks)];
   const mediaType = url.slice("data:".length, url.indexOf(";"));
   return [text(`${name} The picture:\n`, marks), { type: "file", mediaType, url, providerMetadata: { askvault: { ...marks } } }];
 }
