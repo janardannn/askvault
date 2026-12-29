@@ -125,3 +125,42 @@ test("pictures and PDFs are the same from both, and one that changed says what t
   disk.get("Work/pic.PNG")!.state.gone = "NotReadableError";
   await expect(files.open("Work/pic.PNG")).rejects.toThrow(/pic\.PNG" has changed since you chose the folder.*Choose the folder again/);
 });
+
+test("a note that changed after the folder was chosen is read from the index, which says from when it is", async () => {
+  const { list, disk } = fileList({ "Work/Plan.md": "# Plan\nfirst version\n\n## Later\nthe end", "b.md": "beta" });
+  const { engine, seen } = await engineOn(asHandle(fromInput(list)));
+  expect(await engine.readNote("Work/Plan.md")).not.toHaveProperty("outdated");
+  expect(await engine.status()).not.toHaveProperty("changed");
+
+  disk.get("Work/Plan.md")!.state.gone = "NotReadableError";
+  const page = await engine.readNote("work/plan.md", { heading: "Later" });
+  expect(page).toMatchObject({ path: "Work/Plan.md", content: "## Later\nthe end", modifiedAt: new Date(1_700_000_000_000).toISOString() });
+  expect(page.outdated).toMatch(/^This note has changed since the folder was chosen\. This is its text from \d+ November 2023.*Choose the folder again to pick up changes\.$/);
+  expect(seen.at(-1)).toMatchObject({ state: "idle", notes: 2, changed: ["Work/Plan.md"], failed: [] });
+  // looking for changes doesn't lose what is in the index
+  expect(await engine.sync()).toMatchObject({ notes: 2, changed: ["Work/Plan.md"] });
+  expect((await engine.search("version"))[0].path).toBe("Work/Plan.md");
+
+  const again = fileList({ "Work/Plan.md": "# Plan\nsecond version, longer", "b.md": "beta" }).list;
+  expect(await engine.setFolder(fromInput(again))).not.toHaveProperty("changed");
+  const fresh = await engine.readNote("Work/Plan.md");
+  expect(fresh.content).toContain("second version");
+  expect(fresh).not.toHaveProperty("outdated");
+});
+
+test("a note that changed before it was ever read is named, and the others are there", async () => {
+  const { list, disk } = fileList({ "a.md": "alpha", "b.md": "beta" });
+  disk.get("a.md")!.state.gone = "NotFoundError";
+  const { engine } = await engineOn(asHandle(fromInput(list)));
+  expect(await engine.status()).toMatchObject({ state: "idle", notes: 1, failed: ["a.md"], changed: ["a.md"] });
+  await expect(engine.readNote("a.md")).rejects.toThrow(/has changed since the folder was chosen.*Choose the folder again to pick up changes/);
+  await expect(engine.readNote("c.md")).rejects.toThrow(/There is no note at "c.md"/);
+});
+
+test("a folder left out stays out, also of a list of files", async () => {
+  const { list, disk } = fileList({ "a.md": "alpha", "Private/b.md": "secret alpha" });
+  const { engine } = await engineOn(asHandle(fromInput(list)), { excluded: ["Private"], embedding: null });
+  expect(await engine.status()).toMatchObject({ notes: 1 });
+  expect(disk.get("Private/b.md")!.state.reads).toBe(0);
+  await expect(engine.readNote("Private/b.md")).rejects.toThrow(/left out/);
+});

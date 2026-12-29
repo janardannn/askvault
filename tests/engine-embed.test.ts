@@ -84,10 +84,10 @@ test("filters apply to meaning too", async () => {
   expect(hits.map((h) => h.path)).toEqual(["Old/x.md"]);
 });
 
-test("each request goes to OpenRouter, refuses training by default, and carries heading and text", async () => {
+test("each request goes through askvault's own server without a key, refuses training by default, and carries heading and text", async () => {
   await engineFor({ "Secret name.md": "# Trip\n\n## Packing\nsocks" }, ON);
-  expect(calls[0].url).toBe("https://openrouter.ai/api/v1/embeddings");
-  expect(calls[0].headers.Authorization).toBe("Bearer test");
+  expect(calls[0].url).toBe("/api/openrouter/embeddings");
+  expect(new Headers(calls[0].headers).has("authorization")).toBe(false);
   expect(calls[0].body).toMatchObject({ model: "fake/embed", provider: { only: ["fake"], data_collection: "deny" } });
   expect(sentTexts(calls)).toEqual(["Trip > Packing\n\n# Trip\n\n## Packing\nsocks"]);
   calls.length = 0;

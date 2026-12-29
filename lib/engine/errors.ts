@@ -1,3 +1,6 @@
+/** What goes wrong in the engine, in words for the person. */
+
+import { ServerProblem } from "../remote";
 import type { IndexStatus } from "./protocol";
 
 /** Why the index or search by meaning stopped: words for the user, and what they are about. */
@@ -14,11 +17,10 @@ export class EngineError extends Error {
   }
 }
 
-export const BLOCKED = "askvault is already open in another tab. Use it there, or move it to this tab.";
 export const CHOOSE_AGAIN = "Choose the folder again to pick up changes.";
 export const LOST_ACCESS = "askvault can no longer read this folder. Allow access again, then retry.";
 
-/** What Chrome throws when a folder or file can't be read. */
+/** What browsers throw when a folder or file can't be read. */
 const FOLDER_ERRORS = [
   "NotAllowedError", "SecurityError", "NotFoundError", "NotReadableError", "TypeMismatchError", "InvalidStateError", "AbortError", "UnknownError",
 ];
@@ -37,6 +39,20 @@ export const trouble = (err: unknown): Trouble => ({
   message: readableError(err),
   problem: err instanceof EngineError ? err.problem : "other",
 });
+
+const askvaultSays = (err: unknown) => (err instanceof ServerProblem ? err.message : `(${(err as Error)?.message || err})`);
+const about = (err: unknown) => (err instanceof ServerProblem && err.code === "offline" ? "network" : "other");
+
+export const notLoaded = (err: unknown) =>
+  new EngineError(
+    `What is saved for search by meaning couldn't be loaded, so nothing new was sent. ${askvaultSays(err)} It is tried again at the next update. Search by words still works.`,
+    about(err),
+  );
+export const notSaved = (err: unknown) =>
+  new EngineError(
+    `What was made for search by meaning can't be saved, so no more is made for now. ${askvaultSays(err)} It is tried again by itself. Search by words still works.`,
+    about(err),
+  );
 
 export function readableError(err: unknown): string {
   if (err instanceof EngineError) return err.message;

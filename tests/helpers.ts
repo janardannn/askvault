@@ -33,15 +33,21 @@ export function sse(text: string, end: object = {}): Response {
   );
 }
 
+/** The body of a request as it was before it was packed. */
+export async function bodyOf(init: RequestInit): Promise<any> {
+  if (typeof init.body === "string") return JSON.parse(init.body);
+  return new Response((init.body as Blob).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+}
+
 /** Routes catalogue and uptime calls, and hands chat calls to `chat`. */
 export function stubOpenRouter(models: object[], chat: (body: any) => Response | Promise<Response>) {
   const bodies: any[] = [];
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const u = String(url?.url ?? url);
-    if (u.includes("/endpoints"))
+    if (u.includes("/endpoints") || u.includes("/api/models/"))
       return Response.json({ data: { endpoints: [{ uptime_last_1d: 100, uptime_last_30m: 100 }] } });
     if (u.includes("/models")) return Response.json({ data: models });
-    const body = JSON.parse(init.body);
+    const body = await bodyOf(init);
     bodies.push(body);
     return chat(body);
   });

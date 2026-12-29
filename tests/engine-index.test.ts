@@ -164,23 +164,13 @@ test("excluded folders are never indexed, and drop out as soon as they are chose
   expect(await engine.sync()).toMatchObject({ notes: 4 });
 });
 
-test("the index survives a restart and only reads what changed since", async () => {
-  const db = memoryDb();
-  const { vault } = await engineFor({ "a.md": "alpha", "b.md": "beta" }, OFF, db);
+test("nothing of the index is kept for the next visit, which reads every note again", async () => {
+  const { vault, db } = await engineFor({ "a.md": "alpha", "b.md": "beta" });
   vault.reads = 0;
-  vault.write("b.md", "delta");
-  const { engine } = await engineFor(vault, OFF, db);
-  expect(vault.reads).toBe(1);
-  expect((await engine.search("alpha"))[0].path).toBe("a.md");
-  expect((await engine.status()).updatedAt).toBeGreaterThan(0);
-});
-
-test("an index from another version is rebuilt, not trusted", async () => {
-  const db = memoryDb();
-  const { vault } = await engineFor({ "a.md": "alpha" }, OFF, db);
-  db.exec("update note set title = 'as another version wrote it'; pragma user_version = 999");
-  const { engine } = await engineFor(vault, OFF, db);
-  expect((await engine.listNotes()).notes[0].title).toBe("a");
+  const next = new EngineCore({ db, root: vault.handle });
+  expect(await next.status()).toMatchObject({ notes: 0, updatedAt: null });
+  expect(await next.sync()).toMatchObject({ notes: 2 });
+  expect(vault.reads).toBe(2);
 });
 
 test("rebuild reads everything again, but not when the folder can't be read", async () => {

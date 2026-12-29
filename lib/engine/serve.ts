@@ -1,5 +1,6 @@
 /** Messages between the page and the worker. */
 
+import type { FolderSource } from "../folder";
 import { readableError } from "./errors";
 import type { Engine, IndexStatus } from "./protocol";
 
@@ -11,7 +12,7 @@ export interface Request {
   args: unknown[];
 }
 export interface Opening {
-  open: { handle: FileSystemDirectoryHandle; vaultId: string };
+  open: { source: FolderSource; vaultId: string };
 }
 export type Reply = { id: number; value?: unknown; error?: string } | { status: IndexStatus };
 

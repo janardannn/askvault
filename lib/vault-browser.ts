@@ -6,8 +6,8 @@
  * to the chosen folder, so nothing outside it can be reached.
  */
 
-/** Folders like ".obsidian", ".trash" and ".git", which Obsidian doesn't show either. ".." is no name but a way out. */
-const isHidden = (name: string) => /^\.(?!\.?$)/.test(name) || same(name) === "node_modules";
+/** Folders like ".obsidian", ".trash" and ".git", which Obsidian doesn't show either. ".." is no name but a way out, and after a space it is a sentence. */
+const isHidden = (name: string) => /^\.(?!\.$)\S/.test(name) || same(name) === "node_modules";
 
 export interface NoteFile {
   path: string; // relative to the vault
