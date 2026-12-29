@@ -18,7 +18,7 @@ function script(...steps: Step[]) {
   const rest = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const reply = await rest(url, init);
-    if (!String(url?.url ?? url).includes("/models?")) return reply;
+    if (!/\/models(\?|$)/.test(String(url?.url ?? url))) return reply;
     const { data } = await reply.json();
     return Response.json({ data: data.map((m: any) => ({ ...m, architecture: { input_modalities: m.id === "wide/model" ? ["text", "image"] : ["text"], output_modalities: ["text"] } })) });
   });
