@@ -1,6 +1,6 @@
 /** A small askvault server in memory. It gives the same answers as the real one, and can be slow, lose a reply, be away, or hold something damaged. */
 import { ITEM_KINDS, LARGEST_BODY, MOST_READ, PACKED, SAFE_ID, type Item, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Me, type Problem } from "@/lib/api";
-import { Desk, setDesk } from "@/lib/desk";
+import { Desk, deskIfOpen, setDesk } from "@/lib/desk";
 import { ServerProblem, type Remote } from "@/lib/remote";
 
 interface Row extends ItemVersion {
@@ -208,10 +208,22 @@ export async function stopDesk(): Promise<void> {
 }
 
 /** Resolves when everything is saved. */
-export async function allSaved(desk: Desk | null = inUse, ms = 4000): Promise<void> {
+export async function allSaved(desk: Desk | null = deskIfOpen(), ms = 4000): Promise<void> {
   const end = Date.now() + ms;
   while (desk?.unsaved().count) {
     if (Date.now() > end) throw new Error(`Not saved in time: ${JSON.stringify(desk.unsaved())}`);
     await new Promise((r) => setTimeout(r, 1));
   }
+}
+
+/** Another browser saves this, and this one hears of it. */
+export async function comesFromElsewhere(kind: ItemKind, id: string, data: unknown): Promise<void> {
+  await allSaved(); // the other browser has seen what was done here
+  itsServer.put(kind, id, data);
+  await deskIfOpen()!.refresh();
+}
+export async function deletedElsewhere(kind: ItemKind, id: string): Promise<void> {
+  await allSaved();
+  itsServer.delete(kind, id);
+  await deskIfOpen()!.refresh();
 }

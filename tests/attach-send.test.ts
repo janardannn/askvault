@@ -7,6 +7,7 @@ import { budgetFor, fitToBudget, getContextLength } from "@/lib/context";
 import type { Engine } from "@/lib/engine/protocol";
 import { contextUsage } from "@/lib/usage";
 import { engineFor } from "./engine-fakes";
+import { startDesk } from "./fake-server";
 import { ask, sent, script as start, VAULT, type Step } from "./fake-chat";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,7 +23,10 @@ function script(...steps: Step[]) {
     return Response.json({ data: data.map((m: any) => ({ ...m, architecture: { input_modalities: m.id === "wide/model" ? ["text", "image"] : ["text"], output_modalities: ["text"] } })) });
   });
 }
-beforeEach(() => script({ text: "ok" }));
+beforeEach(async () => {
+  await startDesk();
+  script({ text: "ok" });
+});
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const plan: AttachedNote = { kind: "note", title: "Plan", token: "[[Plan]]", tokens: 12, path: "Work/Plan.md", text: "# Plan\nLaunch in spring.", modifiedAt: "2024-03-01T00:00:00.000Z" };

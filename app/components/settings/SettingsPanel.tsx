@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Secrets } from "@/lib/secrets";
+import type { Secrets } from "@/app/lib/key";
 import { useActions, type SettingsSection } from "@/lib/use-actions";
 import type { CtxUsage } from "@/lib/usage";
 import { Dialog } from "../ui/Dialog";

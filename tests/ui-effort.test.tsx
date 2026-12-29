@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Choosing how long a model thinks, for all chats and for one. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
 import { getSettings, saveSettings } from "@/lib/settings";

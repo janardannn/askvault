@@ -5,14 +5,20 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
 import { createWorkspace } from "@/lib/create-workspace";
 import type { EngineConfig } from "@/lib/engine/protocol";
-import { saveSecrets } from "@/lib/secrets";
 import { excludedIn, getSettings, meaningIsOn, saveSettings } from "@/lib/settings";
 import { rememberVault, removeEverything } from "@/lib/store";
+import { comesFromElsewhere, serverInUse } from "./fake-server";
 import { createFakeWorkspace } from "./fake-workspace";
 import { FakeFolder } from "./fake-vault";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, control, MODELS, press, resetApp, type } from "./ui-app";
 
+vi.mock("@/lib/remote", async (original) => ({
+  ...(await original<typeof import("@/lib/remote")>()),
+  get remote() {
+    return serverInUse().remote;
+  },
+}));
 vi.mock("@/lib/create-workspace", () => ({ createWorkspace: vi.fn() }));
 
 type Handle = FileSystemDirectoryHandle;
@@ -50,15 +56,13 @@ test("a renamed vault starts with the folders that were left out of it, before a
   });
   let folder = vault("Fjord notes");
   Object.assign(window, { showDirectoryPicker: async () => folder });
-  const unlock = async () => {
+  const open = async () => {
     root = createRoot(document.body.appendChild(document.createElement("div")));
     root.render(<Page />);
-    type(await until(() => $("input[autocomplete=current-password]")), "my pass");
-    await press("Unlock");
+    type(await until(() => $("input[autocomplete=off]")), "sk-or-test");
+    await press("Choose vault folder and continue");
   };
-  await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
-  await unlock();
-  await press("Choose vault folder");
+  await open();
   await until(() => $(".app .starter"));
   leaveOut(id, ["Health"]);
   saveSettings({ meaning: { enabled: true, model: "baai/bge-m3", vaultId: id, providers: ["deepinfra"] } });
@@ -85,7 +89,7 @@ test("a renamed vault starts with the folders that were left out of it, before a
 
   root!.unmount();
   document.body.innerHTML = "";
-  await unlock();
+  await open();
   await until(() => $(".app .starter"));
   expect($(".notice")).toBeNull();
   expect(leftOut(id)).toEqual(["Health"]);
@@ -109,7 +113,7 @@ test("every vault the new one may have been counts, and only those", async () =>
 });
 
 test("the list every vault used to share still counts for each of them, also when another folder joins it", async () => {
-  localStorage.setItem("askvault.settings.v1", JSON.stringify({ excluded: ["Health"] }));
+  await comesFromElsewhere("setting", "settings", { excluded: ["Health"] });
   const old = vault("Notes");
   leaveOut("another vault", ["Work"]);
   await rememberVault(old);

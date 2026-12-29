@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, test, vi } from "vitest";
-import { onLocalChange } from "@/lib/db";
+import { desk } from "@/lib/desk";
 import type { NoteMeta } from "@/lib/engine/protocol";
 import {
   addPrompt, BUILT_IN, changePrompt, fillBlanks, loadPrompts, LONGEST_PROMPT, mergePrompts, MOST_PROMPTS, movePrompt, nextBlank, ownPrompts, promptsIn, removePrompt,
   savePrompts, showBuiltIn, shownBuiltIn, withoutProperties, type SavedPrompts,
 } from "@/lib/prompts";
 import { choosePromptFolder, engineConfig, getSettings, promptFolderIn, saveSettings } from "@/lib/settings";
-import { isSound } from "@/lib/storage/records";
+import { allSaved, comesFromElsewhere, serverInUse, startDesk } from "./fake-server";
 
-const KEY = "askvault.prompts.v1";
 const names = (s = loadPrompts()) => ownPrompts(s).map((p) => p.name);
-const sound = (s: SavedPrompts) => isSound({ kind: "preferences", id: "prompts", at: s.at, data: s });
+/** What is saved is what is used. */
+const isSaved = async () => (await allSaved(), expect(serverInUse().data("setting", "prompts")).toEqual(loadPrompts()));
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => startDesk());
 
 // ---- built in ---------------------------------------------------------------
 
@@ -34,9 +34,9 @@ test("the built-in prompts are complete, and every blank is one that is filled i
 
 // ---- the person's own -------------------------------------------------------
 
-test("a prompt can be added, changed, moved and deleted, and storage hears of each change", () => {
+test("a prompt can be added, changed, moved and deleted, and each change is saved", async () => {
   const heard = vi.fn();
-  const off = onLocalChange(heard);
+  const off = desk().onChange(heard);
   const a = addPrompt("Plan my day", "What is on for {{today}}?");
   const b = addPrompt("Recipes", "What can I cook?");
   addPrompt("Third", "x");
@@ -50,7 +50,7 @@ test("a prompt can be added, changed, moved and deleted, and storage hears of ea
   removePrompt(b.id);
   expect(names()).toEqual(["Plan", "Third"]);
   expect(heard).toHaveBeenCalledTimes(6);
-  expect(sound(loadPrompts())).toBe(true);
+  await isSaved();
   off();
 });
 
@@ -95,26 +95,21 @@ test("limits say what is wrong and what to do, and change nothing", () => {
   for (let i = 1; i < MOST_PROMPTS; i++) addPrompt(`P${i}`, "x");
   expect(() => addPrompt("One more", "x")).toThrow(/already have 200 prompts.*Delete one/);
   expect(loadPrompts().own).toHaveLength(MOST_PROMPTS);
-  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
-  });
-  expect(() => changePrompt(p.id, "Fits", "short")).toThrow(/no room left/);
-  full.mockRestore();
   expect(ownPrompts(loadPrompts())[0].text).toHaveLength(LONGEST_PROMPT);
 });
 
-test("damaged saved prompts never break anything, and the good ones stay", () => {
-  for (const odd of ["not json", "null", "7", '"text"', "[]", "[null]", '{"own":5,"removed":"x","hidden":{},"at":"soon"}', '{"own":[null,7,{},{"id":"../x","name":"a","text":"b"},{"id":"a","name":1,"text":"b"}],"at":-4}']) {
-    localStorage.setItem(KEY, odd);
+test("odd saved prompts never break anything, and the good ones stay", async () => {
+  for (const odd of ["7", '"text"', "[]", "[null]", '{"own":5,"removed":"x","hidden":{},"at":"soon"}', '{"own":[null,7,{},{"id":"../x","name":"a","text":"b"},{"id":"a","name":1,"text":"b"}],"at":-4}']) {
+    await comesFromElsewhere("setting", "prompts", JSON.parse(odd));
     expect(loadPrompts(), odd).toEqual({ at: 0, own: [], removed: [], hidden: [], hiddenAt: 0 });
     expect(shownBuiltIn(loadPrompts())).toEqual(BUILT_IN);
   }
-  localStorage.setItem(KEY, JSON.stringify({ own: [null, { id: "a", name: "Good", text: "x" }, { id: "a", name: "Good", text: "x" }, { id: "b" }], hidden: [BUILT_IN[0].id, 4], at: null }));
+  await comesFromElsewhere("setting", "prompts", { own: [null, { id: "a", name: "Good", text: "x" }, { id: "a", name: "Good", text: "x" }, { id: "b" }], hidden: [BUILT_IN[0].id, 4], at: null });
   expect(names()).toEqual(["Good"]);
   expect(shownBuiltIn(loadPrompts())).toHaveLength(BUILT_IN.length - 1);
   addPrompt("Next", "y");
   expect(names()).toEqual(["Good", "Next"]);
-  expect(sound(loadPrompts())).toBe(true);
+  await isSaved();
 });
 
 // ---- two browsers -----------------------------------------------------------
@@ -149,7 +144,6 @@ test("two versions are put together the same way in either order, and then stay 
   expect(ab.own.find((p) => p.id === shared.id)!.text).toBe("newer");
   expect(ab.hidden).toEqual([BUILT_IN[2].id]);
   expect(ab.at).toBeGreaterThan(Math.max(a.at, b.at));
-  expect(sound(ab)).toBe(true);
   for (const old of [a, b, base, EMPTY, ab]) expect(mergePrompts(old, ab)).toEqual(ab);
   // the later of two equal versions keeps its time, so nothing is copied again
   expect(mergePrompts({ ...ab, at: ab.at + 5 }, ab).at).toBe(ab.at + 5);

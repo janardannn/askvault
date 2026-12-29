@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { putChat } from "@/lib/chats";
 import { addPrompt } from "@/lib/prompts";

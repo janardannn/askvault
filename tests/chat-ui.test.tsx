@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { listChats } from "@/lib/chats";
 import { freeModel, sse, stubOpenRouter, until } from "./helpers";

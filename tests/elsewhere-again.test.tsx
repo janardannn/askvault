@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** The same for what was linked once and is sent again: a chat about a report, an edited question, a second step of an answer. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Report } from "@/lib/analysis/types";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";

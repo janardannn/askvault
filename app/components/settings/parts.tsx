@@ -1,7 +1,5 @@
 "use client";
 
-import { WrongPassphrase } from "@/lib/secrets";
-
 export type Result = { ok: boolean; text: string } | null;
 
 export function ResultLine({ result }: { result: Result }) {
@@ -51,10 +49,5 @@ export function Field(props: {
 
 export const failure = (err: unknown): Result => ({
   ok: false,
-  text:
-    err instanceof WrongPassphrase
-      ? "That passphrase isn't right. Nothing was changed."
-      : err instanceof Error && err.message
-        ? err.message
-        : "That didn't work. Nothing was changed.",
+  text: err instanceof Error && err.message ? err.message : "That didn't work. Nothing was changed.",
 });

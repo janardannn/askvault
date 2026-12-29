@@ -3,27 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveModel, startCatalog } from "@/lib/catalog";
 import { createWorkspace } from "@/lib/create-workspace";
-import { saveSecrets, unlockSecrets, WrongPassphrase, type Secrets } from "@/lib/secrets";
-import {
-  clearKey,
-  DEFAULT_MODEL,
-  ensureReadPermission,
-  loadKeyBlob,
-  loadModel,
-  loadVaultHandle,
-  loadVaultLabel,
-  rememberVault,
-  removeEverything,
-  saveModel,
-  saveVaultHandle,
-  saveVaultLabel,
-} from "@/lib/store";
+import { Desk, setDesk } from "@/lib/desk";
+import { remote } from "@/lib/remote";
+import { excludedAnywhere, getSettings, saveModel, useModel } from "@/lib/settings";
+import { ensureReadPermission, loadVaultLabel, rememberVault, removeEverything, saveVaultHandle, saveVaultLabel } from "@/lib/store";
 import { closeWorkspace } from "@/lib/use-workspace";
 import type { Workspace } from "@/lib/workspace";
 import { ErrorPage } from "./components/ErrorPage";
 import { Gate, type GatePhase } from "./components/gate/Gate";
 import { Shell } from "./components/shell/Shell";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
+import type { Secrets } from "./lib/key";
 
 interface Opened {
   workspace: Workspace;
@@ -38,27 +28,39 @@ export default function Page() {
   const [phase, setPhase] = useState<GatePhase>("loading");
   const [opened, setOpened] = useState<Opened | null>(null);
   const [secrets, setSecrets] = useState<Secrets | null>(null);
-  const [pref, setPref] = useState(DEFAULT_MODEL);
+  const pref = useModel();
   const [vaultLabel, setVaultLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const prefRef = useRef(pref);
   prefRef.current = pref;
   const openedRef = useRef<Opened | null>(null);
+  const deskRef = useRef<Desk | null>(null);
 
+  /** Nothing opens before the settings are here: they say which folders to leave out. */
+  const load = useCallback(async () => {
+    setError(null);
+    setPhase("loading");
+    const desk = new Desk(remote);
+    try {
+      await desk.open();
+      setDesk(desk);
+      excludedAnywhere(getSettings()); // throws when they are there but can't be read
+    } catch (err) {
+      void desk.close();
+      setError((err as Error).message);
+      return setPhase("away");
+    }
+    deskRef.current = desk;
+    setPhase("setup");
+  }, []);
   useEffect(() => {
     if (!window.showDirectoryPicker) return setPhase("unsupported");
-    setPref(loadModel());
     setVaultLabel(loadVaultLabel());
-    setPhase(loadKeyBlob() ? "locked" : "setup");
-  }, []);
-  useEffect(() => startCatalog(), []);
-  // the choice of model is shared by every tab
-  useEffect(() => {
-    const follow = () => setPref(loadModel());
-    window.addEventListener("storage", follow);
-    return () => window.removeEventListener("storage", follow);
-  }, []);
+    void load();
+  }, [load]);
+  const isLoaded = !["loading", "away", "unsupported"].includes(phase);
+  useEffect(() => (isLoaded ? startCatalog() : undefined), [isLoaded]);
 
   /** Lets go of the vault, so another tab or another folder can take over. */
   const close = useCallback(async () => {
@@ -67,24 +69,7 @@ export default function Page() {
     setOpened(null);
     if (was) await closeWorkspace(was.workspace);
   }, []);
-  useEffect(() => () => void close(), [close]);
-
-  // when the key or everything is removed in another tab, this one mustn't keep going, or write chats back
-  useEffect(() => {
-    const follow = () => {
-      if (!openedRef.current || loadKeyBlob()) return;
-      setSecrets(null);
-      setPhase("setup");
-      void close();
-    };
-    window.addEventListener("storage", follow);
-    return () => window.removeEventListener("storage", follow);
-  }, [close]);
-
-  const changePref = useCallback((model: string) => {
-    saveModel(model);
-    setPref(model);
-  }, []);
+  useEffect(() => () => void close().then(() => deskRef.current?.close()), [close]); // the last answer is saved first
 
   async function pickFolder(): Promise<FileSystemDirectoryHandle> {
     const dir = await window.showDirectoryPicker!({ mode: "read", id: "askvault-vault" });
@@ -127,30 +112,14 @@ export default function Page() {
     }
   }
 
-  const setup = (key: string, passphrase: string, model: string) =>
+  const setup = (key: string, model: string) =>
     step(
       async () => {
         const dir = await pickFolder();
-        const fresh: Secrets = { openrouter: key };
-        await saveSecrets(fresh, passphrase);
-        changePref(model);
-        await openVault(dir, fresh);
+        saveModel(model);
+        await openVault(dir, { openrouter: key });
       },
       (err) => `Setup couldn’t be finished. ${(err as Error)?.message ?? ""}`,
-    );
-
-  const unlock = (passphrase: string) =>
-    step(
-      async () => {
-        const unlocked = await unlockSecrets(passphrase);
-        setSecrets(unlocked);
-        // the key is unlocked; from here only the folder can be a problem
-        const stored = await loadVaultHandle().catch(() => null);
-        const allowed = stored && (await ensureReadPermission(stored, { prompt: true }).catch(() => false));
-        if (allowed) await openVault(stored, unlocked);
-        else setPhase("pickFolder");
-      },
-      (err) => (err instanceof WrongPassphrase ? err.message : "The key couldn’t be unlocked. Reload the page and try again."),
     );
 
   const choose = () =>
@@ -174,23 +143,15 @@ export default function Page() {
     await openVault(dir, now);
   }
 
+  /** Lets go of the key and the folder. Chats, reports and settings stay. */
   async function lock() {
-    setSecrets(null);
-    setError(null);
-    setPhase("locked");
-    await close();
-  }
-
-  /** Only the key goes. Chats, reports, settings and the vault choice stay. */
-  async function removeKey() {
-    clearKey();
     setSecrets(null);
     setError(null);
     setPhase("setup");
     await close();
   }
 
-  /** The workspace goes first: it holds the files and the database that are deleted. */
+  /** The workspace goes first: it holds the files that are deleted. */
   async function removeAll() {
     await close();
     await removeEverything();
@@ -209,11 +170,11 @@ export default function Page() {
             setSecrets(next);
           }}
           pref={pref}
-          onPref={changePref}
+          onPref={saveModel}
           onLock={() => void lock()}
           onAllow={() => ensureReadPermission(opened.handle, { prompt: true })}
           onChangeVault={changeVault}
-          onRemoveKey={() => void removeKey()}
+          onRemoveKey={() => void lock()}
           onRemoveAll={removeAll}
         />
       </ErrorBoundary>
@@ -224,10 +185,9 @@ export default function Page() {
       vaultLabel={vaultLabel}
       error={error}
       busy={busy}
+      onRetry={() => void load()}
       onSetup={(...args) => void setup(...args)}
-      onUnlock={(pass) => void unlock(pass)}
       onPickFolder={() => void choose()}
-      onRemoveKey={() => void removeKey()}
     />
   );
 }

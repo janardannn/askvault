@@ -7,7 +7,7 @@ import { keyOf } from "@/lib/attach/links";
 import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
 import { getChat, newChatId, setChatEffort, setChatModel, type StoredChat } from "@/lib/chats";
-import type { Secrets } from "@/lib/secrets";
+import type { Secrets } from "@/app/lib/key";
 import type { EffortChoice } from "@/lib/effort";
 import { chatFor, onlyIn, reportsIn } from "@/lib/thorough";
 import { saveSettings, useSettings } from "@/lib/settings";
@@ -93,10 +93,10 @@ export function Shell(props: ShellProps) {
   const model = resolveModel(chatPref);
   const info = infos[active] ?? emptyInfo(model);
   const library = useLibrary(workspace, (chat, said) => {
-    const shown = infos[chat.id];
-    if (!shown) return;
+    if (!sessions.some((s) => s.id === chat.id)) return;
+    const shown = infos[chat.id]; // missing for a moment when it was just opened
     const last = chat.messages.at(-1);
-    if (said && !(last && shown.ids.includes(last.id)) && !shown.busy && shown.sending !== "reading") load(chat);
+    if (said && !(last && shown?.ids.includes(last.id)) && !shown?.busy && shown?.sending !== "reading") load(chat);
     else follow(chat); // with the readings that were started elsewhere, which must not be started here again
   });
   /** Draws an open chat anew from what is stored. */

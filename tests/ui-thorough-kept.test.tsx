@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 /** Thorough in the chat never loses what was said, and never pays twice for one question. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { deleteChat, getChat, listChats, putChat, setThorough, type StoredChat } from "@/lib/chats";
-import { applyLocal } from "@/lib/storage/local";
-import { toRecord } from "@/lib/storage/records";
+import { deleteChat, getChat, listChats, putChat, saveTurn, setThorough, type StoredChat } from "@/lib/chats";
+import { desk, setDesk } from "@/lib/desk";
 import { chatFor, thoroughIn } from "@/lib/thorough";
+import { allSaved, browserOn, deletedElsewhere, serverInUse } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, eventually, key, MODELS, openApp, press, resetApp, toolCall, type } from "./ui-app";
 import { answers, box, card, cards, choose, front, newChat, openOld, plan, QUESTION, questions, report, saved, say, steady, SYNC, title, wait } from "./thorough-kit";
@@ -75,6 +74,7 @@ test("a report without a chat can still be opened after its question was edited,
   const chat = await saved();
   expect(chat.id).not.toBe("old");
 
+  await wait(50);
   await openOld(); // at once, with that chat still in front
   await until(() => card().querySelector(".coverage"));
   await newChat();
@@ -184,16 +184,22 @@ test("a tick here doesn't take away a report that was started elsewhere, and sho
 });
 
 test("a question from a second device doesn't make a reading look as if it never started", async () => {
-  const { storage, analysis } = await openApp({ ...steady, pace: 100 });
+  const { analysis } = await openApp({ ...steady, pace: 100 });
   await plan();
+  await allSaved();
+  const here = desk();
+  const there = await browserOn(serverInUse());
   const before = await saved(); // what the second device has
   await press("Start reading", card());
   await until(() => $(".run-running"));
-  const mine = await eventually(async () => ((await held(before.id)) ? getChat(before.id) : null));
-  const turn = (id: string, role: string, text: string) => ({ id, role, parts: [{ type: "text", text }] });
-  const theirs = { ...before, updatedAt: mine.editedAt! + 50, messages: [...before.messages, turn("q2", "user", "And the moorings?"), turn("a2", "assistant", "Six.")] };
-  await applyLocal(toRecord("chat", before.id, JSON.parse(JSON.stringify(theirs)))!);
-  storage.incoming();
+  await eventually(async () => held(before.id));
+  await allSaved();
+  const turn = (id: string, role: string, text: string) => ({ id, role, parts: [{ type: "text", text }] }) as never;
+  setDesk(there);
+  await saveTurn({ id: before.id, model: before.model, vaultLabel: before.vaultLabel, messages: [...before.messages, turn("q2", "user", "And the moorings?"), turn("a2", "assistant", "Six.")] });
+  setDesk(here);
+  await allSaved(there);
+  await here.refresh();
   await until(() => front().textContent!.includes("Six."));
   expect(card().textContent).not.toContain("No note was read");
   expect(await held(before.id)).toBe("r1");
@@ -326,10 +332,9 @@ test("a model that only read for a report isn't announced as a new one", async (
 });
 
 test("Start in a chat that another device deleted meanwhile goes on, and keeps the chat", async () => {
-  const { analysis, storage } = await openApp({ ...steady, pace: 30 });
+  const { analysis } = await openApp({ ...steady, pace: 30 });
   await plan();
-  await deleteChat((await saved()).id); // what a sync does
-  storage.incoming();
+  await deletedElsewhere("chat", (await saved()).id);
   await wait(100);
   expect(title()).toMatch(/relevant/); // the chat is still open here
   await press("Start reading", card());

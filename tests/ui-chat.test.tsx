@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import type { UIMessage } from "ai";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
-import { listDeletions } from "@/lib/db";
+import { allSaved, serverInUse } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, closeApp, control, eventually, MODELS, openApp, press, resetApp, toolCall, type } from "./ui-app";
 
@@ -210,7 +209,6 @@ const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 
 test("deleting a chat stops its answer, and nothing brings it back", async () => {
   const { finish, stopped } = slowly(() => sse("Too late."));
-  const before = (await listDeletions()).length;
   await openApp();
   await ask("a private question");
   await press("Delete chat a private question");
@@ -220,7 +218,8 @@ test("deleting a chat stops its answer, and nothing brings it back", async () =>
   finish();
   await settle();
   expect(await listChats()).toEqual([]);
-  expect(await listDeletions()).toHaveLength(before + 1);
+  await allSaved();
+  expect(serverInUse().ids("chat")).toEqual([]);
   expect($(".sidebar")!.textContent).not.toContain("a private question");
 });
 
@@ -229,6 +228,7 @@ test("locking stops an answer that is still being written, and keeps the questio
   const { engine } = await openApp();
   await ask("what about booking?");
   await eventually(async () => (await listChats()).length === 1);
+  await until(() => bodies.length === 1);
   await closeApp();
   finish();
   await settle();

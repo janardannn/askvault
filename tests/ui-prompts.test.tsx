@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -10,6 +9,7 @@ import { usePrompts } from "@/lib/use-prompts";
 import { VaultContext, type VaultView } from "@/lib/use-vault";
 import { WorkspaceContext } from "@/lib/use-workspace";
 import type { FakeNote } from "./fake-notes";
+import { comesFromElsewhere } from "./fake-server";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, closeApp, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
@@ -138,8 +138,7 @@ test("prompts are put in order and deleted from the keyboard", async () => {
 test("what another tab saves shows up here", async () => {
   await show();
   const at = Date.now();
-  localStorage.setItem("askvault.prompts.v1", JSON.stringify({ at, own: [{ id: "p1", name: "From there", text: "x", place: 0, at }] }));
-  window.dispatchEvent(new StorageEvent("storage", { key: "askvault.prompts.v1" }));
+  await comesFromElsewhere("setting", "prompts", { at, own: [{ id: "p1", name: "From there", text: "x", place: 0, at }] });
   await until(() => rows()[0] === "From there");
 });
 
@@ -302,7 +301,7 @@ test("a prompt that can't be read says why", async () => {
 
   // left out in another tab a moment ago, so this list still has it
   read.mockClear();
-  localStorage.setItem("askvault.settings.v1", JSON.stringify({ excluded: { v: ["prompts"] } }));
+  await comesFromElsewhere("setting", "settings", { excluded: { v: ["prompts"] } });
   await expect(textOf(prompts[1])).rejects.toThrow('"Standup" is in a folder you left out');
   expect(read).not.toHaveBeenCalled();
 });

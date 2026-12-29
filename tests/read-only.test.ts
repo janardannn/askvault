@@ -10,11 +10,17 @@ const sources = ["app", "lib"].flatMap((d) =>
     .map((f) => join(d, f)),
 );
 
-test("only the data-folder code can ask for write access or write files", () => {
-  const writers = sources.filter((f) =>
-    /\.createWritable\s*\(|mode:\s*["']readwrite/.test(readFileSync(join(root, f), "utf8")),
-  );
-  expect(writers.filter((f) => !f.startsWith(join("lib", "storage")))).toEqual([]);
+const using = (what: RegExp) => sources.filter((f) => what.test(readFileSync(join(root, f), "utf8")));
+
+test("nothing can ask for write access or write files", () => {
+  expect(using(/\.createWritable\s*\(|mode:\s*["']readwrite/)).toEqual([]);
+});
+
+test("the browser keeps the link to the folder and the look of the window, and nothing else", () => {
+  const link = ["lib/folder-store.ts", "lib/store.ts"];
+  expect(using(/\bindexedDB\b/).filter((f) => !link.includes(f))).toEqual([]);
+  expect(using(/\b(localStorage|sessionStorage)\.|document\.cookie|\bcaches\./).filter((f) => ![...link, "lib/use-stored.ts"].includes(f))).toEqual([]);
+  expect(using(/\bkept\b.*from "\.\/use-stored"/)).toEqual(["lib/use-layout.ts"]);
 });
 
 test("the vault is opened for reading only", () => {

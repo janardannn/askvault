@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** What only works when the parts of the window pass things on to each other. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { findNotes } from "@/app/lib/find";
 import type { Attached } from "@/lib/attach/types";

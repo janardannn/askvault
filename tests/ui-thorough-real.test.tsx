@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Thorough in the window with the real lib/analysis behind it, and a scripted model. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createAnalysis } from "@/lib/analysis";
 import type { AskRequest } from "@/lib/analysis/ask";

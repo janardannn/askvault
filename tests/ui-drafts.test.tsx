@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /** Going from chat to chat: nothing typed, asked or answered may get lost on the way. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { attachedIn } from "@/lib/attach/send";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
 import type { NotePage } from "@/lib/engine/protocol";
+import { comesFromElsewhere } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, closeApp, control, eventually, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
@@ -122,11 +122,10 @@ test("a sent question leaves nothing behind", async () => {
 test("a newer version of a chat from another device doesn't take what is typed with it", async () => {
   stubOpenRouter(MODELS, () => sse("ok"));
   await putChat(chat("c1", "Berths"));
-  const { storage } = await openApp();
+  await openApp();
   await openChat("Berths");
   type(box(), "still writing");
-  await putChat(chat("c1", "Berths", { updatedAt: 9, messages: [...chat("c1", "Berths").messages, words("user", "c1-3", "from the phone")] }));
-  storage.incoming();
+  await comesFromElsewhere("chat", "c1", chat("c1", "Berths", { updatedAt: 9, messages: [...chat("c1", "Berths").messages, words("user", "c1-3", "from the phone")] }));
   await until(() => front().textContent!.includes("from the phone"));
   expect(box().value).toBe("still writing");
 });

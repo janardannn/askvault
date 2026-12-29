@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** The lists of chats and reports, while things change here, in other tabs and on other devices. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getChat, listChats, putChat, saveTurn, setThorough, type StoredChat } from "@/lib/chats";
 import { sse, stubOpenRouter, until } from "./helpers";

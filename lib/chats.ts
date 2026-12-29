@@ -154,6 +154,26 @@ export async function importChats(raw: unknown): Promise<{ added: number; damage
 }
 
 /**
+ * Adds what another browser said in this chat to the messages here. `held` are
+ * the ids that were ever shown here, so what is missing now was taken out on
+ * purpose. A question and its answer stay together.
+ */
+function withUnseen(messages: UIMessage[], stored: UIMessage[] | undefined, held: ReadonlySet<string> | undefined): UIMessage[] {
+  const isNew = (m: UIMessage) => !!held && !held.has(m.id) && !messages.some((x) => x.id === m.id);
+  if (!stored?.some(isNew)) return messages;
+  const turns = (all: UIMessage[]) => all.reduce<UIMessage[][]>((sum, m) => (m.role === "user" || !sum.length ? [...sum, [m]] : [...sum.slice(0, -1), [...sum.at(-1)!, m]]), []);
+  const result = turns(messages);
+  let at = -1; // the turn the one before belongs to
+  for (const turn of turns(stored)) {
+    const same = result.findIndex(([first]) => first.id === turn[0].id);
+    const unseen = turn.filter(isNew);
+    if (same >= 0) result[(at = same)].push(...unseen);
+    else if (unseen.length) result.splice(++at, 0, unseen);
+  }
+  return result.flat();
+}
+
+/**
  * Save a turn's messages, preserving the original createdAt and refreshing
  * updatedAt + title. Skips empty conversations.
  */
@@ -167,6 +187,8 @@ export async function saveTurn(params: {
   pref?: string | null;
   /** The same for how long the model thinks. */
   effort?: EffortChoice | null;
+  /** The ids of all messages that were ever shown here. What is saved besides them was said in another browser, and stays. */
+  held?: ReadonlySet<string>;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
   late?: boolean;
 }): Promise<UIMessage[]> {
@@ -189,7 +211,7 @@ export async function saveTurn(params: {
       vaultLabel: params.vaultLabel,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-      messages: keepReports(messages, existing?.messages), // a reading can have been started in another tab
+      messages: withUnseen(keepReports(messages, existing?.messages), existing?.messages, params.held), // a reading can have been started in another tab
       events: params.events ?? existing?.events ?? [],
       pinned: existing?.pinned,
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),

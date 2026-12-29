@@ -1,5 +1,4 @@
 /** The real parts of an open vault, put together as the app does it. Only Chrome itself is played. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getChat, listChats, saveTurn } from "@/lib/chats";
 import { createWorkspace } from "@/lib/create-workspace";
@@ -8,8 +7,8 @@ import type { IndexStatus } from "@/lib/engine/protocol";
 import { closeWorkspace } from "@/lib/use-workspace";
 import type { Workspace } from "@/lib/workspace";
 import { fakeLocks, OFF, sharedFile } from "./engine-fakes";
+import { allSaved, startDesk, type FakeServer } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
-import { device } from "./storage-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const browser = vi.hoisted(() => ({ store: (_vaultId: string): Store => null! }));
@@ -47,12 +46,13 @@ class InProcess {
 }
 
 let vault: FakeFolder;
+let server: FakeServer;
 let locks: ReturnType<typeof fakeLocks>;
 let index: ReturnType<typeof sharedFile>;
 let open: Workspace[] = [];
 
-beforeEach(() => {
-  device()();
+beforeEach(async () => {
+  ({ server } = await startDesk());
   vault = new FakeFolder({ "Work/plan.md": "# Launch\nWe launch the harbour app in spring.", "Private/diary.md": "I dreamt of the harbour." }, "Garden");
   locks = fakeLocks();
   index = sharedFile();
@@ -78,7 +78,7 @@ async function openVault() {
 const say = (id: string, text: string) =>
   saveTurn({ id, model: "a/b", vaultLabel: "Garden", messages: [{ id: "m1", role: "user", parts: [{ type: "text", text }] }] });
 
-test("a vault opens, is searched, keeps a chat, copies it to a folder, and closes", async () => {
+test("a vault opens, is searched, keeps a chat, and closes", async () => {
   const ws = await openVault();
   const seen: IndexStatus[] = [];
   ws.engine.onStatus((s) => seen.push(s));
@@ -89,23 +89,20 @@ test("a vault opens, is searched, keeps a chat, copies it to a folder, and close
   expect((await ws.engine.readNote("Work/plan.md")).content).toContain("in spring");
   expect(await ws.analysis.list()).toEqual([]);
 
-  const data = new FakeFolder({}, "Data", true);
   const id = crypto.randomUUID();
   await say(id, "When do we launch?");
-  await ws.storage.connectFolder(data.handle);
-  expect(JSON.parse(data.files.get(`chats/${id}.json`)!.text)).toEqual(JSON.parse(JSON.stringify(await getChat(id))));
   await say(id, "And who tests it?");
-  await ws.storage.syncNow();
-  expect(data.files.get(`chats/${id}.json`)!.text).toContain("And who tests it?");
-  expect(ws.storage.status()).toMatchObject({ folder: { name: "Data", state: "ready" }, database: null });
+  await allSaved();
+  expect(server.data("chat", id)).toEqual(await getChat(id));
+  expect(JSON.stringify(server.data("chat", id))).toContain("And who tests it?");
 
   await closeWorkspace(ws);
   expect(index.file.openBy).toBeNull();
   await vi.waitFor(() => expect(locks.held.size).toBe(0));
   await expect(ws.engine.search("harbour")).rejects.toThrow(/closed/);
-  await say(crypto.randomUUID(), "Said after closing");
-  await ws.storage.syncNow();
-  expect(data.files.size).toBe(1);
+  await say(crypto.randomUUID(), "Said after closing"); // chats don't need the vault
+  await allSaved();
+  expect(server.ids("chat")).toHaveLength(2);
   expect(vault.files.size).toBe(2);
 });
 
@@ -113,9 +110,8 @@ test("closing at any moment while things are going on ends quietly", async () =>
   for (let i = 0; i < 400; i++) vault.write(`Many/${i}.md`, `note ${i} about the harbour`);
   for (const wait of [0, 1, 5, 20]) {
     const ws = await openVault();
-    const data = new FakeFolder({}, "Data", true);
     await say(crypto.randomUUID(), "hello");
-    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour"), ws.storage.connectFolder(data.handle)];
+    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour")];
     const results = Promise.allSettled(busy);
     await new Promise((r) => setTimeout(r, wait));
     await closeWorkspace(ws);

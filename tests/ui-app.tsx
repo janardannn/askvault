@@ -4,7 +4,7 @@ import { act } from "react";
 import { vi } from "vitest";
 import { Shell, type ShellProps } from "@/app/components/shell/Shell";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
-import { deleteChat, listChats } from "@/lib/chats";
+import { startDesk } from "./fake-server";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { freeModel, stubBrowser, until } from "./helpers";
 
@@ -16,7 +16,7 @@ export async function resetApp() {
   Element.prototype.setPointerCapture = () => {};
   localStorage.clear();
   resetCatalogForTests();
-  for (const c of await listChats()) await deleteChat(c.id);
+  await startDesk();
   vi.spyOn(console, "error").mockImplementation(() => {});
 }
 export async function closeApp() {

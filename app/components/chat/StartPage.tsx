@@ -5,7 +5,7 @@ import { ago, count, plural, shortDate } from "@/app/lib/format";
 import { askStarters, thoroughStarters, type Starter } from "@/app/lib/starters";
 import type { Report } from "@/lib/analysis/types";
 import type { StoredChat } from "@/lib/chats";
-import { meaningIsOn, useSettings } from "@/lib/settings";
+import { meaningIsOn, useMeaningOffer, useSettings } from "@/lib/settings";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -157,9 +157,8 @@ function MeaningOffer() {
   const { openSettings } = useActions();
   const settings = useSettings();
   const { notes } = useVault();
-  const key = `askvault.meaningOffer.${vaultId}`;
-  const [gone, setGone] = useState(() => localStorage.getItem(key) === "no");
-  if (gone || meaningIsOn(settings, vaultId)) return null;
+  const [isPutAway, putAway] = useMeaningOffer(vaultId);
+  if (isPutAway || meaningIsOn(settings, vaultId)) return null;
   return (
     <aside className="offer">
       <Icon name="meaning" size={20} />
@@ -170,7 +169,7 @@ function MeaningOffer() {
         </p>
       </div>
       <div className="offer-actions">
-        <button type="button" className="ghost-sm" onClick={() => { localStorage.setItem(key, "no"); setGone(true); }}>
+        <button type="button" className="ghost-sm" onClick={putAway}>
           Not now
         </button>
         <button type="button" className="primary-sm" onClick={() => openSettings("search")}>

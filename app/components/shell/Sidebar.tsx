@@ -19,7 +19,6 @@ import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { LibraryRow } from "./LibraryRow";
 import { NoteBrowser, NoteRow } from "./NoteBrowser";
-import { SavedTo } from "./SavedTo";
 import { useAdd } from "./use-add";
 
 type Section = "chats" | "reports" | "notes";
@@ -88,7 +87,6 @@ export function Sidebar(props: SidebarProps) {
           </div>
         </>
       )}
-      <SavedTo />
     </div>
   );
 }

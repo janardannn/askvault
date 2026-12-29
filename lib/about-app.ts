@@ -79,7 +79,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
   return {
     app: {
       name: "askvault",
-      what: "A website for Chrome that answers questions from an Obsidian vault. It has no server of its own.",
+      what: "A website that answers questions from an Obsidian vault. Its server signs the user in, saves their chats in a database of their own, and passes requests on to OpenRouter. It never gets the files of the vault.",
       canDo: CAN_DO,
       cannotDo: "Change, create or delete anything in the vault, open a website by itself, or remember one chat in another unless the user links it.",
     },
@@ -101,7 +101,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       alsoAnsweredHere: before.filter((id) => id !== model).map(labelFor),
     },
     whatIsSent: {
-      to: "OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company. askvault itself receives nothing.",
+      to: "OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company. It goes through the askvault server, which doesn't keep it.",
       what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
@@ -109,7 +109,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
         ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${searches} in one answer.`
         : "Off for this question, so nothing goes to a search company.",
       companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
-      stored: "Chats, reports and the search index are kept in this browser, plus the copies the user set up under Settings, Storage.",
+      stored: "Chats, reports, prompts and settings are saved in the user's own database, encrypted. Saved chats hold no text of notes, only where it was found. The search index stays in this browser.",
     },
     notes: {
       total: status.notes,

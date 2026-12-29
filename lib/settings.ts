@@ -192,6 +192,13 @@ export function engineConfig(settings: Settings, apiKey: string, vaultId: string
   };
 }
 
+const declined = stored<string[]>("meaning-offer", texts, { merge: (_, mine, theirs) => [...new Set([...theirs, ...mine])] });
+
+/** Whether the offer to search this vault by meaning was put away, and how to do that. */
+export function useMeaningOffer(vaultId: string): [isPutAway: boolean, putAway: () => void] {
+  return [useStored(declined).includes(vaultId), () => declined.set([...declined.get(), vaultId])];
+}
+
 // ---- the model ----------------------------------------------------------------
 
 export const DEFAULT_MODEL = AUTO_FREE;

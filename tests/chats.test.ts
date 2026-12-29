@@ -175,6 +175,36 @@ test("a rename there and a question here are both kept", async () => {
   await there.close();
 });
 
+const say = (id: string, role: string, text = id) => ({ id, role, parts: [{ type: "text", text }] }) as any;
+const idsIn = async () => (await allSaved(), server.data("chat", "c1").messages.map((m: any) => m.id));
+
+test("what was said there at the same time isn't lost when a question is saved here", async () => {
+  const start = [say("q1", "user"), say("a1", "assistant")];
+  await putChat(chat({ messages: start }));
+  await allSaved();
+  const [q2, q3] = [[say("q2", "user"), say("a2", "assistant")], [say("q3", "user"), say("a3", "assistant")]];
+  server.put("chat", "c1", { ...chat({ messages: [...start, ...q2] }), updatedAt: 500 }); // not heard of here
+  const held = new Set(["q1", "a1", "q3", "a3"]);
+  const turn = (messages: any[], late = false) => saveTurn({ id: "c1", messages, model: "a/b", vaultLabel: "Garden", held, late });
+  await turn([...start, q3[0]]);
+  expect(await idsIn()).toEqual(["q1", "a1", "q2", "a2", "q3"]);
+  await turn([...start, ...q3], true);
+  expect(await idsIn()).toEqual(["q1", "a1", "q2", "a2", "q3", "a3"]);
+});
+
+test("an answer that ends there later stays with its question", async () => {
+  const start = [say("q1", "user"), say("a1", "assistant")];
+  await putChat(chat({ messages: [...start, say("q2", "user"), say("q3", "user"), say("a3", "assistant")] }));
+  await saveTurn({ id: "c1", messages: [...start, say("q2", "user"), say("a2", "assistant")], model: "a/b", vaultLabel: "Garden", held: new Set(["q1", "a1", "q2", "a2"]) });
+  expect(await idsIn()).toEqual(["q1", "a1", "q2", "a2", "q3", "a3"]);
+});
+
+test("an earlier question that was edited here takes with it what came after, but not what was said there since", async () => {
+  await putChat(chat({ messages: [say("q1", "user"), say("a1", "assistant"), say("q2", "user"), say("a2", "assistant"), say("q4", "user"), say("a4", "assistant")] }));
+  await saveTurn({ id: "c1", messages: [say("q3", "user")], model: "a/b", vaultLabel: "Garden", held: new Set(["q1", "a1", "q2", "a2", "q3"]) });
+  expect(await idsIn()).toEqual(["q4", "a4", "q3"]);
+});
+
 test("a chat deleted there stays deleted when an answer ends here, and comes back with a new question", async () => {
   const turn = { id: "c1", messages: hello, model: "a/b", vaultLabel: "Garden" };
   await saveTurn(turn);

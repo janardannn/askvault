@@ -1,39 +1,28 @@
 /**
- * Local persistence — all on the user's machine, nothing server-side.
- *
- * - The encrypted API key blob + model preference live in localStorage.
- * - The picked vault's directory handle lives in IndexedDB (handles are
- *   structured-cloneable, so they survive reloads — the browser only re-asks
- *   for permission, not for the folder choice).
+ * What stays in this browser: the link to the picked folder, in IndexedDB.
+ * Links are structured-cloneable, so they survive reloads. The browser only
+ * asks for permission again, not for the folder.
  */
 
-import { AUTO_FREE } from "./catalog";
-import type { EncryptedBlob } from "./crypto";
-import { DB_NAME, openDb, HANDLES_STORE } from "./db";
 import { excludedIn, followOthers, getSettings, hasFollowed } from "./settings";
 import { canStillRead, isSameName, mayHaveFolder } from "./vault-browser";
 
-const KEY_BLOB = "askvault.keyBlob";
-const MODEL_PREF = "askvault.model";
 const VAULT_LABEL = "askvault.vaultLabel";
+const DB_NAME = "askvault";
+const HANDLES_STORE = "handles";
 
-export const DEFAULT_MODEL = AUTO_FREE;
-// the old built-in default, since removed from OpenRouter
-const RETIRED_DEFAULT = "openai/gpt-oss-120b:free";
-
-// ---- localStorage: encrypted key + prefs ----------------------------------
-
-export function saveKeyBlob(blob: EncryptedBlob): void {
-  localStorage.setItem(KEY_BLOB, JSON.stringify(blob));
-}
-
-export function loadKeyBlob(): EncryptedBlob | null {
-  const raw = localStorage.getItem(KEY_BLOB);
-  return raw ? (JSON.parse(raw) as EncryptedBlob) : null;
-}
-
-export function clearKey(): void {
-  localStorage.removeItem(KEY_BLOB);
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 3); // earlier versions kept chats in it as well, which are left as they are
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(HANDLES_STORE)) req.result.createObjectStore(HANDLES_STORE);
+    };
+    req.onsuccess = () => {
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
+    req.onerror = () => reject(req.error);
+  });
 }
 
 /** Everything askvault has saved in this browser. Never touches the vault. */
@@ -50,15 +39,6 @@ export async function removeEverything(): Promise<void> {
   // @ts-expect-error - async iteration isn't in TS's DOM types yet
   for await (const name of files.keys())
     await files.removeEntry(name, { recursive: true }).catch(() => {});
-}
-
-export function saveModel(model: string): void {
-  localStorage.setItem(MODEL_PREF, model);
-}
-
-export function loadModel(): string {
-  const saved = localStorage.getItem(MODEL_PREF);
-  return !saved || saved === RETIRED_DEFAULT ? DEFAULT_MODEL : saved;
 }
 
 export function saveVaultLabel(label: string): void {

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Web search, the cost before sending and the retries, the way a person meets them. */
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listChats } from "@/lib/chats";
 import { found } from "./fake-chat";

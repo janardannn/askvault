@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Next puts React on `document` itself (node_modules/next/dist/client/app-index.js:30 and 221), not on a div inside body. */
-import "fake-indexeddb/auto";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, test } from "vitest";
 import { Shell } from "@/app/components/shell/Shell";

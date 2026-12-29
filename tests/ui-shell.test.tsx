@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { loadAgentConfig, saveAgentConfig } from "@/lib/agent-config";
 import { listChats, putChat } from "@/lib/chats";
-import { onLocalChange } from "@/lib/db";
+import { desk } from "@/lib/desk";
+import { allSaved, comesFromElsewhere, serverInUse } from "./fake-server";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, $$, ask, closeApp, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
@@ -121,10 +121,9 @@ test("chats are grouped, found by name, and deleted only after a second press", 
   expect(bodies).toHaveLength(0); // and sends nothing
 });
 
-test("a chat brought in by a sync appears by itself", async () => {
-  const { storage } = await openApp();
-  await putChat({ ...chat, id: "far", title: "From the laptop", updatedAt: Date.now() });
-  storage.incoming();
+test("a chat from another browser appears by itself", async () => {
+  await openApp();
+  await comesFromElsewhere("chat", "far", { ...chat, id: "far", title: "From the laptop", updatedAt: Date.now() });
   await until(() => $(".sidebar")?.textContent?.includes("From the laptop"));
 });
 
@@ -206,20 +205,21 @@ test("a problem with the key, credit or provider leads to the settings that fix 
 });
 
 test("assistant preferences from another device are used and shown at once, and a change adds to them", async () => {
-  const { storage } = await openApp();
+  await openApp();
   await press("Settings");
   await press("Assistant", await until(() => $(".settings-nav")));
   const box = await until(() => $<HTMLTextAreaElement>("textarea[aria-label='Extra instructions']"));
-  saveAgentConfig({ presets: ["terse"], custom: "Always answer in Hindi" }, { announce: false }); // as a sync does
-  storage.incoming();
+  await comesFromElsewhere("setting", "assistant", { presets: ["terse"], custom: "Always answer in Hindi" });
   await until(() => box.value === "Always answer in Hindi");
 
   let told = 0;
-  const off = onLocalChange(() => told++);
+  const off = desk().onChange(() => told++);
   await press("Backlink-aware");
   off();
   expect(loadAgentConfig()).toEqual({ presets: ["terse", "backlinks"], custom: "Always answer in Hindi" });
-  expect(told).toBe(1); // so storage copies it
+  expect(told).toBe(1);
+  await allSaved();
+  expect(serverInUse().data("setting", "assistant")).toEqual(loadAgentConfig());
 
   key("Escape");
   await until(() => !$(".settings"));
