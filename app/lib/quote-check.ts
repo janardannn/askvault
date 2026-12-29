@@ -5,21 +5,28 @@
 
 import type { UIMessage } from "ai";
 import { CITATION } from "@/lib/analysis/citations";
+import type { Graph } from "@/lib/memory/graph";
 import { checkQuotations, isTitleCase, lengthOf, SAID, SAID_BEFORE, unstuck, type Missed } from "@/lib/analysis/quotations";
 import { buildNoteIndex, findMentions } from "./note-index";
-import { hasWords, mayHoldMore, seenIn, wordsByNote, wordsIn } from "./seen-text";
+import { hasWords, mayHoldMore, recalledIn, seenIn, wordsByNote, wordsIn, type Seen } from "./seen-text";
 
 const NONE: string[] = [];
 const checked = new WeakMap<UIMessage, string[]>();
 
-/** For a finished answer. Worked out once, since neither it nor what came before it changes. */
-export function quotesNotFound(messages: UIMessage[], at: number): string[] {
+/**
+ * For a finished answer. Worked out once, since neither it nor what came before it
+ * changes, but not before everything it could quote is here. `memory` is null while it is locked.
+ */
+export function quotesNotFound(messages: UIMessage[], at: number, memory: Graph | null = null): string[] {
   if (messages[at]?.role !== "assistant") return NONE;
   const known = checked.get(messages[at]);
   if (known) return known;
   const before = messages.slice(0, at);
-  if (before.some((m) => seenIn(m).missing)) return NONE; // the words may be in that report, which can still come
-  const quotes = check(messages[at], before);
+  const all = [...before, messages[at]];
+  if (all.some((m) => seenIn(m).missing)) return NONE; // the words may be in there, and it can still come
+  const recalled = recalledIn(all, memory);
+  if (!recalled) return NONE;
+  const quotes = check(messages[at], before, recalled);
   checked.set(messages[at], quotes);
   return quotes;
 }
@@ -35,11 +42,11 @@ const EMPHASISED = new RegExp(String.raw`\b(?:${SAID}|words)\b[^.!?]{0,80}\s[*_]
 const SHORT = 5; // words. Up to here it can be a title, a name or a figure of speech
 const LEAST = 3;
 
-function check(answer: UIMessage, before: UIMessage[]): string[] {
+function check(answer: UIMessage, before: UIMessage[], recalled: Seen): string[] {
   const text = unstuck(textOf(answer));
   if (!QUOTED.test(text) && !EMPHASISED.test(text)) return NONE;
   const answered = Date.parse((answer.metadata as { createdAt?: string } | undefined)?.createdAt ?? "");
-  const everything = [...before, answer].map(seenIn);
+  const everything = [...before.map(seenIn), seenIn(answer), recalled];
   if (everything.some((s) => s.picture)) return NONE; // the words may be in the picture
   // or in a report as it was then. One that was still being read had no words yet
   if (everything.some((s) => s.writtenAt > answered && !(s.firstAt > answered))) return NONE;

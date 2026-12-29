@@ -22,6 +22,7 @@ import { isThorough, thoroughIn } from "@/lib/thorough";
 import { isMarkdown } from "@/lib/vault-browser";
 import { useInstead } from "@/lib/use-workspace";
 import { useActions } from "@/lib/use-actions";
+import { useGraph, useMemory } from "@/lib/use-memory";
 import { Gem } from "../Gem";
 import { ThoroughAnswer, type ThoroughTools } from "../thorough/ThoroughAnswer";
 import { CopyButton } from "../ui/controls";
@@ -70,6 +71,8 @@ const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool
 
 /** The conversation, with markers and errors where they happened. */
 export function Messages({ messages, read, events, busy, tryNumber, selected, onSources, onRetry, onThorough, onSuggested, onReply, tools }: MessagesProps) {
+  const { memory } = useMemory();
+  const graph = useGraph();
   const last = messages.at(-1);
   const lastEvent = events.at(-1);
   const after = (id: string | null) =>
@@ -125,7 +128,7 @@ export function Messages({ messages, read, events, busy, tryNumber, selected, on
             <Answer
               message={m}
               live={isLive(m)}
-              notFound={isLive(m) || !read ? NO_QUOTES : quotesNotFound(read, i)}
+              notFound={isLive(m) || !read ? NO_QUOTES : quotesNotFound(read, i, memory && graph)}
               selected={m.id === selected}
               onSources={onSources}
               asked={askedBy(i)}

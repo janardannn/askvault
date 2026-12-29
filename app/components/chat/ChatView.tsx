@@ -164,7 +164,7 @@ export function ChatView(props: ChatViewProps) {
     if (busy) announce("Looking through your notes");
     else if (events.at(-1)?.kind === "error") announce("The answer failed");
     else {
-      const { length } = quotesNotFound(whole ?? messages, messages.length - 1);
+      const { length } = quotesNotFound(whole ?? messages, messages.length - 1, memory?.graph);
       const last = messages.at(-1);
       const cut = (last?.metadata as Partial<MessageMeta> | undefined)?.cut;
       const ended = !last || !cut ? "Answer ready" : hidden ? "The answer in another chat isn’t finished." : cutShort(cut === "limit", !textOf(last));
