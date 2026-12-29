@@ -27,6 +27,13 @@ function limits(input: any): string {
   return out.length ? ` ${out.join(", ")}` : "";
 }
 
+/** Of a web search that wasn't made: how many the answer had made before it. null for any other. Earlier versions called it an error. */
+export function searchLimit(part: any): number | null {
+  if (part?.type !== "tool-search_web") return null;
+  const said = part.state === "output-error" ? /^Only (\d+) web searches fit/.exec(String(part.errorText))?.[1] : part.output?.limit;
+  return Number(said) || null;
+}
+
 const quoted = (s: unknown) => (s ? ` “${String(s)}”` : "");
 const list = (x: any): any[] => (Array.isArray(x) ? x : []);
 
@@ -80,6 +87,7 @@ export function toolText(part: any): ToolText {
     case "tool-search_web": {
       const words = quoted(output?.searched ?? input?.query);
       const pages = list(output?.pages).length;
+      if (searchLimit(part)) return { icon: "globe", doing: `Searching the web for${words}`, did: `Didn’t search the web for${words}` };
       return { icon: "globe", doing: `Searching the web for${words}`, did: `Searched the web for${words}`, result: ok ? (pages ? plural(pages, "page") : "nothing found") : undefined };
     }
     case "tool-about_askvault":
@@ -99,13 +107,15 @@ export function summarize(parts: any[]): string {
   const reads = n("read_note");
   const lists = n("list_notes");
   const links = n("related_notes");
-  const web = n("search_web");
+  const over = parts.filter(searchLimit).length;
+  const web = n("search_web") - over;
   const out = [
     searches && `searched ${times(searches)}`,
     lists && (lists === 1 ? "listed notes" : `listed notes ${times(lists)}`),
     reads && `read ${plural(reads, "note")}`,
     links && "followed links",
-    web && `searched the web ${times(web)}`,
+    web > 0 && `searched the web ${times(web)}`,
+    over > 0 && "reached the web search limit",
     n("about_askvault") && "looked up how askvault is set up",
   ].filter(Boolean) as string[];
   const text = out.join(", ") || plural(parts.length, "step");

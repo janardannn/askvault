@@ -10,7 +10,7 @@ import { WEB_PRICE } from "./web-search";
 /** askvault's instructions and what its tools can do, which go along with every request. A test holds these to what is really sent. */
 export const FIXED_TOKENS = 1_900;
 /** The same for web search, while it is on. */
-export const WEB_FIXED_TOKENS = 330;
+export const WEB_FIXED_TOKENS = 380;
 /** An answer of about 400 words. */
 const ANSWER_TOKENS = 550;
 

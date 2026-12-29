@@ -1,10 +1,11 @@
 /** Web search: what leaves the browser, what comes back, and who pays for it. */
 import { beforeEach, expect, test, vi } from "vitest";
 import { quotesNotFound } from "@/app/lib/quote-check";
-import { summarize, toolText } from "@/app/lib/tool-text";
+import { searchLimit, summarize, toolText } from "@/app/lib/tool-text";
 import { webPagesIn } from "@/app/lib/web-pages";
 import { mayUseWeb } from "@/lib/attach/send";
 import { refreshCatalog, resetCatalogForTests, type CatalogModel } from "@/lib/catalog";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { checkChat } from "@/lib/storage/records";
 import { resultOf, searchModels, searchWeb, WEB_SEARCHES } from "@/lib/web-search";
 import { ask, found, script, sent, user, web } from "./fake-chat";
@@ -67,14 +68,50 @@ test("a search with a price nobody told leaves the rest of the cost as it is", a
   expect((await ask(Q, on)).metadata.usage).toMatchObject({ web: 1, cost: 0.003 });
 });
 
-test("one answer gets five searches, and every answer starts counting again", async () => {
+test("the model knows how many searches it has, and going over that is no failure", async () => {
   script(...Array.from({ length: WEB_SEARCHES + 1 }, (_, i) => search(`tides ${i}`)), { text: "Enough." });
   const first = await ask(Q, on);
+  expect(system(sent[0])).toContain("At most 5 searches");
+  expect(sent[1].messages.at(-1).content).toContain('"leftForThisAnswer":4');
   expect(web.sent).toHaveLength(WEB_SEARCHES);
-  expect(results(first).at(-1)).toMatchObject({ state: "output-error", errorText: expect.stringContaining("Only 5 web searches") });
+  expect(results(first).map((p: any) => p.state)).toEqual(Array(WEB_SEARCHES + 1).fill("output-available"));
+  expect(results(first).at(-1).output).toMatchObject({ searched: "tides 5", pages: [], limit: 5 });
+  expect(sent.at(-1).messages.at(-1).content).toContain("Answer from what you have");
+  expect(first.parts.at(-1).text).toBe("Enough.");
+  expect(first.metadata.usage.web).toBe(WEB_SEARCHES); // the last one cost nothing
+  // every answer starts counting again
   script(search("tides again"), { text: "Done." });
   await ask([...Q, first, user("2", "And tomorrow?")], on);
   expect(web.sent).toHaveLength(1);
+});
+
+test("the person can allow more searches", async () => {
+  script({ calls: Array.from({ length: 12 }, (_, i): [string, object] => ["search_web", { query: `tides ${i}` }]), usage: usage(0.001) }, { text: "Enough." });
+  const reply = await ask(Q, { ...on, getOptions: () => ({ ...DEFAULT_SETTINGS.chat, searches: 10 }) });
+  expect(system(sent[0])).toContain("At most 10 searches");
+  expect(web.sent).toHaveLength(10);
+  expect(results(reply).filter((p: any) => p.output.limit === 10)).toHaveLength(2);
+});
+
+test("words that are refused before anything is sent don't use up a search", async () => {
+  script(search("a private sentence ".repeat(12)), ...Array.from({ length: WEB_SEARCHES }, (_, i) => search(`tides ${i}`)), { text: "Enough." });
+  const reply = await ask(Q, on);
+  expect(web.sent).toHaveLength(WEB_SEARCHES);
+  expect(results(reply).some((p: any) => p.output?.limit)).toBe(false);
+});
+
+test("a search over the limit is told as what it is, also in a chat from before", () => {
+  const over = { type: "tool-search_web", state: "output-available", input: { query: "tides" }, output: { searched: "tides", pages: [], limit: 5 } };
+  const before = { type: "tool-search_web", state: "output-error", input: { query: "tides" }, errorText: "Only 5 web searches fit in one answer. Answer from what you have." };
+  const fine = { type: "tool-search_web", state: "output-available", input: { query: "x" }, output: { searched: "x", pages: [] } };
+  for (const part of [over, before]) {
+    expect(searchLimit(part)).toBe(5);
+    expect(toolText(part)).toMatchObject({ did: "Didn’t search the web for “tides”" });
+    expect(toolText(part).result).toBeUndefined();
+  }
+  expect(searchLimit(fine)).toBeNull();
+  expect(searchLimit({ ...before, errorText: "The web search took too long." })).toBeNull();
+  expect(summarize([fine, fine, over, before])).toBe("Searched the web twice, reached the web search limit");
 });
 
 test("what was found stays in the chat after the switch is off again", async () => {

@@ -23,7 +23,8 @@ indexed and searched inside your browser.
   and askvault's own instructions. Click it for the size of each part and every linked piece.
 - **Search the web**, off until you press Web on the message box. Every search is shown in
   the chat with its exact words, and the pages it found are linked under the answer. A
-  search costs about $0.01, and one answer can make at most 5.
+  search costs about $0.01, and one answer can make at most 5, or 10 or 20
+  if you choose so under Settings, Advanced.
 - **Saved prompts.** Type `/` at the start of the box. Some are built in, you can write
   your own, and every note in a folder you choose can be one. Blanks such as `{{today}}`
   and `{{note}}` are filled in, and Tab goes through the others.

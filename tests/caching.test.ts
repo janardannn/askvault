@@ -264,7 +264,7 @@ test("a choice counts from the next question, not in the middle of an answer", a
   let chosen: ChatOptions = DEFAULT_SETTINGS.chat;
   script(...reading(3), { text: "ok" });
   const { engine } = await engineFor(BIG);
-  const getOptions = () => (sent.length === 1 ? (chosen = { reuse: "off", steps: 8, matches: 4, space: 16_000, length: 0 }) : chosen);
+  const getOptions = () => (sent.length === 1 ? (chosen = { reuse: "off", steps: 8, matches: 4, searches: 5, space: 16_000, length: 0 }) : chosen);
   await chat(["q", "r"], { engine: engine as unknown as Engine, getModel: () => "anthropic/claude-sonnet-5.6", chatId: ID, getOptions });
   chosen = { ...chosen, reuse: "off" };
   expect(sent.slice(0, 4).every((r) => r.cache_control && r.session_id)).toBe(true);

@@ -499,15 +499,17 @@ const pick = (title: string, option: string) =>
 
 test("what a chat may use can be chosen, and put back", async () => {
   const { body } = await show("Advanced");
-  expect($$(".settings-body .segmented label.on").map((l) => l.textContent)).toEqual(["Standard", "16", "8", "All it can hold", "No limit"]);
+  expect($$(".settings-body .segmented label.on").map((l) => l.textContent)).toEqual(["Standard", "16", "8", "5", "All it can hold", "No limit"]);
   expect(body!.textContent).toContain("is free, so there is nothing to save.");
   expect(body!.textContent).not.toContain("Back to the usual settings");
   await pick("Reuse text that was already sent", "Longer");
   await pick("Steps per answer", "32");
   await pick("Sections per search", "4");
+  await pick("Web searches per answer", "20");
+  expect(body!.textContent).toContain("About $0.16 for one answer when it uses all 20");
   await pick("Most text sent at once, in tokens", "16k");
   await pick("Longest answer, in tokens", "4k");
-  expect(getSettings().chat).toEqual({ reuse: "long", steps: 32, matches: 4, space: 16_000, length: 4_000 });
+  expect(getSettings().chat).toEqual({ reuse: "long", steps: 32, matches: 4, searches: 20, space: 16_000, length: 4_000 });
   expect(body!.textContent).toContain("that is about 16k tokens");
   await press("Back to the usual settings");
   expect(getSettings().chat).toEqual(DEFAULT_SETTINGS.chat);

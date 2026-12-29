@@ -26,7 +26,7 @@ import { describeLimits, vaultTools } from "./engine/tools";
 import { withoutLeftOut } from "./history";
 import { DEFAULT_SETTINGS, type ChatOptions, type Reuse } from "./settings";
 import { steady, type Spent } from "./steady";
-import { WEB_OFF, WEB_ON, webTools } from "./web-search";
+import { WEB_OFF, webOn, webTools } from "./web-search";
 
 const INSTRUCTIONS = `You are askvault, an assistant that answers questions from the user's own Obsidian vault.
 
@@ -140,7 +140,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
     execute: () => opts.getAbout(),
   });
   /** New for every answer, since it counts its searches. */
-  const web = () => webTools(() => ({ apiKey: opts.apiKey, model: opts.getModel(), allowTraining: !!opts.allowTraining?.() }));
+  const web = (most?: number) => webTools(() => ({ apiKey: opts.apiKey, model: opts.getModel(), allowTraining: !!opts.allowTraining?.() }), most);
 
   return new ToolLoopAgent({
     model: model(opts.getModel(), options().reuse),
@@ -160,12 +160,12 @@ export function createVaultAgent(opts: VaultAgentOptions) {
           `The user limited this chat to notes ${limited}. The tools only return those. If that may be why something is missing, say so.`,
         );
       const online = !!opts.getWeb?.();
-      parts.push(online ? WEB_ON : WEB_OFF);
+      const { reuse, steps, matches, searches, space, length } = options();
+      parts.push(online ? webOn(searches) : WEB_OFF);
       const extra = opts.getExtra?.().trim();
       if (extra) parts.push(extra);
       const instructions = parts.join("\n\n");
       const id = opts.getModel();
-      const { reuse, steps, matches, space, length } = options();
       const budget = budgetFor(await getContextLength(id), space);
       let told = false;
       return {
@@ -173,7 +173,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         model: model(id, reuse),
         maxOutputTokens: longestFor(id, length),
         instructions,
-        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...(online && web()) },
+        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...(online && web(searches)) },
         stopWhen: stepCountIs(steps),
         // tool results pile up inside one answer, so what fits is worked out before every step
         prepareStep: ({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) => {

@@ -12,11 +12,12 @@ import { tool } from "ai";
 import { z } from "zod";
 import { expiresSoon, getCatalogState, type CatalogModel } from "./catalog";
 import { rawError, worthAnotherTry } from "./errors";
+import { DEFAULT_SETTINGS } from "./settings";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** The most searches in one answer. */
-export const WEB_SEARCHES = 5;
+/** The most searches in one answer, unless the person chose another number. */
+export const WEB_SEARCHES: number = DEFAULT_SETTINGS.chat.searches;
 /** What one costs, in US dollars: $0.007 for the search, and the rest for the model that asks for it. */
 export const WEB_PRICE = 0.008;
 /** Who searches. */
@@ -43,6 +44,10 @@ export interface WebResult {
   summary?: string;
   /** US dollars, or null when OpenRouter didn't say. */
   cost: number | null;
+  /** How many more searches this answer may make. */
+  left?: number;
+  /** Set when nothing was searched, because the answer had used up this many. */
+  limit?: number;
 }
 
 export interface WebOptions {
@@ -62,11 +67,17 @@ export function searchModels(models: CatalogModel[], own: string, now = Date.now
   return [...new Set([...(cheap ? [own] : []), ...quick.slice(0, 3), own])].slice(0, 3);
 }
 
-/** One search. Rejects with a sentence for the person and the model. */
-export async function searchWeb(words: string, { apiKey, model, allowTraining }: WebOptions, signal?: AbortSignal): Promise<WebResult> {
+/** The words to send. Refuses what is too long to be only that. */
+function queryFrom(words: string): string {
   const query = words.replace(/\s+/g, " ").trim();
   if (!query) throw new Error("There were no words to search for.");
   if (query.length > LONGEST_QUERY) throw new Error(`A web search can have at most ${LONGEST_QUERY} characters. Search again with a few specific words.`);
+  return query;
+}
+
+/** One search. Rejects with a sentence for the person and the model. */
+export async function searchWeb(words: string, { apiKey, model, allowTraining }: WebOptions, signal?: AbortSignal): Promise<WebResult> {
+  const query = queryFrom(words);
   const { models } = getCatalogState();
   let problem: unknown;
   for (const id of searchModels(models, model)) {
@@ -183,21 +194,27 @@ export function webTools(options: () => WebOptions, most = WEB_SEARCHES) {
         query: z.string().describe("What to look for, in a few specific words. The user sees them, and they leave the user's device."),
       }),
       execute: async ({ query }, { abortSignal }): Promise<WebResult> => {
-        if (done >= most) throw new Error(`Only ${most} web searches fit in one answer. Answer from what you have.`);
-        done++;
-        return searchWeb(query, options(), abortSignal);
+        const words = queryFrom(query); // what is refused here doesn't count
+        // no error: nothing went wrong, and the answer goes on
+        if (done >= most) return { searched: words, pages: [], cost: null, limit: most };
+        const left = most - ++done;
+        return { ...(await searchWeb(words, options(), abortSignal)), left };
       },
       // what it cost is for the person
       toModelOutput: ({ output }) => {
-        const { cost: _, ...rest } = Object(output) as WebResult;
-        return { type: "json", value: rest as any };
+        const { cost: _, left, limit, ...rest } = Object(output) as WebResult;
+        const value = limit
+          ? { notSearched: rest.searched, why: `This answer has used all ${limit} of its web searches. Answer from what you have, and say what you couldn't check. The user's next question gets new ones.` }
+          : { ...rest, ...(left !== undefined && { leftForThisAnswer: left }) };
+        return { type: "json", value: value as any };
       },
     }),
   };
 }
 
 /** For the instructions, while it is on. */
-export const WEB_ON = `The user turned on web search for this question, with search_web:
+export const webOn = (most = WEB_SEARCHES) => `The user turned on web search for this question, with search_web:
+- At most ${most} searches for this answer. Plan them: one for each thing that matters, not the same again in other words. When they are used up, answer from what you have and say what you couldn't check.
 - Use it for what isn't in the notes, or when the user asks about the world outside them. For the user's own notes and life, search the notes.
 - The search words leave the user's device. Never put private things from the notes in them, such as names of people, health, money or whole sentences, unless the user asked to search for exactly that.
 - After each thing you take from a page, link the page as [title](address), with the address exactly as search_web returned it. Never write an address from memory.

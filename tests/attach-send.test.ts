@@ -353,7 +353,7 @@ test("a picture counts for what looking at it takes, and goes with its question 
   // two million characters, and nothing has to go
   const onCompact = vi.fn();
   script({ text: "A boat." }, { text: "Blue." }, { text: "ok" });
-  const opts = { getModel: () => "wide/model", onCompact, getOptions: () => ({ reuse: "short", steps: 16, matches: 8, space: 16_000, length: 0 }) as const };
+  const opts = { getModel: () => "wide/model", onCompact, getOptions: () => ({ reuse: "short", steps: 16, matches: 8, searches: 5, space: 16_000, length: 0 }) as const };
   const messages = await chat([question("What is this?", [big]), question("What colour?")], opts);
   expect(onCompact).not.toHaveBeenCalled();
   expect(body(1)).toContain(BIG_URL);

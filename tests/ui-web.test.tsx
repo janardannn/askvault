@@ -56,6 +56,27 @@ test("the web is off until it is turned on, and then every search and page can b
   expect(searches()).toHaveLength(1);
 });
 
+test("an answer that runs out of searches says so plainly, and leads to where that can be changed", async () => {
+  let n = 0;
+  chat = () => (n++ < 6 ? toolCall("search_web", { query: `tides ${n}` }) : sse(LINKED));
+  await open();
+  web()!.click();
+  await until(isOn);
+  expect(composer().textContent).toContain("at most 5 times for one answer");
+  await ask("Compare the tides of six harbours");
+  await until(() => $(".web-pages") && !control("Stop"));
+  expect(searches()).toHaveLength(5);
+  const steps = $(".steps")!;
+  expect(steps.textContent).toMatch(/searched the web 5 times, reached the web search limit/i);
+  expect(steps.textContent).not.toMatch(/failed|Couldn’t finish/);
+  await press(/reached the web search limit/i);
+  await until(() => $(".steps-note"));
+  expect(steps.textContent).toContain("Didn’t search the web for “tides 6”");
+  expect($(".steps-note")!.textContent).toContain("One answer can search the web 5 times");
+  await press("Change the limit");
+  await until(() => document.body.textContent!.includes("Web searches per answer"));
+});
+
 test("a chat that is opened again has the switch as it was, and a new chat has it off", async () => {
   await open();
   web()!.click();

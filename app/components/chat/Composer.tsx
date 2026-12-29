@@ -20,7 +20,7 @@ import { usePrompts } from "@/lib/use-prompts";
 import { useVault } from "@/lib/use-vault";
 import type { ChatSize } from "@/lib/usage";
 import { useWorkspace } from "@/lib/use-workspace";
-import { WEB_COMPANY, WEB_PRICE, WEB_SEARCHES } from "@/lib/web-search";
+import { WEB_COMPANY, WEB_PRICE } from "@/lib/web-search";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/controls";
 import { AddFilesButton } from "./AddFilesButton";
@@ -53,7 +53,7 @@ export interface Draft {
 
 const NONE: Linked[] = [];
 const TAB_IN_BLANKS = "Tab goes to the next blank. Escape, then Tab, leaves the box.";
-const WEB_NOTE = `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${WEB_SEARCHES} times for one answer.`;
+const webNote = (searches: number) => `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${searches} times for one answer.`;
 const messageOf = (err: unknown, otherwise: string) => (err instanceof Error && err.message ? err.message : otherwise);
 
 export function Composer({
@@ -144,7 +144,7 @@ export function Composer({
   // what it costs to send, known before it is sent. Not while an answer is written, when the chat still grows
   const isAsking = !thorough && !busy && (!!text.trim() || links.length > 0);
   const chat = useMemo(() => (isAsking ? chatSize(replaces) : null), [isAsking, chatSize, replaces]);
-  const { reuse } = useSettings().chat;
+  const { reuse, searches } = useSettings().chat;
   const cost = isAsking ? sendCost({ model, text, linked: linked.tokens, chat, extra, web, reuse }) : null;
 
   // ---- what is said under the box, and while sending
@@ -491,7 +491,7 @@ export function Composer({
       )}
       {web && (
         <div className="composer-scope">
-          <span className="composer-note">{WEB_NOTE}</span>
+          <span className="composer-note">{webNote(searches)}</span>
         </div>
       )}
       {!thorough && links.length > 0 && (

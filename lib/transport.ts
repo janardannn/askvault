@@ -86,7 +86,7 @@ function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited
   const onPart = ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
     if (part.type === "start") return { createdAt: new Date().toISOString(), ...about };
     // it is paid for apart from the model that asked for it
-    if (part.type === "tool-result" && part.toolName === "search_web") {
+    if (part.type === "tool-result" && part.toolName === "search_web" && !Object(part.output).limit) {
       usage.web = (usage.web ?? 0) + 1;
       addCost(Object(part.output).cost);
       return { usage: { ...usage } };

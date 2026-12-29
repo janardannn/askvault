@@ -1,11 +1,13 @@
 "use client";
 
+import { money } from "@/app/lib/format";
 import { reuseText } from "@/app/lib/reuse-text";
 import { AUTO_FREE, findModel, labelFor, resolveModel } from "@/lib/catalog";
 import { budgetFor, cachedContextLength } from "@/lib/context";
 import { CHAT_CHOICES, DEFAULT_SETTINGS, saveSettings, useSettings, type ChatOptions } from "@/lib/settings";
 import { fmtTokens } from "@/lib/usage";
 import { useCatalog } from "@/lib/use-catalog";
+import { WEB_PRICE } from "@/lib/web-search";
 import { Segmented } from "../ui/controls";
 
 const NAMES: Record<string, string> = { off: "Off", short: "Standard", long: "Longer" };
@@ -61,6 +63,12 @@ export function AdvancedSection({ chatPref }: { chatPref: string }) {
       />
       <Choice of="steps" title="Steps per answer" hint="How many times the model can be asked before it has to answer. With more it can look further, which takes longer and costs more." />
       <Choice of="matches" title="Sections per search" hint="How many pieces of your notes each search gives the model, unless it asks for another number. Fewer costs less, more misses less." />
+      <Choice
+        of="searches"
+        title="Web searches per answer"
+        hint="Only counts while Web is on. More lets the model look into more sides of a question."
+        now={`About ${money(chat.searches * WEB_PRICE)} for one answer when it uses all ${chat.searches}, on top of the model’s own price.`}
+      />
       <Choice
         of="space"
         title="Most text sent at once, in tokens"

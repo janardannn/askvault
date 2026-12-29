@@ -23,6 +23,8 @@ export const CHAT_CHOICES = {
   steps: [8, 16, 32],
   /** How many sections a search returns, unless the model asks for another number. */
   matches: [4, 8, 16],
+  /** How many times one answer may search the web, when that is on. Each search costs extra. */
+  searches: [5, 10, 20],
   /** The most tokens of a chat that are sent at once. 0 is as many as the model can hold. */
   space: [16_000, 64_000, 0],
   /** The most tokens in one step of an answer, thinking included. 0 is as many as the model can write. */
@@ -60,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   promptFolder: {},
   meaning: { enabled: false, model: "openai/text-embedding-3-small", vaultId: null, providers: [] },
   rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
-  chat: { reuse: "short", steps: 16, matches: 8, space: 0, length: 0 },
+  chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
 };
 

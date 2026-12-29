@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isRunning, summarize, toolText } from "@/app/lib/tool-text";
+import { isRunning, searchLimit, summarize, toolText } from "@/app/lib/tool-text";
 import { sourcesOf, type Source, type SourceSection } from "@/app/lib/sources";
 import { pagesOf } from "@/app/lib/web-pages";
 import { useActions } from "@/lib/use-actions";
@@ -17,7 +17,9 @@ export function ToolSteps({ parts, live }: { parts: any[]; live: boolean }) {
   const [choice, setChoice] = useState<boolean | null>(null);
   const running = live || parts.some(isRunning);
   const open = choice ?? running;
-  const failed = parts.some((p) => p.state === "output-error");
+  const failed = parts.some(hasFailed);
+  const limit = parts.map(searchLimit).find((n) => n !== null);
+  const { openSettings } = useActions();
   return (
     <div className={`steps ${open ? "open" : ""}`}>
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setChoice(!open)}>
@@ -32,9 +34,19 @@ export function ToolSteps({ parts, live }: { parts: any[]; live: boolean }) {
           ))}
         </ol>
       )}
+      {open && limit && (
+        <p className="steps-note">
+          One answer can search the web {limit} times, and this one had used them all. Your next question gets new ones.{" "}
+          <button type="button" className="text-btn" onClick={() => openSettings("advanced")}>
+            Change the limit
+          </button>
+        </p>
+      )}
     </div>
   );
 }
+
+const hasFailed = (part: any) => part.state === "output-error" && !searchLimit(part);
 
 const SHOWN = 6;
 
@@ -65,7 +77,7 @@ function Step({ part }: { part: any }) {
           )}
         </div>
       )}
-      {part.state === "output-error" && <p className="step-error">Couldn’t finish: {part.errorText}</p>}
+      {hasFailed(part) && <p className="step-error">Couldn’t finish: {part.errorText}</p>}
       {open && (
         <ul className="step-detail">
           {detail.slice(0, SHOWN).map((d) => (
