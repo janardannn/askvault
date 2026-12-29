@@ -30,7 +30,7 @@ const learned = () => bodies.filter(isLearning).map((b) => JSON.stringify(b.mess
 const pause = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
 const NOTES = { "Private/Health.md": { text: "# Health\n\nTablets for the heart.", date: "2026-01-02" }, "Work/Two.md": { text: "# Two\n\nPlan.", date: "2026-01-03" } };
-const long = (what: string) => ({ text: `# ${what}\n\n${`${what} secret words. `.repeat(1_400)}`, date: "2026-01-02" });
+const long = (what: string) => ({ text: `# ${what}\n\n${`${what} secret words. `.repeat(1_100)}`, date: "2026-01-02" });
 const said = (role: string, id: string, text: string, more: object[] = [], metadata?: object) => ({ id, role, parts: [...more, { type: "text", text }], ...(metadata && { metadata }) });
 const quiet = (over: Omit<Partial<StoredChat>, "messages"> & { messages: any[] }): StoredChat => ({ id: "c1", title: "Talk", model: "nvidia/super:free", vaultLabel: "x", createdAt: 1, updatedAt: Date.now() - 20 * 60_000, ...over });
 
@@ -149,4 +149,56 @@ test("a folder that was left out on another device counts as well", async () => 
   serverInUse().put("setting", "settings", { ...getSettings(), excluded: { v1: ["Private"] } });
   await pause(1_200);
   expect(learned()).toEqual([]);
+});
+
+// ---- learning from notes
+
+/** Two notes that are too long to go together, about to be learned from. Each request waits for `go`. */
+async function startReading() {
+  await prepare({ learn: false });
+  const waiting: (() => void)[] = [];
+  learns = () => new Promise((r) => waiting.push(() => r(says(NOTHING))));
+  await openApp({ remote, vaultId: "v1", notes: { "Journal/One.md": long("One"), "Journal/Two.md": long("Two"), "Work/Three.md": long("Three") } });
+  await toMemorySettings();
+  await press("Choose notes");
+  (await until(() => $$(".learn-notes label").find((l) => l.textContent?.includes("All 3 notes")))).click();
+  await press("See the cost");
+  await until(() => control("Learn from them"));
+  return async (times = 6) => {
+    for (let i = 0; i < times; i++) (waiting.splice(0).forEach((f) => f()), await pause(60));
+  };
+}
+const about = () => learned().map((m) => /(One|Two|Three) secret words/.exec(m)?.[1]);
+
+test("a folder that is left out while notes are read goes no further, and the rest does", async () => {
+  const go = await startReading();
+  await press("Learn from them");
+  await until(() => learned().length === 1);
+  await act(async () => leaveOut("v1", ["Journal"])); // as in another tab, so the page stays
+  await go();
+  expect(about()).toEqual(["One", "Three"]);
+  await until(() => $(".learn-notes")?.textContent?.includes("2 notes are left out now, so nothing more was learned from them."));
+});
+
+test("the same between seeing the cost and starting, also when it was left out on another device", async () => {
+  const go = await startReading();
+  await allSaved();
+  serverInUse().put("setting", "settings", { ...getSettings(), excluded: { v1: ["Journal"] } });
+  await press("Learn from them");
+  await go();
+  expect(about()).toEqual(["Three"]);
+});
+
+test.each<[string, () => Promise<void>]>([
+  ["going to another page of the settings", () => press("Notes", $(".settings-nav")!)],
+  ["closing the settings", closeSettings],
+])("reading notes ends with %s, where nobody could stop it any more", async (_, leave) => {
+  const go = await startReading();
+  await press("Learn from them");
+  await until(() => learned().length === 1);
+  expect($(".learn-notes")!.textContent).toContain("Keep this page open");
+  await leave();
+  await until(() => !$(".learn-notes"));
+  await go();
+  expect(learned()).toHaveLength(1);
 });

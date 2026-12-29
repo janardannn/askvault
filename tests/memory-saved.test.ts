@@ -10,7 +10,7 @@ import { LockedItems } from "@/lib/locked-items";
 import { LEFT, materialIn, nextToLearn, QUIET } from "@/lib/memory/from-chat";
 import { EMPTY, type Origin, type Step } from "@/lib/memory/graph";
 import { Memory } from "@/lib/memory/memory";
-import { batches, learnFromChat, learnFromNotes, learnFromWish, BATCH } from "@/lib/memory/teach";
+import { batches, learnFromChat, learnFromNotes, learnFromWish, together, BATCH } from "@/lib/memory/teach";
 import { Safe } from "@/lib/safe";
 import { FakeRemote } from "./fake-remote";
 
@@ -308,16 +308,16 @@ test("a wish says what it did", async () => {
 test("notes are read in batches, and one that fails doesn't stop the rest", async () => {
   const note = (path: string, text: string) => ({ path, title: path.replace(".md", ""), modified: 1, text });
   const made = batches([note("a.md", "short"), note("b.md", "x".repeat(BATCH + 10)), note('c".md', "end"), note("empty.md", " \n")]);
-  expect(made.map((b) => b.from.title)).toEqual(["a", "b", "b and 1 more"]);
-  expect(made[2].text).toContain('name="c\'.md"');
+  expect(made.map((b) => together(b).from.title)).toEqual(["a", "b", "b and 1 more"]);
+  expect(together(made[2]).text).toContain('name="c\'.md"');
   const memory = await Memory.open(remote, key);
   let n = 0;
   const steps: number[] = [];
   const result = await learnFromNotes(memory, [note("a.md", "x".repeat(BATCH)), note("b.md", "y".repeat(BATCH))], {
     ...teacher(""),
     ask: async (r) => (n++ ? teacher(adds("From b")).ask(r) : teacher(new Error("busy")).ask(r)),
-  }, (done) => steps.push(done));
-  expect(result).toMatchObject({ failed: 1, total: 2 });
+  }, () => false, (done) => steps.push(done));
+  expect(result).toMatchObject({ failed: 1, total: 2, leftOut: 0 });
   expect(steps).toEqual([1, 2]);
   expect(titles(memory)).toEqual(["From b"]);
 });
