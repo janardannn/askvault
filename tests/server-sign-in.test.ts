@@ -1,4 +1,5 @@
 /** Signing in, with the real Better Auth, up to the point where Google takes over. Nothing here needs a database. */
+import { gzipSync } from "node:zlib";
 import { beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { googleSignIn } from "@/lib/server/auth";
@@ -65,6 +66,14 @@ test("what else the browser sends has no say", async () => {
   const { url } = await response.json();
   expect(url).toContain("accounts.google.com");
   expect(decodeURIComponent(url)).not.toMatch(/evil|drive/);
+});
+
+test("a stranger can't make the server unpack or read more than a short question", async () => {
+  const send = (body: BodyInit, headers = {}) => POST(ask(null, "POST", "/api/auth/sign-in/social", { body, headers: { "x-forwarded-for": "203.0.113.5", ...headers } }));
+  const long = JSON.stringify({ callbackURL: "/", x: "[]".repeat(1_000_000) });
+  expect((await send(long)).status).toBe(413);
+  expect((await send(gzipSync(long), { "x-askvault-packed": "gzip" })).status).toBe(413);
+  expect((await send(gzipSync('{"callbackURL":"/"}'), { "x-askvault-packed": "gzip" })).status).toBe(200);
 });
 
 test("coming back without a sign-in that was started here ends on our own page", async () => {

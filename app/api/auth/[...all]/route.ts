@@ -1,7 +1,7 @@
 /** Signing in and out. Only the three requests that askvault's page makes get through to Better Auth. */
 
 import { z } from "zod";
-import { checkOrigin, jsonOf, nothingHere, openRoute, server, Trouble } from "@/lib/server/request";
+import { checkOrigin, jsonOf, nothingHere, openRoute, server, SHORT, Trouble } from "@/lib/server/request";
 import type { ServerEnv } from "@/lib/server/env";
 
 const wish = z.object({ callbackURL: z.string().max(500).optional() });
@@ -34,7 +34,7 @@ export const POST = openRoute(async (request) => {
   if (path !== "sign-in/social" && path !== "sign-out") throw nothingHere();
   const { env, signIn } = server();
   checkOrigin(request, env);
-  const body = path === "sign-out" ? {} : { provider: "google", callbackURL: ownPath((await jsonOf(request, wish)).callbackURL, env.appUrl) };
+  const body = path === "sign-out" ? {} : { provider: "google", callbackURL: ownPath((await jsonOf(request, wish, SHORT)).callbackURL, env.appUrl) };
   const answer = await signIn(plain(request, env, body));
   if (answer.status === 429) throw new Trouble("too-often", "Those were too many tries in a short time. Wait a minute, then try again.");
   if (!answer.ok) throw new Trouble("failed", "That didn't work. Try again.");
