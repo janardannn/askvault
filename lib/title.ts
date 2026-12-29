@@ -2,6 +2,7 @@
 
 import { OPENROUTER } from "./api";
 import { ensureCatalog, findModel, getCatalogState } from "./catalog";
+import { leastEffort } from "./effort";
 import { askOpenRouter } from "./remote";
 import { searchModels } from "./web-search";
 
@@ -47,8 +48,7 @@ export async function nameChat({ question, answer, model, allowTraining }: ToNam
   await ensureCatalog();
   for (const id of smallModels(model)) {
     try {
-      const efforts = findModel(id)?.efforts;
-      const effort = ["none", "minimal", "low"].find((e) => (efforts as string[] | undefined)?.includes(e));
+      const effort = leastEffort(id);
       const response = await askOpenRouter(`${OPENROUTER}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json" },

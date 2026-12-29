@@ -307,7 +307,7 @@ test("an answer that makes no sense isn't asked for again, but a failed call is"
   await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")), () => false)).rejects.toThrow("no credit");
   expect(memory.graph.seen).toEqual({});
   await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."), () => false);
-  expect(memory.graph.seen).toEqual({ c1: "2" });
+  expect(memory.graph).toMatchObject({ seen: { c1: "2" }, spent: 0.002 }); // it was paid for
   memory.forgetChats(["c1"]);
   expect(memory.graph.seen).toEqual({});
 });
@@ -333,4 +333,13 @@ test("notes are read in batches, and one that fails doesn't stop the rest", asyn
   expect(result).toMatchObject({ failed: 1, total: 2, leftOut: 0 });
   expect(steps).toEqual([1, 2]);
   expect(titles(memory)).toEqual(["From b"]);
+});
+
+test("an answer about notes or a wish that makes no sense is told, and what it cost is counted", async () => {
+  const memory = await Memory.open(remote, key);
+  const result = await learnFromNotes(memory, [{ path: "a.md", title: "a", modified: 1, text: "Much." }], teacher("Sorry, I can't."), () => false);
+  expect(result).toMatchObject({ failed: 1, total: 1 });
+  expect((result.problem as Error).message).toContain("can’t be used");
+  await expect(learnFromWish(memory, "Remember the berth", teacher("Sure!"))).rejects.toThrow("can’t be used");
+  expect(memory.graph.spent).toBeCloseTo(0.004);
 });

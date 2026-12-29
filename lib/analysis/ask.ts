@@ -4,6 +4,7 @@ import { streamText } from "ai";
 import { forOnce } from "../caching";
 import { findModel, labelFor } from "../catalog";
 import { isPrivacyRefusal, settingsFor } from "../errors";
+import type { Effort } from "../models";
 import { openRouter } from "../openrouter";
 import { serverProblem } from "../problem";
 import { askOpenRouter } from "../remote";
@@ -18,6 +19,8 @@ export interface AskRequest {
   signal: AbortSignal;
   /** JSON schema for the answer. Not every model can be held to one, so the prompt has to describe it too. */
   schema?: object;
+  /** How long the model may think first. Missing leaves it to the model. */
+  effort?: Effort;
 }
 
 export interface AskReply {
@@ -56,7 +59,7 @@ const LONGEST_SILENCE = 90_000;
 const LONGEST_WITHOUT_WORDS = 10 * 60_000;
 
 export function openRouterAsk(deps: { allowTraining: () => boolean }): Ask {
-  return async ({ model, system, prompt, maxTokens, signal, schema }) => {
+  return async ({ model, system, prompt, maxTokens, signal, schema, effort }) => {
     const inForm = !!schema && !!findModel(model)?.fixedForm && !refusedForm.has(model);
     let answered = false;
     const openrouter = openRouter(async (...args) => {
@@ -96,6 +99,7 @@ export function openRouterAsk(deps: { allowTraining: () => boolean }): Ask {
           usage: { include: true },
           extraBody: {
             ...forOnce(model),
+            ...(effort && { reasoning: { effort } }),
             // not through the SDK, which would hold back an answer in any other form
             ...(inForm ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: true, schema } } } : {}),
           },

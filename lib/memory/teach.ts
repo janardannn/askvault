@@ -1,6 +1,7 @@
 /** Learning: gives new material to a small model, and does the steps it answers with. */
 
 import { Unfinished, type Ask } from "../analysis/ask";
+import { labelFor } from "../catalog";
 import type { StoredChat } from "../chats";
 import { catchUp } from "../settings";
 import { materialIn } from "./from-chat";
@@ -20,17 +21,25 @@ export const didIn = (graph: Graph, id: string) => graph.learned.find((l) => l.i
 /** The material has something from a folder that is left out by now. */
 class LeftOut extends Error {}
 
-/** `hasLeftOut` is asked before every request, and again before anything is learned, since a folder can be left out at any time. */
-async function teach(memory: Memory, material: string, from: Origin, { ask, model, signal }: Teacher, hasLeftOut = () => false) {
+/** The model answered with something that isn't a list of steps. */
+class NoSense extends Error {
+  constructor(model: string) {
+    super(`${labelFor(model)} gave an answer that can’t be used.`);
+  }
+}
+
+/** Resolves with the id of what was learned. `hasLeftOut` is asked before every request, and again before anything is learned, since a folder can be left out at any time. */
+async function teach(memory: Memory, material: string, from: Origin, { ask, model, signal }: Teacher, hasLeftOut = () => false): Promise<string> {
   const check = () => {
     signal.throwIfAborted();
     if (hasLeftOut()) throw new LeftOut();
   };
   try {
-    const taught = await learnFrom(material, memory.graph, { ask: (request) => (check(), ask(request)), model, signal });
-    if (taught) memory.paid(taught.reply.cost);
+    const { steps, reply } = await learnFrom(material, memory.graph, { ask: (request) => (check(), ask(request)), model, signal });
+    memory.paid(reply.cost);
     check();
-    return taught && { id: memory.steps(taught.steps, from) };
+    if (!steps) throw new NoSense(model);
+    return memory.steps(steps, from);
   } catch (err) {
     if (err instanceof Unfinished) memory.paid(err.reply.cost); // it broke off, but was paid for
     throw err;
@@ -47,17 +56,17 @@ export async function learnFromChat(memory: Memory, chat: StoredChat, teacher: T
   const material = materialIn(chat, memory.graph);
   if (material)
     await teach(memory, material.text, { kind: "chat", id: chat.id, title: chat.title, at: chat.updatedAt }, teacher, hasLeftOut).catch((err) => {
-      if (!(err instanceof LeftOut)) throw err;
+      // asking again would cost the same, and hardly go better
+      if (!(err instanceof LeftOut || err instanceof NoSense)) throw err;
     });
-  // also after an answer that made no sense: asking again would cost the same and hardly go better
   memory.sawChat(chat.id, last.id, null);
 }
 
 /** "Remember that …", also to correct or forget something. */
 export async function learnFromWish(memory: Memory, wish: string, teacher: Teacher): Promise<string[]> {
   const from: Origin = { kind: "self", id: "", title: "You asked for it", at: Date.now() };
-  const done = await teach(memory, `<said by="person">\n${wish}\n</said>\nThe person asks for exactly this to be remembered, corrected or forgotten. Do that, and nothing else.`, from, teacher);
-  return done ? didIn(memory.graph, done.id).map((d) => `${d.what}: ${d.title}`) : [];
+  const id = await teach(memory, `<said by="person">\n${wish}\n</said>\nThe person asks for exactly this to be remembered, corrected or forgotten. Do that, and nothing else.`, from, teacher);
+  return didIn(memory.graph, id).map((d) => `${d.what}: ${d.title}`);
 }
 
 export interface NoteToLearn {

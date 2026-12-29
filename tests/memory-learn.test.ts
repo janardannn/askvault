@@ -44,6 +44,14 @@ test.each([
   ['{"steps": [null, 5, {"do":"explode","id":"#1"}, {"do":"delete","id":"#999"}, {"do":"add","kind":"theme"}, {"do":"change","id":"#1"}]}', []],
 ])("%j gives %j", (said, steps) => expect(stepsIn(said, ids)).toEqual(steps));
 
+test("an answer that was cut off keeps the steps that are whole, but deletes nothing, since what takes its place may be missing", () => {
+  const whole = `{"do":"change","id":"${at("berth")}","text":"1500 {kroner}."}`;
+  const change = [{ do: "change", id: "berth", text: "1500 {kroner}." }];
+  expect(stepsIn(`{"steps":[${whole},{"do":"add","id":"x","kind":"the`, ids)).toEqual(change);
+  expect(stepsIn(`[${whole},{"do":"add","id":"x","links":["#1"],"ki`, ids)).toEqual(change);
+  expect(stepsIn(`{"steps":[{"do":"delete","id":"${at("knee")}"},${whole},{"do":"ad`, ids)).toEqual(change);
+});
+
 test("keys, passwords and card numbers are never remembered", () => {
   // made up, and put together here so that no scanner takes them for real ones
   const key = `sk-or-v1-${"a1b2".repeat(8)}`;
@@ -65,8 +73,8 @@ test("a model that can't be held to a form is asked without one", async () => {
   expect(asked.map((a) => !!a.schema)).toEqual([true, false]);
   expect(asked[0].prompt).toContain("#1 theme:");
   expect(asked[0].prompt).toContain("the berth is 1500 now");
-  expect(taught!.steps).toEqual([{ do: "change", id: "berth", text: "1500 kroner." }]);
-  expect(taught!.reply.cost).toBe(0.001);
+  expect(taught.steps).toEqual([{ do: "change", id: "berth", text: "1500 kroner." }]);
+  expect(taught.reply.cost).toBe(0.001);
 });
 
 test("a question brings up what it is about, what that belongs to, and what is linked", () => {
