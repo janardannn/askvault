@@ -8,11 +8,16 @@ export interface Account {
   me: Me;
   /** Something about the account was changed here. */
   onMe: (me: Me) => void;
-  /** Saves what is still on its way, then goes to this address. */
-  leaveFor: (url: string) => void;
-  /** Saves what is still on its way, then loads everything anew. For another database. */
-  startAgain: () => void;
-  signOut: () => Promise<void>;
+  /*
+   * The next three save what is still on its way first, and ask about what can't be saved.
+   * They resolve with false when the person stays. When `first`, which runs after that,
+   * fails, they reject and everything goes on as before.
+   */
+  /** Goes to this address. */
+  leaveFor: (url: string) => Promise<boolean>;
+  /** Loads everything anew. For another database. */
+  startAgain: (first?: () => Promise<unknown>) => Promise<boolean>;
+  signOut: (first?: () => Promise<unknown>) => Promise<boolean>;
   /** The account was deleted, so there is nothing left to save. */
   onDeleted: () => void;
 }

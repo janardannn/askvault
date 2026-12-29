@@ -1,6 +1,7 @@
 /** One file with every chat and report, to keep or to take to another browser. Like the saved chats, it holds no text of notes. */
 
-import { getPicture, importChats, listChats } from "./chats";
+import type { Report } from "./analysis/types";
+import { getPicture, importChats, listChats, pictureId, type StoredChat } from "./chats";
 import { desk } from "./desk";
 import { withPictures } from "./keep";
 import { importReports, listReports } from "./reports";
@@ -16,8 +17,28 @@ export interface Imported {
 export async function makeBackup() {
   const [saved, reports] = await Promise.all([listChats(), listReports()]);
   await desk().loaded("picture"); // all at once, and not one by one
+  return fileOf(saved, reports, getPicture);
+}
+
+/**
+ * For when the database is away: every chat and report as it is in this tab, saved
+ * or not. `missing` counts the pictures that would have to be loaded for it. Those
+ * are saved already, since one that isn't is still here.
+ */
+export async function makeRescue() {
+  const [saved, reports] = await Promise.all([listChats(), listReports()]);
+  let missing = 0;
+  const file = await fileOf(saved, reports, async (chat, id) => {
+    const here = desk().peek<{ url: string }>("picture", pictureId(chat, id));
+    if (!here) missing++;
+    return here?.value?.url ?? null;
+  });
+  return { file, missing };
+}
+
+async function fileOf(saved: StoredChat[], reports: Report[], picture: (chat: string, id: string) => Promise<string | null>) {
   // the pictures from outside the vault are saved beside the chats, and nowhere else
-  const chats = await Promise.all(saved.map(async (chat) => ({ ...chat, messages: await withPictures(chat.messages, (id) => getPicture(chat.id, id)) })));
+  const chats = await Promise.all(saved.map(async (chat) => ({ ...chat, messages: await withPictures(chat.messages, (id) => picture(chat.id, id)) })));
   // a reading goes on in the tab that started it, and nowhere else
   const kept = reports.map((r) => (r.state === "running" ? { ...r, state: "paused" as const } : r));
   return { app: "askvault", version: 1, exportedAt: new Date().toISOString(), chats, reports: kept };

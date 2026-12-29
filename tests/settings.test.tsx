@@ -103,7 +103,7 @@ test("deleting the account asks twice, says what goes, and only empties the data
 });
 
 test("signing out everywhere ends the other sessions first", async () => {
-  const signOut = vi.fn(async () => {});
+  const signOut = vi.fn(async (first?: () => Promise<unknown>) => (await first?.(), true)); // which saves before it does that
   await show("Account", { account: { signOut } });
   const asked = stubAccount({ "DELETE /api/me/sessions": null });
   await press("Sign out everywhere");

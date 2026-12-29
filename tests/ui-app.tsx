@@ -50,7 +50,7 @@ export const ADA: Me = {
   missing: [], open: true, person: { name: "Ada Holm", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
   key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"], owner: false,
 };
-export const accountOf = (over: Partial<Account> = {}): Account => ({ me: ADA, onMe: () => {}, leaveFor: () => {}, startAgain: () => {}, signOut: async () => {}, onDeleted: () => {}, ...over });
+export const accountOf = (over: Partial<Account> = {}): Account => ({ me: ADA, onMe: () => {}, leaveFor: async () => true, startAgain: async (first) => (await first?.(), true), signOut: async (first) => (await first?.(), true), onDeleted: () => {}, ...over });
 
 export async function openApp(opts: FakeOptions & { account?: Partial<Account>; props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void; /** Where the passphrase and the memory are saved. Without it there is neither. */ remote?: Remote } = {}) {
   await refreshCatalog(true);

@@ -28,6 +28,10 @@
   animation: lift 0.3s var(--ease-expo) both;
 }
 .dialog:focus { outline: none; }
+.unsaved-dialog { display: grid; gap: 14px; max-width: 460px; max-height: calc(100dvh - 48px); padding: 24px; overflow-y: auto; }
+.unsaved-dialog h2 { padding-right: 36px; font-size: 18px; font-weight: 620; letter-spacing: -0.02em; }
+.unsaved-dialog h2 + p { color: var(--muted); line-height: 1.6; }
+.unsaved-dialog p strong { color: var(--text); font-weight: 600; }
 .dialog-close { position: absolute; top: 14px; right: 14px; z-index: 2; background: var(--bg-1); }
 
 .popover-wrap { position: relative; }

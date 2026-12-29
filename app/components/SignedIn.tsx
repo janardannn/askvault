@@ -5,7 +5,7 @@ import { go, signOut } from "@/lib/account";
 import type { Me } from "@/lib/api";
 import { resolveModel } from "@/lib/catalog";
 import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
-import { Desk, desk, setDesk } from "@/lib/desk";
+import { Desk, desk, deskIfOpen, setDesk } from "@/lib/desk";
 import { folderName, type FolderSource } from "@/lib/folder";
 import { ensureReadPermission, forgetFolders, lastFolder } from "@/lib/folder-store";
 import { dropKept } from "@/lib/lock-store";
@@ -13,6 +13,7 @@ import { lookInto, type ChosenFolder } from "@/lib/look-into";
 import { remote, ServerProblem } from "@/lib/remote";
 import { openCopy, startCopy } from "@/lib/saved-copy";
 import { excludedAnywhere, getSettings, saveModel, saveSettings, useModel } from "@/lib/settings";
+import { unsavedNow } from "@/lib/unsaved";
 import { AccountContext, type Account } from "@/lib/use-account";
 import type { SettingsSection } from "@/lib/use-actions";
 import { closeWorkspace } from "@/lib/use-workspace";
@@ -30,9 +31,18 @@ import { nothingYet, Shell } from "./shell/Shell";
 import { Loading } from "./ui/controls";
 import { Dialog } from "./ui/Dialog";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { UnsavedDialog } from "./UnsavedDialog";
 
 const NONE: KnownVault[] = [];
 const nothing = () => {};
+
+/** Saves what is still on its way, and says how much can't be saved. */
+async function saveRest(): Promise<number> {
+  await deskIfOpen()?.finish();
+  // what doesn't go through the desk saves by itself, so it only gets a moment
+  for (let i = 0; i < 20 && unsavedNow() > (deskIfOpen()?.unsaved().count ?? 0); i++) await new Promise((r) => setTimeout(r, 100));
+  return unsavedNow();
+}
 
 /** Everything after signing in: loading what is saved, setting up, choosing the notes, and the app. */
 export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => void; keyProblem: string | null }) {
@@ -63,31 +73,53 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
     };
   }, [place, tries]);
 
-  /** Lets go of the notes, and saves what is still on its way. */
-  const close = useCallback(async () => {
+  /** Set while it is asked whether to leave with something unsaved. */
+  const [answer, setAnswer] = useState<((leave: boolean) => void) | null>(null);
+  const isLeaving = useRef(false);
+
+  /** The one way out. See `Account` for what it does, in which order. */
+  const leave = useCallback(async (out: () => unknown, first?: () => Promise<unknown>) => {
+    if ((await saveRest()) && !(await new Promise<boolean>((done) => setAnswer(() => done)).finally(() => setAnswer(null)))) return false;
+    const isGivenUp = unsavedNow() > 0;
+    await first?.();
+    isLeaving.current = true;
     const was = open.current;
     open.current = null;
-    if (was) await closeWorkspace(was);
-    if (place) await desk().close();
-  }, [place]);
+    if (was) await closeWorkspace(was).catch(nothing);
+    if (!isGivenUp) await deskIfOpen()?.close(); // which would try for some more seconds
+    await out();
+    return true;
+  }, []);
+
+  // phones often don't ask, so this is only the last resort
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => void (!isLeaving.current && unsavedNow() > 0 && e.preventDefault());
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
 
   const account = useMemo<Account>(
     () => ({
       me,
       onMe,
-      leaveFor: (url) => void close().catch(nothing).then(() => go.to(url)),
-      startAgain: () => void close().catch(nothing).then(go.again),
-      onDeleted: () => void Promise.allSettled([dropKept(), forgetFolders()]).then(go.again),
-      signOut: async () => {
-        await close().catch(nothing);
-        await dropKept();
-        await signOut();
-        go.to("/");
+      leaveFor: (url) => leave(() => go.to(url)),
+      startAgain: (first) => leave(go.again, first),
+      signOut: (first) =>
+        leave(
+          () => dropKept().then(() => go.to("/")),
+          async () => {
+            await first?.();
+            await signOut();
+          },
+        ),
+      onDeleted: () => {
+        isLeaving.current = true;
+        void Promise.allSettled([dropKept(), forgetFolders()]).then(go.again);
       },
     }),
-    [me, onMe, close],
+    [me, onMe, leave],
   );
-  const leave = () => void account.signOut().catch(go.again);
+  const onSignOut = () => void account.signOut().catch(go.again);
 
   let content: React.ReactNode;
   if (state === "loading")
@@ -121,14 +153,14 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
               )}
             </>
           )}
-          <button type="button" className="ghost" onClick={leave}>
+          <button type="button" className="ghost" onClick={onSignOut}>
             Sign out
           </button>
         </LoadFailed>
       </GateFrame>
     );
   else {
-    const inner = <Notes key={place} account={account} keyProblem={keyProblem} open={open} onSignOut={leave} hasDatabase={!!place} />;
+    const inner = <Notes key={place} account={account} keyProblem={keyProblem} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
     content = place ? (
       <MemoryProvider remote={remote} person={me.person!.email}>
         {inner}
@@ -137,7 +169,12 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
       inner
     );
   }
-  return <AccountContext.Provider value={account}>{content}</AccountContext.Provider>;
+  return (
+    <AccountContext.Provider value={account}>
+      {content}
+      {answer && <UnsavedDialog onAnswer={answer} />}
+    </AccountContext.Provider>
+  );
 }
 
 interface Opened {

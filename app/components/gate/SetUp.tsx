@@ -37,7 +37,7 @@ export interface SetUpProps {
   /** Why it couldn't be opened. */
   error?: string | null;
   /** Leaves the page, for OpenRouter. */
-  go?: (url: string) => void;
+  go?: (url: string) => unknown;
 }
 
 const STEPS = ["database", "key", "notes", "lock", "answers"] as const;

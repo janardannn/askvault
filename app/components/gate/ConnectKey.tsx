@@ -7,7 +7,7 @@ import { Icon } from "../ui/Icon";
 import { ErrorText, messageOf } from "./GateFrame";
 
 /** Two ways to give askvault a key: OpenRouter makes one for it, or the person pastes theirs. */
-export function ConnectKey({ onDone, problem = null, go = (url) => location.assign(url) }: { onDone: (me: Me) => void; problem?: string | null; go?: (url: string) => void }) {
+export function ConnectKey({ onDone, problem = null, go = (url) => location.assign(url) }: { onDone: (me: Me) => void; problem?: string | null; /** Resolves with false when the person stays. */ go?: (url: string) => unknown }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -35,9 +35,9 @@ export function ConnectKey({ onDone, problem = null, go = (url) => location.assi
         type="button"
         className="primary"
         disabled={leaving || busy}
-        onClick={() => {
+        onClick={async () => {
           setLeaving(true);
-          go(CONNECT_OPENROUTER);
+          if ((await go(CONNECT_OPENROUTER)) === false) setLeaving(false);
         }}
       >
         <Icon name="plug" size={18} />
