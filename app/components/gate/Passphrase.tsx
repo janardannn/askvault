@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { SHORTEST_PASSPHRASE } from "@/lib/lock";
+import { SHORTEST_PASSPHRASE, WrongPassphrase } from "@/lib/lock";
 import type { Safe } from "@/lib/safe";
 import { Icon, IconButton } from "../ui/Icon";
 import { ErrorText, messageOf } from "./GateFrame";
@@ -61,6 +61,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
     e.preventDefault();
     if (!enough || busy) return;
     if (isNew && next !== again) return setError("The two aren’t the same. Type it once more.");
+    const first = (e.currentTarget as HTMLFormElement).querySelector("textarea");
     setBusy(true);
     setError(null);
     try {
@@ -73,6 +74,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
       onDone?.();
     } catch (err) {
       setError(messageOf(err));
+      if (err instanceof WrongPassphrase) first?.select(); // typing again replaces it, since nobody sees what is there
     } finally {
       setBusy(false);
     }

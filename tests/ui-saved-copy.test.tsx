@@ -115,6 +115,8 @@ test("a wrong passphrase is said plainly, and another try is possible", async ()
   await givePassphrase("four words in a bow");
   expect((await until(() => $("[role=alert]"))).textContent).toBe("That passphrase isn’t right.");
   expect($(".app")).toBeNull();
+  const field = $<HTMLTextAreaElement>(".secret-box textarea")!;
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, "four words in a bow".length]); // typing again replaces it
   await givePassphrase();
   await until(() => $(".app .starter"));
 });
