@@ -30,6 +30,12 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
   const nodes = Object.values(graph.nodes);
   const themes = nodes.filter((n) => n.kind === "theme").length;
 
+  const learns = (
+    <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
+      <Toggle on={settings.learn} label="Learn from chats" onChange={learnFromChats} />
+    </Row>
+  );
+
   return (
     <>
       <h3>Memory</h3>
@@ -37,7 +43,10 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
         What matters to you across chats, as a graph of themes with what belongs to them. It is locked with your passphrase in this browser before it is saved.
       </p>
       {!memory ? (
-        <Closed problem={problem} />
+        <>
+          <Closed problem={problem} />
+          {learns}
+        </>
       ) : (
         <>
           <Row title={nodes.length ? `${plural(nodes.length, "entry", "entries")} in ${plural(themes, "theme")}` : "Nothing remembered yet"} hint={graph.spent > 0 ? `Learning has cost ${finely(graph.spent)} so far.` : "Learning uses a small, cheap model with your key."}>
@@ -49,9 +58,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
           <Row title="Use it in chats" hint={`What fits a question goes along with it to the model you chose, and the assistant can look for more. You can keep it out of a single chat below the message box.${memoryMeaningIsOn(all, vaultId) ? " Search by meaning is on, so its company gets the entries too." : ""}`}>
             <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => saveSettings((now) => ({ memory: { ...now.memory, use } }))} />
           </Row>
-          <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
-            <Toggle on={settings.learn} label="Learn from chats" onChange={learnFromChats} />
-          </Row>
+          {learns}
           {hasNotes(engine) && (
             <Row title="Learn from notes" hint="Reads the folders you choose once. You see the cost first.">
               <button type="button" className="ghost-sm" aria-expanded={learning} onClick={() => setLearning(!learning)}>

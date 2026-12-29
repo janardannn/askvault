@@ -404,3 +404,23 @@ test("“What will be sent” names the memory and counts it, unless none of it 
   await answered(1);
   expect(lastOf(bodies.filter((b) => b.messages))).toContain("<memory");
 });
+
+test("wherever a passphrase can be set, it says that a small model reads the chats, and where to switch that off", async () => {
+  const LEARNS = "Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key.";
+  await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
+  await press("Settings");
+  await press("Passphrase", await until(() => $(".settings-nav")));
+  await until(() => $(".settings-body")?.textContent?.includes(LEARNS));
+  await press("Memory", $(".settings-nav")!);
+  await until(() => $(".memory-closed")?.textContent?.includes(LEARNS));
+  await press("Learn from chats"); // also before there is a memory
+  expect(getSettings().memory.learn).toBe(false);
+  await until(() => !$(".memory-closed")!.textContent!.includes(LEARNS)); // which isn't true any more
+});
+
+test("the page for leaving out folders says what the memory keeps", async () => {
+  await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
+  await press("Settings");
+  await press("Notes", await until(() => $(".settings-nav")));
+  await until(() => $(".settings-body")?.textContent?.includes("What the memory learned from them stays, and is sent when it fits a question, until you delete it there."));
+});

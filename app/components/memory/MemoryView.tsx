@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { ago, count, finely, plural } from "@/app/lib/format";
 import { newNodeId, pathOf, type Learned } from "@/lib/memory/graph";
 import { matching } from "@/lib/memory/recall";
+import { useSettings } from "@/lib/settings";
 import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
 import { Empty, Loading, Segmented } from "../ui/controls";
@@ -143,6 +144,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
 export function Closed({ problem }: { problem: string | null }) {
   const { safe, tryAgain } = useMemory();
   const state = useSafeState();
+  const { learn } = useSettings().memory;
   if (problem)
     return (
       <Empty title="Your memory can’t be opened">
@@ -165,6 +167,7 @@ export function Closed({ problem }: { problem: string | null }) {
         {state.is === "none"
           ? "askvault can remember what matters to you across chats, as a graph of themes and what belongs to them. It is locked in this browser before it is saved, so it needs a passphrase of your own."
           : "Enter your passphrase to use it. Chats work without it, but the assistant doesn’t know what it remembered."}
+        {state.is === "none" && learn && " Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key. You can switch that off under Settings, Memory."}
       </p>
       <PassphraseForm key={state.is} safe={safe} mode={state.is === "none" ? "create" : "open"} />
     </div>
