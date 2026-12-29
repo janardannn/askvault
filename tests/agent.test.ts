@@ -165,7 +165,7 @@ test("usage and cost are added up over the whole turn", async () => {
   expect(sent[0].usage).toEqual({ include: true });
 
   script({ text: "done", usage: usage(5, 5) });
-  expect((await ask([user("1", "q")])).metadata.usage).toEqual({ input: 5, output: 5, cost: null });
+  expect((await ask([user("1", "q")])).metadata.usage).toMatchObject({ input: 5, output: 5, cost: null });
 });
 
 test("the last step has to answer instead of calling another tool", async () => {

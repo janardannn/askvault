@@ -82,3 +82,32 @@ export function sendCost({ model, text, linked, chat, extra, web, reuse }: ToSen
     above,
   };
 }
+
+/** What one request used, as OpenRouter reported it. */
+export interface Used {
+  input: number;
+  output: number;
+  /** The parts of `input` that were still held, and that are held from now on. */
+  cached?: number;
+  written?: number;
+  /** What the company behind the model charges for each side, when OpenRouter says so. */
+  charged?: { input: number; output: number };
+}
+
+/**
+ * How much of the price of a request was for what was sent, from 0 to 1. The
+ * bill is one number, so this goes by the company's own two, or else by the
+ * prices in the catalogue. null when neither is known.
+ */
+export function inputShare(model: string, { input, output, cached = 0, written = 0, charged }: Used): number | null {
+  const share = (sent: number, answered: number) => (sent + answered > 0 ? sent / (sent + answered) : null);
+  if (charged && charged.input >= 0 && charged.output >= 0 && charged.input + charged.output > 0) return share(charged.input, charged.output);
+  if (!output) return 1;
+  if (!input) return 0;
+  const known = findModel(model);
+  if (!known) return null;
+  const { inCost, outCost } = pricesFor(known, input);
+  const [held, holding] = known.inCost ? [(known.held ?? known.inCost) / known.inCost, (known.holding?.short ?? known.inCost) / known.inCost] : [1, 1];
+  const fresh = Math.max(0, input - cached - written);
+  return share(inCost * (fresh + cached * held + written * holding), output * outCost);
+}

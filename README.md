@@ -21,6 +21,8 @@ indexed and searched inside your browser.
 - **See the cost before you send.** As soon as you type, the box shows roughly what sending
   it costs, with everything that goes along: your question, what you linked, the chat so far,
   and askvault's own instructions. Click it for the size of each part and every linked piece.
+  Once it is sent, the real number stays under your question, and a click shows what
+  sending, looking things up and writing the answer cost.
 - **Search the web**, off until you press Web on the message box. Every search is shown in
   the chat with its exact words, and the pages it found are linked under the answer. A
   search costs about $0.01, and one answer can make at most 5, or 10 or 20

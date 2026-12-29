@@ -10,7 +10,9 @@ import { linksOf } from "@/lib/attach/links";
 import { attachedIn, roomFor } from "@/lib/attach/send";
 import type { Outgoing, QuestionMeta } from "@/lib/attach/types";
 import { filtersOf, lastQuestion, limitsOf, type MetaEvt, type StoredChat } from "@/lib/chats";
+import { findModel } from "@/lib/catalog";
 import { cachedContextLength, getContextLength } from "@/lib/context";
+import { sendCost } from "@/lib/send-cost";
 import type { EffortChoice } from "@/lib/effort";
 import type { Filters, MessageMeta } from "@/lib/engine/protocol";
 import { getSettings, useSettings } from "@/lib/settings";
@@ -112,7 +114,7 @@ export function ChatView(props: ChatViewProps) {
   const idx = useNoteIndex();
   const session = useChatSession({ ...props, workspace, vaultLabel: vault.label });
   const { messages, events, model, busy } = session;
-  const { space } = useSettings().chat;
+  const { space, reuse } = useSettings().chat;
   const room = roomFor(cachedContextLength(model), space);
   const withReportsIn = (room: number) => reports && withReports(messages, (id) => reports.find((r) => r.id === id), { vaultId: workspace.vaultId, room });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -191,10 +193,17 @@ export function ChatView(props: ChatViewProps) {
     if (at < 0) return;
     for (const r of onlyIn(id, reportsIn(messages.slice(at)), props.chats)) void workspace.analysis.pause(r).catch(() => {});
   }
+  /** What sending it takes, for what is asked in the box and with a button alike. */
+  function estimateFor({ text, attached = [], web = false, replaces }: Outgoing) {
+    const sees = !!findModel(model)?.sees;
+    const linked = attached.reduce((sum, p) => (sees || p.kind !== "picture" ? sum + p.tokens : sum), 0);
+    const { total, cost } = sendCost({ model, text, linked, chat: chatSize(replaces), extra: props.extra, web, reuse });
+    return { tokens: total, cost };
+  }
   function send(question: Outgoing, limits = filters) {
     show();
     stopFrom(question.replaces);
-    session.send(question, limits);
+    session.send({ ...question, estimate: estimateFor(question) }, limits);
   }
   function askThorough(question: ThoroughQuestion) {
     show();

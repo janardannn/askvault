@@ -60,6 +60,14 @@ test("on, only the search words go to the search, and the pages come back to the
   // two steps of the chat, and the search
   expect(reply.metadata.usage).toMatchObject({ web: 1, input: 200, output: 20 });
   expect(reply.metadata.usage.cost).toBeCloseTo(0.0111);
+  // the parts are kept, and the first request is the one with only the question
+  const { sent: first, requests, inputCost, webCost, cost } = reply.metadata.usage;
+  expect(first.tokens).toBe(100);
+  expect(requests).toBe(2);
+  expect(webCost).toBeCloseTo(0.0081);
+  // the model of these tests has no price, so its bill can't be split
+  expect([first.cost, inputCost]).toEqual([null, null]);
+  expect(cost - webCost).toBeCloseTo(0.003);
 });
 
 test("a search with a price nobody told leaves the rest of the cost as it is", async () => {

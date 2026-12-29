@@ -4,7 +4,7 @@ import { memo, useMemo, useState } from "react";
 import type { UIMessage } from "ai";
 import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
-import { clock, finely, fullTime, plural } from "@/app/lib/format";
+import { clock, count, finely, fullTime, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
 import { soundPieces, sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
@@ -25,6 +25,7 @@ import { CopyButton } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { Markdown } from "./Markdown";
 import { LocateContext, useNoteIndex } from "./NoteLinks";
+import { CostButton, QuestionCost } from "./QuestionCost";
 import { QuestionActions } from "./QuestionActions";
 import { QuestionPieces } from "./QuestionPieces";
 import { QuestionText } from "./QuestionText";
@@ -89,7 +90,13 @@ export function Messages({ messages, read, events, busy, tryNumber, selected, on
       {messages.map((m, i) => (
         <div key={m.id} className="turn" data-message={m.id}>
           {m.role === "user" ? (
-            <Question message={m} answer={thoroughIn(messages[i + 1]) ? messages[i + 1] : undefined} busy={busy} />
+            <Question
+              message={m}
+              answer={thoroughIn(messages[i + 1]) ? messages[i + 1] : undefined}
+              usage={messages[i + 1] && metaOf(messages[i + 1]).usage}
+              answered={messages[i + 1]?.role === "assistant" || (busy && m === last)}
+              busy={busy}
+            />
           ) : thoroughIn(m) ? (
             <div className="row row-assistant">
               <Avatar />
@@ -174,14 +181,26 @@ function Time({ iso }: { iso?: string }) {
   ) : null;
 }
 
-const Question = memo(function Question({ message, answer, busy }: { message: UIMessage; /** Set when it is a thorough one. */ answer?: UIMessage; busy: boolean }) {
+const Question = memo(function Question({
+  message,
+  answer,
+  usage,
+  answered,
+  busy,
+}: {
+  message: UIMessage;
+  answer?: UIMessage; // set when it is a thorough one
+  usage: MessageMeta["usage"]; // of its answer
+  answered: boolean; // or about to be
+  busy: boolean;
+}) {
   const text = textOf(message);
   const { pieces, damaged } = useMemo(() => {
     const all = attachedIn(message);
     const pieces = soundPieces(all);
     return { pieces, damaged: all.length - pieces.length };
   }, [message]);
-  const { createdAt, format } = (message.metadata ?? {}) as Partial<QuestionMeta>;
+  const { createdAt, format, estimate, lost } = (message.metadata ?? {}) as Partial<QuestionMeta>;
   const web = mayUseWeb(message);
   return (
     <div className="row row-user">
@@ -194,7 +213,7 @@ const Question = memo(function Question({ message, answer, busy }: { message: UI
       <div className="question-foot">
         <QuestionActions message={message} filters={limitsOf(message, answer)} text={text} pieces={pieces} busy={busy} />
         <span className="question-when">
-          {isThorough(message) && <span className="question-mode">Thorough</span>}
+          {isThorough(message) ? <span className="question-mode">Thorough</span> : <QuestionCost usage={usage} estimate={estimate} lost={lost} answered={answered} />}
           <Time iso={createdAt} />
         </span>
       </div>
@@ -292,7 +311,7 @@ const Answer = memo(function Answer({
             <span className="foot-meta">
               {model && <ModelName id={model} />}
               {level && <span title="How long the model was asked to think">{level === "none" ? "no thinking" : `${EFFORT_NAMES[level].toLowerCase()} effort`}</span>}
-              {typeof usage?.cost === "number" && <span title={`${usage.input} tokens in, ${usage.output} out${usage.web ? `, and ${plural(usage.web, "web search", "web searches")}` : ""}`}>{usage.cost === 0 ? "free" : finely(usage.cost)}</span>}
+              {typeof usage?.cost === "number" && <Price usage={usage} lost={(asked?.metadata as Partial<QuestionMeta> | undefined)?.lost} />}
               {reused && <span title={reused.title}>{reused.text}</span>}
               <Time iso={createdAt} />
             </span>
@@ -302,6 +321,19 @@ const Answer = memo(function Answer({
     </div>
   );
 });
+
+/** All that an answer cost, with sending the question. */
+function Price({ usage, lost }: { usage: NonNullable<MessageMeta["usage"]>; lost?: QuestionMeta["lost"] }) {
+  const all = usage.cost! + (lost?.cost ?? 0);
+  const text = all === 0 ? "free" : finely(all);
+  const title = `${count(usage.input)} tokens in, ${count(usage.output)} out${usage.web ? `, and ${plural(usage.web, "web search", "web searches")}` : ""}`;
+  if (!usage.sent) return <span title={title}>{text}</span>;
+  return (
+    <CostButton usage={usage} lost={lost} title={`${title}. Shows what each part cost`}>
+      {all === 0 ? text : `${text} in all`}
+    </CostButton>
+  );
+}
 
 /** Why an answer isn't finished, and what helps. */
 export const cutShort = (own: boolean, empty: boolean) =>

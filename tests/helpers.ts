@@ -21,10 +21,11 @@ export const freeModel = (id: string, name: string, extra: object = {}) => ({
   architecture: { output_modalities: ["text"] }, expiration_date: null, ...extra,
 });
 
-export function sse(text: string): Response {
+/** `end` is what comes with the last piece, such as what it used. */
+export function sse(text: string, end: object = {}): Response {
   const chunks = [
     { id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: text } }] },
-    { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...end },
   ];
   return new Response(
     chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n",

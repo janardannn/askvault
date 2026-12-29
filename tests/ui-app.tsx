@@ -106,11 +106,11 @@ export async function eventually<T>(check: () => Promise<T | null | undefined | 
 }
 
 /** A streamed answer that asks for a tool first. */
-export function toolCall(name: string, args: object): Response {
+export function toolCall(name: string, args: object, end: object = {}): Response {
   const call = { index: 0, id: `call_${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } };
   const chunks = [
     { id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [call] } }] },
-    { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    { id: "x", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], ...end },
   ];
   return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", {
     headers: { "content-type": "text/event-stream" },

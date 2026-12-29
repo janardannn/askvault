@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { embeddingCost, EMBEDDING_MODELS } from "@/app/lib/embedding-models";
-import { chatCost, reusedPart } from "@/app/lib/cost";
+import { chatCost, costRows, reusedPart } from "@/app/lib/cost";
 import { fetchCompanies } from "@/app/lib/companies";
 import { anyOf, plural, money } from "@/app/lib/format";
 import { buildNoteIndex, findMentions } from "@/app/lib/note-index";
@@ -171,4 +171,20 @@ test("a tool call is described even while its input is half written or malformed
   expect(doing("work")).toBe("Listing notes tagged #work");
   expect(doing([null, "work"])).toBe("Listing notes tagged #work");
   expect(doing(undefined)).toBe("Listing notes");
+});
+
+test("the parts of a question's cost add up to what was charged", () => {
+  const usage = { input: 9000, output: 300, cost: 0.02, web: 2, webCost: 0.015, requests: 3, sent: { tokens: 2000, cost: 0.001 }, inputCost: 0.004 };
+  const rows = costRows(usage, { tokens: 500, cost: 0.002 });
+  expect(rows.map((r) => [r.name.split(",")[0], r.tokens])).toEqual([
+    ["Sending your question", 2000],
+    ["Sending it again twice", 7000],
+    ["Writing the answer", 300],
+    ["2 web searches", null],
+    ["Tries that ended without an answer", 500],
+  ]);
+  expect(rows.reduce((sum, r) => sum + r.cost!, 0)).toBeCloseTo(0.022);
+  expect(costRows({ input: 10, output: 1, cost: 0.1 })).toEqual([]); // from before the parts were kept
+  expect(costRows({ ...usage, inputCost: null, sent: { tokens: 2000, cost: null } }).map((r) => r.cost)).toEqual([null, null, null, 0.015]);
+  expect(chatCost([{ role: "user", metadata: { lost: { tokens: 500, cost: 0.002 } } }] as any)).toMatchObject({ cost: 0.002, input: 500, answers: 0 });
 });

@@ -7,7 +7,7 @@
 .thorough-answer .side-note { padding: 0; }
 .thorough-answer > .side-note, .thorough-answer .set-result { margin-top: 12px; }
 .thorough-answer > .md { margin-top: 11px; }
-.question-when { padding-left: 4px; white-space: nowrap; }
+.question-when { display: inline-flex; align-items: center; gap: 8px; padding-left: 4px; white-space: nowrap; }
 .question-mode { color: var(--accent-soft); font-size: 12px; }
 
 .plan-title { font-size: 15px; font-weight: 600; }

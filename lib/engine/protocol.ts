@@ -151,5 +151,19 @@ export interface MessageMeta {
   /** The answer ended before it was finished: at the person's own limit, or because the model can't write more. */
   cut?: "limit" | "model";
   /** `cached` is the part of `input` the provider still had from an earlier request. `cost` is in US dollars, with that of the `web` searches. */
-  usage?: { input: number; output: number; cost: number | null; cached?: number; web?: number };
+  usage?: {
+    input: number;
+    output: number;
+    cost: number | null;
+    cached?: number;
+    web?: number;
+    /** The first request, with the question. Every later one sends it all again, with what was looked up. */
+    sent?: { tokens: number; cost: number | null };
+    /** How many requests there were. */
+    requests?: number;
+    /** The part of `cost` for `input`, or null when that can't be told apart. */
+    inputCost?: number | null;
+    /** The part of `cost` for the web searches. */
+    webCost?: number;
+  };
 }

@@ -6,6 +6,7 @@ import type { Spent } from "./steady";
 import type { Report } from "./analysis/types";
 import { forModel, roomFor } from "./attach/send";
 import { ensureCatalog, findModel } from "./catalog";
+import { inputShare } from "./send-cost";
 import { getContextLength } from "./context";
 import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
@@ -72,12 +73,28 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited: boolean) {
   const usage: NonNullable<MessageMeta["usage"]> = { input: 0, output: 0, cost: null };
   const add = (step: { input?: number; output?: number; raw?: Raw; providerMetadata?: unknown }) => {
-    usage.input += step.input ?? 0;
-    usage.output += step.output ?? 0;
-    addCost((step.providerMetadata as { openrouter?: { usage?: { cost?: unknown } } } | undefined)?.openrouter?.usage?.cost);
+    const { input = 0, output = 0, raw } = step;
+    usage.input += input;
+    usage.output += output;
+    const cost = (step.providerMetadata as { openrouter?: { usage?: { cost?: unknown } } } | undefined)?.openrouter?.usage?.cost;
+    addCost(cost);
     // the raw count, since the SDK's own says 0 when nothing was reported
-    const cached = step.raw?.prompt_tokens_details?.cached_tokens;
+    const { cached_tokens: cached, cache_write_tokens: written } = raw?.prompt_tokens_details ?? {};
     if (typeof cached === "number") usage.cached = (usage.cached ?? 0) + cached;
+
+    const { upstream_inference_prompt_cost: forInput, upstream_inference_completions_cost: forOutput } = raw?.cost_details ?? {};
+    const share = inputShare(about.model ?? "", {
+      input,
+      output,
+      ...(typeof cached === "number" && { cached }),
+      ...(typeof written === "number" && { written }),
+      ...(typeof forInput === "number" && typeof forOutput === "number" && { charged: { input: forInput, output: forOutput } }),
+    });
+    const forSent = typeof cost !== "number" ? null : cost === 0 ? 0 : share === null ? null : cost * share;
+    usage.requests = (usage.requests ?? 0) + 1;
+    usage.sent ??= { tokens: input, cost: forSent };
+    // one that isn't known makes the sum unknown
+    usage.inputCost = usage.inputCost === null || forSent === null ? null : (usage.inputCost ?? 0) + forSent;
   };
   const addCost = (cost: unknown) => {
     if (typeof cost === "number") usage.cost = (usage.cost ?? 0) + cost;
@@ -88,7 +105,9 @@ function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited
     // it is paid for apart from the model that asked for it
     if (part.type === "tool-result" && part.toolName === "search_web" && !Object(part.output).limit) {
       usage.web = (usage.web ?? 0) + 1;
-      addCost(Object(part.output).cost);
+      const { cost } = Object(part.output) as { cost?: unknown };
+      addCost(cost);
+      if (typeof cost === "number") usage.webCost = (usage.webCost ?? 0) + cost;
       return { usage: { ...usage } };
     }
     if (part.type !== "finish-step") return undefined;
@@ -106,7 +125,12 @@ function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited
   return { onPart, addSpent };
 }
 
-type Raw = { prompt_tokens_details?: { cached_tokens?: unknown } } | undefined;
+type Raw =
+  | {
+      prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null;
+      cost_details?: { upstream_inference_prompt_cost?: unknown; upstream_inference_completions_cost?: unknown } | null;
+    }
+  | undefined;
 
 interface StreamPart {
   type: string;

@@ -4,7 +4,7 @@ import { finely } from "@/app/lib/format";
 import { findModel, pricesFor, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
 import { budgetFor, estimateTokens, fitToBudget } from "@/lib/context";
 import { countTokens } from "@/lib/engine/parse";
-import { FIXED_TOKENS, sendCost, WEB_FIXED_TOKENS, type ToSend } from "@/lib/send-cost";
+import { FIXED_TOKENS, inputShare, sendCost, WEB_FIXED_TOKENS, type ToSend } from "@/lib/send-cost";
 import { sizeOfChat } from "@/lib/usage";
 import { WEB_PRICE } from "@/lib/web-search";
 import { ask, script, sent, user } from "./fake-chat";
@@ -108,4 +108,16 @@ test("the chat so far counts what would be sent, without the fixed part", () => 
 
 test("amounts under a cent are shown as they are", () => {
   expect([0, 0.00004, 0.00042, 0.0009, 0.0042, 0.00801, 0.0096, 0.02, 0.013, 0.0994, 0.0996, 0.42, 3].map(finely)).toEqual(["$0.00", "under $0.0001", "$0.00042", "$0.0009", "$0.0042", "$0.008", "$0.01", "$0.02", "$0.013", "$0.099", "$0.10", "$0.42", "$3.00"]);
+});
+
+test("the bill is split by what the company charged, or else by the prices", () => {
+  // 1000 in at $2 and 100 out at $10, per million
+  expect(inputShare("maker/paid", { input: 1000, output: 100 })).toBeCloseTo(2 / 3);
+  expect(inputShare("maker/paid", { input: 1000, output: 100, charged: { input: 0.001, output: 0.003 } })).toBe(0.25);
+  expect(inputShare("maker/paid", { input: 1000, output: 100, charged: { input: 0, output: 0 } })).toBeCloseTo(2 / 3); // that says nothing
+  // held text at a tenth of the price, and text that is held from now on at a quarter more
+  expect(inputShare("anthropic/holds", { input: 10_000, output: 0 })).toBe(1);
+  expect(inputShare("anthropic/holds", { input: 10_000, output: 1000, cached: 10_000 })).toBeCloseTo(4 / 24);
+  expect(inputShare("anthropic/holds", { input: 10_000, output: 1000, written: 10_000 })).toBeCloseTo(50 / 70);
+  expect(inputShare("nobody/knows", { input: 10, output: 10 })).toBeNull();
 });

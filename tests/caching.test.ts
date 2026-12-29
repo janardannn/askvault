@@ -185,11 +185,13 @@ test("how much was reused is added up over an answer, and left out when nobody s
   const used = async () => (await ask([user("1", "q")])).metadata.usage;
 
   steps(usage(1000, { cached_tokens: 0, cache_write_tokens: 900 }), usage(1500, { cached_tokens: 900 }), usage(2000, { cached_tokens: 1400 }));
-  expect(await used()).toEqual({ input: 4500, output: 3, cost: null, cached: 2300 });
+  expect(await used()).toMatchObject({ input: 4500, output: 3, cost: null, cached: 2300 });
   steps(usage(1000, { cached_tokens: 0 }));
   expect((await used()).cached).toBe(0);
   steps(usage(1000), usage(1500));
-  expect(await used()).toEqual({ input: 2500, output: 2, cost: null });
+  const unsaid = await used();
+  expect(unsaid).toMatchObject({ input: 2500, output: 2, cost: null, requests: 2, sent: { tokens: 1000, cost: null } });
+  expect(unsaid).not.toHaveProperty("cached");
   steps(usage(1000, {}));
   expect(await used()).not.toHaveProperty("cached");
 });

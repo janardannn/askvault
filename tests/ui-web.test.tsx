@@ -182,6 +182,72 @@ test("the cost is there as soon as something is typed, and goes up with the chat
   expect(dialog.textContent).not.toContain("web search adds");
 });
 
+const paid = (text: string, cost: number, prompt_tokens = 2100) => sse(text, { usage: { prompt_tokens, completion_tokens: 50, total_tokens: prompt_tokens + 50, cost } });
+const under = () => $$(".view:not([hidden]) .row-user").at(-1)!.querySelector(".question-cost");
+
+test("what a question cost stays under it, first as an estimate and then as it was charged", async () => {
+  let go!: () => void;
+  const held = new Promise<void>((r) => (go = r));
+  chat = async (body) => {
+    if (body.messages.at(-1).role === "tool") return paid(LINKED, 0.002, 3100);
+    await held;
+    return toolCall("search_web", { query: "kochi tides" }, { usage: { prompt_tokens: 2300, completion_tokens: 20, total_tokens: 2320, cost: 0.001 } });
+  };
+  await open();
+  web()!.click();
+  await until(isOn);
+  type(box(), "When is high tide?");
+  const before = await until(size);
+  const [, tokens, dollars] = /^(.*) tokens, about (.*)$/.exec(before!)!;
+  key("Enter", {}, box());
+  await until(under);
+  expect(under()!.textContent).toBe(`About ${tokens} tokens, ${dollars}`);
+  go();
+  await until(() => $(".web-pages") && !control("Stop"));
+  await until(() => under()?.textContent?.startsWith("Sent 2.3k tokens, $0.001"));
+  expect($(".foot-meta .question-cost")!.textContent).toMatch(/^\$0\.011 in all$/);
+
+  under()!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const dialog = await until(() => $(".preview-dialog"));
+  expect([...dialog.querySelectorAll("tbody th")].map((t) => t.textContent)).toEqual([
+    "Sending your question, with everything that goes along",
+    "Sending it again once, with what was looked up",
+    "Writing the answer, thinking included",
+    "1 web search",
+  ]);
+  expect([...dialog.querySelectorAll("tbody td:nth-child(2)")].map((t) => t.textContent)).toEqual(["2,300", "3,100", "70", ""]);
+  expect(dialog.querySelector("tfoot")!.textContent).toContain("$0.011");
+  key("Escape");
+
+  // it is saved with the chat
+  await eventually(async () => {
+    const [saved] = await listChats();
+    return (saved?.messages.at(-1) as any)?.metadata.usage.sent.tokens === 2300;
+  });
+});
+
+test("a question that never got an answer says what was spent on it, and so does the chat", async () => {
+  chat = () => paid("", 0.002);
+  await open();
+  await ask("Hello?");
+  await until(() => /without an answer/.test(under()?.textContent ?? ""));
+  expect(under()!.textContent).toBe("$0.006, without an answer"); // three tries
+  expect($(".topbar .cost")!.textContent).toContain("$0.006");
+  chat = () => paid("Hi.", 0.001);
+  await press("Retry");
+  await until(() => answers() === 1 && !control("Stop"));
+  await until(() => $(".topbar .cost")!.textContent!.includes("$0.007"));
+  expect($(".foot-meta .question-cost")!.textContent).toBe("$0.007 in all");
+});
+
+test("a request that failed for free leaves no price behind", async () => {
+  chat = () => Response.json({ error: { code: 401, message: "No." } }, { status: 401 });
+  await open();
+  await ask("Hello?");
+  await until(() => $(".msg-body-error"));
+  expect(under()).toBeNull();
+});
+
 test("a free model says free, and a web search still costs something", async () => {
   await open({ pref: "maker/gratis:free" });
   web()!.click();

@@ -85,7 +85,21 @@ const metadata = z.looseObject({
   createdAt: text.nullish(),
   model: text.nullish(),
   vaultId: text.nullish(),
-  usage: z.looseObject({ input: number, output: number, cost: number.nullish(), cached: number.optional(), web: number.optional() }).nullish(),
+  usage: z
+    .looseObject({
+      input: number,
+      output: number,
+      cost: number.nullish(),
+      cached: number.optional(),
+      web: number.optional(),
+      sent: z.looseObject({ tokens: number, cost: number.nullish() }).optional(),
+      requests: number.optional(),
+      inputCost: number.nullish(),
+      webCost: number.optional(),
+    })
+    .nullish(),
+  estimate: z.looseObject({ tokens: number, cost: number.nullish() }).nullish(),
+  lost: z.looseObject({ tokens: number, cost: number }).nullish(),
   filters: filters.nullish(),
   only: z.boolean().nullish(),
   format: text.nullish(),

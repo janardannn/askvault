@@ -124,6 +124,8 @@ export interface Outgoing {
   web?: boolean;
   /** The question this one takes the place of. Everything after it goes too. */
   replaces?: string;
+  /** What sending it is expected to take. */
+  estimate?: QuestionMeta["estimate"];
 }
 
 /** Kept with every question, next to `createdAt` and `filters`. */
@@ -140,4 +142,8 @@ export interface QuestionMeta {
   links?: Linked[];
   /** Whose notes are attached. */
   vaultId?: string;
+  /** What sending it was expected to take, shown until the real numbers are there. */
+  estimate?: { tokens: number; cost: number | null };
+  /** What was spent on it without getting an answer. Those that came have their own cost. */
+  lost?: { tokens: number; cost: number };
 }

@@ -57,13 +57,14 @@ function eventsOf(kept: UIMessage[], events: MetaEvt[]): MetaEvt[] {
 }
 
 /** A question as it is kept in the chat. Everything needed to send it again is in it. */
-function questionFrom({ text, attached = [], only, format, web }: Outgoing, filters: Filters, vaultId: string) {
+function questionFrom({ text, attached = [], only, format, web, estimate }: Outgoing, filters: Filters, vaultId: string) {
   const metadata: QuestionMeta = {
     createdAt: new Date().toISOString(),
     filters,
     ...(attached.length && { vaultId, ...(only && { only }) }),
     ...(format && { format }),
     ...(web && { web }),
+    ...(estimate && { estimate }),
   };
   const words = text.trim() ? [{ type: "text", text }] : [];
   return { role: "user", metadata, parts: [...words, ...attached.map((data) => ({ type: ATTACHED, data }))] } as unknown as UIMessage;
@@ -77,6 +78,16 @@ export interface ThoroughQuestion {
   links?: Linked[];
   /** The question this one takes the place of. Everything after it goes too. */
   replaces?: string;
+}
+
+/** An answer that came to nothing isn't kept, but it was paid for. So its question holds what it cost. */
+function withLost(messages: UIMessage[], kept: UIMessage[]): UIMessage[] {
+  const [gone, question] = [messages.at(-1), kept.at(-1)];
+  const usage = gone?.role === "assistant" ? (gone.metadata as MessageMeta | undefined)?.usage : undefined;
+  if (!usage?.cost || question?.role !== "user" || kept.some((m) => m.id === gone!.id)) return kept;
+  const { lost } = (question.metadata ?? {}) as Partial<QuestionMeta>;
+  const sum = { tokens: (lost?.tokens ?? 0) + usage.input, cost: (lost?.cost ?? 0) + usage.cost };
+  return [...kept.slice(0, -1), { ...question, metadata: { ...(question.metadata as object), lost: sum } }];
 }
 
 /** Ticks come fast after one another, and are saved together. */
@@ -189,7 +200,7 @@ export function useChatSession(opts: SessionOptions) {
     transport,
     onFinish: ({ messages, isError }) => {
       if (isError) return; // onError saves this turn, with its error
-      const clean = repairHistory(messages as UIMessage[]);
+      const clean = withLost(messages as UIMessage[], repairHistory(messages as UIMessage[]));
       if (clean !== messages) setMessages(clean as never);
       void persist(clean, { late: true });
     },
@@ -197,7 +208,7 @@ export function useChatSession(opts: SessionOptions) {
       const err = causeRef.current ?? reported;
       causeRef.current = null;
       console.error("[askvault] send error:", err);
-      const clean = repairHistory(messagesRef.current);
+      const clean = withLost(messagesRef.current, repairHistory(messagesRef.current));
       messagesRef.current = clean;
       setMessages(clean as never);
 
