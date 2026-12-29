@@ -3,14 +3,14 @@
 .side-new button { padding-inline: 8px; white-space: nowrap; }
 .side-search { position: relative; margin: 10px 0 6px; }
 .side-search > .icon { position: absolute; top: 10px; left: 13px; color: var(--faint); pointer-events: none; }
-.side-search .field { padding-left: 36px; border-radius: 99px; }
+.side-search .field { padding-left: 36px; }
 .side-scroll { flex: 1; min-height: 0; margin: 0 -4px; padding: 6px 4px 12px; overflow-y: auto; }
 
 .side-head { display: flex; align-items: baseline; gap: 7px; padding: 12px 8px 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .side-note { padding: 0 8px 6px; color: var(--faint); font-size: 12px; }
 
 /* ---- chats and reports ---- */
-.lib-row { position: relative; display: flex; align-items: center; border-radius: 12px; }
+.lib-row { position: relative; display: flex; align-items: center; border-radius: var(--r-btn); }
 .lib-row:hover, .lib-row:focus-within { background: var(--hover); }
 .lib-row.active { background: var(--accent-quiet); }
 .lib-open {
@@ -21,7 +21,7 @@
   min-width: 0;
   padding: 7px 8px;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--r-btn);
   background: none;
   font-size: 13px;
 }
@@ -73,7 +73,7 @@
 .tag-cloud .pill { max-width: 100%; padding: 2px 9px; font-size: 12px; overflow-wrap: anywhere; }
 
 /* ---- the same in the command menu ---- */
-.command-add { display: none; flex-shrink: 0; padding: 2px 9px; border: 1px solid var(--accent-line); border-radius: 99px; color: var(--accent-soft); font-size: 12px; }
+.command-add { display: none; flex-shrink: 0; padding: 2px 9px; border: 1px solid var(--accent-line); border-radius: 6px; color: var(--accent-soft); font-size: 12px; }
 .command-add:hover { border-color: var(--accent); color: var(--text); }
 .command-item[aria-selected="true"] .command-add { display: inline-flex; }
 .command-foot { flex-wrap: wrap; gap: 4px 18px; }

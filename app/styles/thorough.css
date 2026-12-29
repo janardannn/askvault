@@ -45,7 +45,7 @@
 .coverage .failed-notes { margin: 6px 0 0 26px; }
 .coverage .side-note { margin: 6px 0 0 26px; }
 
-.agree { margin-top: 14px; padding: 15px 17px; border: 1px solid var(--accent-line); border-radius: 20px; background: var(--bg-2); }
+.agree { margin-top: 14px; padding: 15px 17px; border: 1px solid var(--accent-line); border-radius: var(--r-card); background: var(--bg-2); }
 .agree h3 { font-size: 15px; font-weight: 600; }
 .agree > p { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .agree > p strong { color: var(--text); font-weight: 600; }
@@ -61,7 +61,7 @@
 
 .findings section + section { margin-top: 18px; }
 .finding-note { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
-.finding { display: flex; flex-direction: column; gap: 3px; width: 100%; margin-top: 7px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: 14px; background: color-mix(in srgb, var(--bg-2) 88%, transparent); text-align: left; }
+.finding { display: flex; flex-direction: column; gap: 3px; width: 100%; margin-top: 7px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: color-mix(in srgb, var(--bg-2) 88%, transparent); text-align: left; }
 .finding:hover { border-color: var(--accent-line); }
 .finding-quote { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 

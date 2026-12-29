@@ -12,6 +12,9 @@ export function useGlide<T extends HTMLElement>(chosen: unknown) {
       const on = row.querySelector<HTMLElement>(":scope > .on");
       row.style.setProperty("--glide-x", `${on?.offsetLeft ?? 0}px`);
       row.style.setProperty("--glide-w", `${on?.offsetWidth ?? 0}px`);
+      // a row can break into two
+      row.style.setProperty("--glide-y", `${on?.offsetTop ?? 0}px`);
+      row.style.setProperty("--glide-h", `${on?.offsetHeight ?? 0}px`);
     };
     place();
     if (typeof ResizeObserver === "undefined") return;

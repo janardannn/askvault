@@ -6,7 +6,7 @@
   max-width: 100%;
   padding: 11px 17px;
   border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  border-radius: 20px 20px 6px 20px;
+  border-radius: var(--r-card) var(--r-card) 6px var(--r-card);
   box-shadow: var(--sheen);
   background: var(--ask);
   font-size: 15px;
@@ -26,7 +26,7 @@
   min-height: 26px;
   padding: 2px 9px;
   border: 1px solid var(--accent-line);
-  border-radius: 99px;
+  border-radius: var(--r-small);
   background: var(--accent-quiet);
   font-size: 12px;
   text-align: left;
@@ -68,7 +68,7 @@ button.question-cost:hover { color: var(--text); text-decoration-color: currentC
   min-width: 0;
   padding: 15px 20px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px 20px 20px 20px;
+  border-radius: 6px var(--r-card) var(--r-card) var(--r-card);
   box-shadow: var(--sheen);
   background: color-mix(in srgb, var(--bg-2) 88%, transparent);
 }
@@ -82,7 +82,7 @@ button.question-cost:hover { color: var(--text); text-decoration-color: currentC
 .web-pages > .icon { flex-shrink: 0; color: var(--accent-soft); }
 .web-pages ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .web-pages li { min-width: 0; max-width: 100%; }
-.web-pages a { display: flex; align-items: center; gap: 7px; min-height: 28px; max-width: 320px; padding: 2px 11px; border: 1px solid var(--border); border-radius: 99px; background: var(--well); color: var(--text); text-decoration: none; }
+.web-pages a { display: flex; align-items: center; gap: 7px; min-height: 28px; max-width: 320px; padding: 2px 11px; border: 1px solid var(--border); border-radius: var(--r-small); background: var(--well); color: var(--text); text-decoration: none; }
 .web-pages a:hover { border-color: var(--border-strong); background: var(--hover); }
 .web-page-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .web-page-site { flex-shrink: 0; max-width: 130px; overflow: hidden; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
@@ -110,7 +110,7 @@ button.question-cost:hover { color: var(--text); text-decoration-color: currentC
   min-height: 30px;
   padding: 3px 11px;
   border: none;
-  border-radius: 99px;
+  border-radius: var(--r-small);
   transition: color 0.15s, background 0.15s;
   background: none;
   color: var(--muted);
@@ -177,7 +177,7 @@ button.step-line[aria-expanded="true"] > .icon:last-child { transform: rotate(18
   margin-top: 16px;
   padding: 14px 16px 16px 14px;
   border: 1px solid color-mix(in srgb, var(--tone) 26%, var(--border));
-  border-radius: 20px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--tone) 5%, transparent);
   animation: lift 0.45s var(--ease-expo) both;
 }
@@ -198,7 +198,7 @@ button.step-line[aria-expanded="true"] > .icon:last-child { transform: rotate(18
   min-height: 38px;
   padding: 7px 16px;
   border: 1px solid var(--accent-line);
-  border-radius: 99px;
+  border-radius: var(--r-btn);
   background: var(--accent-quiet);
   box-shadow: var(--sheen);
   text-align: left;

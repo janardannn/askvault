@@ -21,7 +21,7 @@
   gap: 8px;
   padding: 4px 8px;
   border: none;
-  border-radius: 99px;
+  border-radius: var(--r-btn);
   background: none;
   font-size: 15px;
   font-weight: 620;
@@ -37,7 +37,7 @@
   padding: 4px 10px;
   border: none;
   border-left: 1px solid var(--border);
-  border-radius: 0 99px 99px 0;
+  border-radius: 0 var(--r-btn) var(--r-btn) 0;
   background: none;
   font-size: 13px;
 }
@@ -58,7 +58,7 @@
   padding: 4px 8px 4px 12px;
   border: 1px solid var(--border);
   box-shadow: var(--sheen);
-  border-radius: 99px;
+  border-radius: var(--r-btn);
   background: var(--well);
   color: var(--muted);
   font-size: 13px;
@@ -73,7 +73,7 @@
   min-height: 32px;
   padding: 0 7px 0 5px;
   border: none;
-  border-radius: 99px;
+  border-radius: var(--r-btn);
   background: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -124,7 +124,7 @@
 }
 
 /* above the message box, for as long as the notes can't be read as they are now */
-.standing { margin-bottom: 8px; display: flex; gap: 10px; align-items: center; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--border-subtle)); border-radius: 16px; background: color-mix(in srgb, var(--warn) 5%, var(--bg-1)); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.standing { margin-bottom: 8px; display: flex; gap: 10px; align-items: center; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--border-subtle)); border-radius: 12px; background: color-mix(in srgb, var(--warn) 5%, var(--bg-1)); color: var(--muted); font-size: 13px; line-height: 1.45; }
 .standing > .icon { flex-shrink: 0; color: var(--warn); }
 .standing p { flex: 1; min-width: 0; }
 .standing strong { color: var(--text); font-weight: 600; }

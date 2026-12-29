@@ -22,7 +22,7 @@
   max-height: min(760px, calc(100dvh - 48px));
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  border-radius: 24px;
+  border-radius: var(--r-box);
   background: var(--bg-1);
   box-shadow: var(--sheen), 0 40px 90px -30px #000;
   animation: lift 0.3s var(--ease-expo) both;
@@ -40,7 +40,7 @@
   top: calc(100% + 8px);
   z-index: 30;
   border: 1px solid var(--border-strong);
-  border-radius: 18px;
+  border-radius: var(--r-card);
   background: var(--bg-2);
   box-shadow: var(--sheen), 0 24px 60px -18px #000;
   animation: open 0.18s var(--ease-quint) both;

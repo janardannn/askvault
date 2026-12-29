@@ -40,6 +40,12 @@
   --mark: #2a2519; /* behind the lines an answer came from */
   --danger: #ff8f99;
 
+  /* corners: the smaller a thing, the smaller its corner. Only people, switches, dots and bars are round */
+  --r-small: 7px; /* chips and small buttons */
+  --r-btn: 9px; /* buttons and fields */
+  --r-card: 14px;
+  --r-box: 16px; /* the message box and dialogs */
+
   --ease-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --spring: linear(0, 0.36 12%, 0.86 28%, 1.04 42%, 1.02 60%, 1);
