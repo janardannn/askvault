@@ -226,3 +226,13 @@ test("opening an old chat, or one from another device, never asks for a name", a
   expect(asked).toHaveLength(0);
   expect(control(/^Berths in spring/)).toBeUndefined();
 });
+
+test("a chat that starts with a question back gets its name from the first real answer", async () => {
+  answer = (body) => (JSON.stringify(body.messages.at(-1)).includes("Closer") ? sse("The north pier.") : toolCall("ask_back", { question: "Better in what way?", choices: ["Cheaper", "Closer to home"] }));
+  await askFirst({}, "Which pier is better?");
+  await pause();
+  expect(asked).toHaveLength(0);
+  await press("Closer to home");
+  await until(() => titles().includes("Berths in spring"));
+  expect(JSON.stringify(asked)).toContain("The north pier.");
+});
