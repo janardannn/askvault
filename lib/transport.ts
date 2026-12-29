@@ -12,6 +12,7 @@ import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
 import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
+import { asBackground, recall } from "./memory/recall";
 import { reportsIn, withReports } from "./thorough";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
@@ -23,11 +24,31 @@ export interface VaultTransportOptions extends VaultAgentOptions {
   sources?: Sources;
   /** A report that answers a question in this chat. */
   getReport?: (id: string) => Promise<Report | null>;
+  /** Ids in the memory that are close to a question in meaning. */
+  getClose?: (question: string) => Promise<string[]>;
   /** Gets the original error, and returns the text to show. */
   onError: (err: unknown) => string;
 }
 
+/** Shorter questions often mean the one before: "and what did it cost?" */
+const SHORT = 60;
+const wordsOf = (m: UIMessage) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+
 export function createVaultTransport(opts: VaultTransportOptions): ChatTransport<UIMessage> {
+  /** What went along from the memory, by question. Sent again in the same words, so that providers can reuse what they have read. */
+  const recalled = new Map<string, { text: string; ids: string[] }>();
+  const remember = async (messages: UIMessage[]) => {
+    const memory = opts.getMemory?.();
+    if (!memory) return recalled.clear();
+    const [question, before] = messages.filter((m) => m.role === "user").reverse();
+    if (!question) return;
+    const words = wordsOf(question).length < SHORT && before ? `${wordsOf(question)}\n${wordsOf(before)}` : wordsOf(question);
+    recalled.set(question.id, recall(memory.graph, words, { close: (await opts.getClose?.(words)) ?? [] }));
+  };
+  const withMemory = (m: UIMessage): UIMessage => {
+    const text = recalled.get(m.id)?.text;
+    return text ? { ...m, parts: [...m.parts, { type: "text", text: asBackground(text) }] } : m;
+  };
   let onSpent: ((spent: Spent) => void) | undefined; // of the answer that is being written
   const agent = createVaultAgent({ ...opts, onSpent: (spent) => onSpent?.(spent) });
 
@@ -36,7 +57,11 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
       await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
-      const { onPart, addSpent } = stamp({ model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined }, limited);
+      const messages = withoutMarks(opts.sources ? await withNotes(shown, opts.sources) : shown);
+      await remember(messages);
+      const ids = recalled.get(messages.at(-1)?.id ?? "")?.ids;
+      const about = { model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined, ...(ids?.length && { recalled: ids }) };
+      const { onPart, addSpent } = stamp(about, limited);
       const turn = new DirectChatTransport({
         agent,
         messageMetadata: onPart,
@@ -44,7 +69,6 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
       });
-      const messages = withoutMarks(opts.sources ? await withNotes(shown, opts.sources) : shown);
       // instructions come from askvault alone, never from a saved or imported chat
       const reports = new Map(await Promise.all(reportsIn(messages).map(async (id) => [id, await opts.getReport?.(id)] as const)));
       const room = roomFor(await getContextLength(model), opts.getOptions?.().space);
@@ -55,7 +79,8 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         .filter((m) => m.role === "user" || hasAnswer(m)) // some companies refuse a chat with an answer that is only thoughts
         .map(withLastWords)
         .map((m) => forModel(m, { sees }))
-        .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere())) as never[];
+        .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere()))
+        .map(withMemory) as never[];
       // an answer that fails or is stopped ends without what it cost, so that goes along as soon as it is known
       let chunks: TransformStreamDefaultController<UIMessageChunk> | null = null;
       onSpent = (spent) => {
@@ -74,7 +99,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 }
 
 /** Metadata for one answer. A turn can take many calls, so usage is a running total. */
-function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited: boolean) {
+function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort" | "recalled">, limited: boolean) {
   const usage: NonNullable<MessageMeta["usage"]> = { input: 0, output: 0, cost: null };
   const add = (step: { input?: number; output?: number; raw?: Raw; providerMetadata?: unknown }) => {
     const { input = 0, output = 0, raw } = step;

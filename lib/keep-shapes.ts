@@ -5,6 +5,8 @@
  */
 
 import type { Attached, AttachedDocument, AttachedGroup, AttachedNote, AttachedPicture, AttachedRecord, Link, QuestionMeta } from "./attach/types";
+import { LOST_ACCESS } from "./engine/errors";
+import { NO_NOTES } from "./engine/none";
 import type { Filters, MessageMeta, NotePlace } from "./engine/protocol";
 import { fingerprintOf, isFingerprint } from "./fingerprint";
 import type { Thorough } from "./thorough";
@@ -13,6 +15,9 @@ import type { Thorough } from "./thorough";
 
 /** Takes the place of what isn't saved. app/lib/seen-text.ts knows how it starts. */
 export const NOT_KEPT = "[Result removed: askvault doesn't save the text of notes. Read the note again if you need it.]";
+/** The same for what comes from the memory, which is saved locked and nowhere else. */
+const MEMORY_SHUT = "The memory is locked or switched off right now.";
+const NOT_KEPT_MEMORY = "[Result removed: what is in the memory isn't saved with a chat. Look again if you need it.]";
 
 /** What is saved of a value, or undefined for nothing. */
 export type Copy = (value: unknown) => unknown;
@@ -21,6 +26,7 @@ type Fields = Record<string, Copy>;
 const text: Copy = (v) => (typeof v === "string" ? v : undefined);
 const number: Copy = (v) => (typeof v === "number" ? v : undefined);
 const flag: Copy = (v) => (typeof v === "boolean" ? v : undefined);
+const memoryId: Copy = (v) => (typeof v === "string" && /^[\w-]{1,64}$/.test(v) ? v : undefined);
 const fingerprint: Copy = (v) => (isFingerprint(v) ? v : undefined);
 /** Words that come from a note, but help to show the result. They aren't saved, and the field stays. */
 const emptied: Copy = (v) => (typeof v === "string" ? "" : undefined);
@@ -91,10 +97,11 @@ const HARMLESS = [
   String.raw`${QUOTED} isn't a date askvault understands\. Use YYYY-MM-DD\.`,
   String.raw`The search engine was closed\.`,
 ].map((sentence) => new RegExp(`^${sentence}$`));
+const isHarmless = (v: string) => v === NO_NOTES || v === LOST_ACCESS || HARMLESS.some((sentence) => sentence.test(v));
 /** This one goes on with the headings of the note. */
 const NO_HEADING = new RegExp(`^${QUOTED} has no heading ${QUOTED}\\.`);
 
-const noteError: Copy = (v) => (typeof v !== "string" ? undefined : HARMLESS.some((sentence) => sentence.test(v)) ? v : (NO_HEADING.exec(v)?.[0] ?? NOT_KEPT));
+const noteError: Copy = (v) => (typeof v !== "string" ? undefined : isHarmless(v) ? v : (NO_HEADING.exec(v)?.[0] ?? NOT_KEPT));
 
 /** Every tool the assistant has, or had in earlier versions. */
 export const TOOLS: Record<string, KeptTool> = {
@@ -112,7 +119,7 @@ export const TOOLS: Record<string, KeptTool> = {
   },
   read_note: {
     input: object({ path: text, heading: text, page: number }),
-    output: place({ content: note, page: number, pages: number, modifiedAt: text, truncated: flag }),
+    output: place({ content: note, page: number, pages: number, modifiedAt: text, truncated: flag, outdated: text }),
     error: noteError,
     gaps: (page, input) => [{ holder: page, field: "content", place: { path: page?.path, heading: input?.heading, page: page?.page } }],
   },
@@ -142,6 +149,12 @@ export const TOOLS: Record<string, KeptTool> = {
     error: text,
   },
   about_askvault: { input: object({}), output: (v) => v, error: text },
+  // it can hold anything a note says
+  look_in_memory: { input: object({ query: text }), output: () => NOT_KEPT_MEMORY, error: (v) => (v === MEMORY_SHUT ? v : NOT_KEPT_MEMORY) },
+  // the person asked for this in so many words, or it is about the chat itself
+  remember: { input: object({ what: text }), output: object({ changed: list(text), note: text }, ["changed"]), error: text },
+  suggest_thorough: { input: object({ question: text, why: text, ...limits }), output: object({ shown: flag, notes: number, filters, why: text }, ["shown"]), error: text },
+  ask_back: { input: object({ question: text, choices: list(text) }), output: object({ asked: flag, why: text }, ["asked"]), error: text },
 };
 
 // ---- what is attached to a question -------------------------------------------
@@ -197,6 +210,6 @@ const usage = {
 /** `link` copies one link. It needs a new key, which lib/keep.ts knows about. */
 export const metadataWith = (link: Copy) =>
   object({
-    createdAt: text, model: text, vaultId: text, effort: text, cut: text, usage: object(usage), filters, only: flag, format: text, web: flag, thorough: flag,
+    createdAt: text, model: text, vaultId: text, recalled: list(memoryId), effort: text, cut: text, usage: object(usage), filters, only: flag, format: text, web: flag, thorough: flag,
     links: list(link), estimate: object({ tokens: number, cost }), lost: object({ tokens: number, cost: number }),
   } satisfies Record<keyof (MessageMeta & QuestionMeta), Copy>);

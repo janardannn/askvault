@@ -59,7 +59,6 @@ export interface FakeOptions {
   vaultId?: string;
   /** Ids of the person's other vaults. */
   otherVaults?: string[];
-  blocked?: boolean;
   failed?: string[];
   /** Notes a plan reports as impossible to open. */
   unsure?: string[];
@@ -109,7 +108,6 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     status$.emit(status);
     return status;
   };
-  if (opts.blocked) status = { ...status, state: "blocked" };
   const settle = () => {
     const all = sections();
     return set({
@@ -125,7 +123,7 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     },
     async sync() {
       log("sync");
-      return status.state === "blocked" ? status : settle();
+      return settle();
     },
     async rebuild() {
       log("rebuild");
@@ -133,8 +131,8 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     },
     status: async () => status,
     onStatus: status$.on,
-    async takeOver() {
-      log("takeOver");
+    async setFolder(source) {
+      log("setFolder", source);
       return settle();
     },
     async relevant(question, o = {}) {
@@ -357,6 +355,6 @@ export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFile
 export function createFakeWorkspace(opts: FakeOptions = {}) {
   const engine = createFakeEngine(opts);
   const analysis = createFakeAnalysis(engine.engine, opts);
-  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, files: createFakeFiles(opts.files) };
+  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, files: createFakeFiles(opts.files), folder: { kind: "files", name: "Fjord notes", files: [] } };
   return { workspace, engine, analysis };
 }

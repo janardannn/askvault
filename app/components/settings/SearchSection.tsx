@@ -13,7 +13,7 @@ import { BestFirst } from "./BestFirst";
 import { MeaningConsent } from "./MeaningConsent";
 import { ResultLine, Row } from "./parts";
 
-export function SearchSection({ onAllow, onChangeVault }: React.ComponentProps<typeof EngineNotice>) {
+export function SearchSection({ onAllow }: React.ComponentProps<typeof EngineNotice>) {
   const { vaultId } = useWorkspace();
   const { status, label } = useVault();
   const settings = useSettings();
@@ -67,7 +67,7 @@ export function SearchSection({ onAllow, onChangeVault }: React.ComponentProps<t
         </Row>
       )}
       {on && status?.state === "error" && <ResultLine result={{ ok: false, text: status.message ?? "Preparing search by meaning stopped. Search by words still works." }} />}
-      {asking && <MeaningConsent on={on} onDone={() => setAsking(false)} onAllow={onAllow} onChangeVault={onChangeVault} />}
+      {asking && <MeaningConsent on={on} onDone={() => setAsking(false)} onAllow={onAllow} />}
       <BestFirst />
     </>
   );

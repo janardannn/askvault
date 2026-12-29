@@ -6,7 +6,7 @@
 /* ---- sources ---- */
 .sources { flex: 1; min-height: 0; padding: 4px 12px 18px; overflow-y: auto; }
 .sources .side-head { padding-inline: 2px; }
-.source-card { padding: 5px; border: 1px solid var(--border-subtle); border-radius: 12px; background: rgba(25, 24, 34, 0.6); }
+.source-card { padding: 5px; border: 1px solid var(--border-subtle); border-radius: 16px; background: color-mix(in srgb, var(--bg-2) 60%, transparent); }
 .source-card + .source-card { margin-top: 8px; }
 .source-title { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 7px; border: none; border-radius: 8px; background: none; text-align: left; }
 .source-title:hover { background: var(--hover); }

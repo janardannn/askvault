@@ -10,6 +10,7 @@ export function Popover({
   className = "",
   buttonClass = "ghost-sm",
   align = "left",
+  disabled,
   children,
 }: {
   label: string;
@@ -17,6 +18,7 @@ export function Popover({
   className?: string;
   buttonClass?: string;
   align?: "left" | "right";
+  disabled?: boolean;
   children: (close: () => void) => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -24,7 +26,7 @@ export function Popover({
   const close = () => setOpen(false);
   return (
     <div className="popover-wrap" ref={wrap}>
-      <button type="button" className={buttonClass} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)}>
+      <button type="button" className={buttonClass} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)}>
         {button}
       </button>
       {open && (

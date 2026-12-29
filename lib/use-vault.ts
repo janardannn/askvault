@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { deskIfOpen } from "./desk";
 import type { Engine, Facets, IndexStatus, NoteMeta } from "./engine/protocol";
 import { engineConfig, getSettings, useSettings } from "./settings";
 import type { Workspace } from "./workspace";
@@ -12,8 +13,6 @@ export interface VaultView {
   notes: NoteMeta[] | null;
   facets: Facets;
   sync: () => void;
-  /** Moves the notes from another tab to this one. */
-  takeOver: () => Promise<IndexStatus>;
 }
 
 const NO_FACETS: Facets = { folders: [], tags: [] };
@@ -25,7 +24,6 @@ export const VaultContext = createContext<VaultView>({
   notes: null,
   facets: NO_FACETS,
   sync: () => {},
-  takeOver: () => Promise.reject(new Error("No vault is open.")),
 });
 export const useVault = () => useContext(VaultContext);
 
@@ -38,21 +36,28 @@ export async function allNotes(engine: Engine): Promise<NoteMeta[]> {
 }
 
 /** Keeps the engine configured and in step with the folder, and the lists fresh. */
-export function useVaultView(ws: Workspace, label: string, apiKey: string): VaultView {
+export function useVaultView(ws: Workspace, label: string): VaultView {
   const { engine, vaultId, files } = ws;
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [notes, setNotes] = useState<NoteMeta[] | null>(null);
   const [facets, setFacets] = useState<Facets>(NO_FACETS);
+  const syncNow = useRef(() => {});
 
   // always with the settings as they are now: another tab may have left out a folder since,
   // and either of these can be the moment this tab starts reading and sending notes
-  const configure = useCallback(() => engine.configure(engineConfig(getSettings(), apiKey, vaultId)), [engine, apiKey, vaultId]);
+  const configure = useCallback(() => engine.configure(engineConfig(getSettings(), vaultId)), [engine, vaultId]);
+  // what this tab doesn't know yet can be a folder that was left out in another browser, so it asks first.
+  // without an answer nothing can be sent either, because all of that goes through the same server
+  const look = useCallback(async () => {
+    await deskIfOpen()?.refresh().catch(() => {});
+    syncNow.current();
+  }, []);
   // a failed sync is reported through the engine's status, so nothing is lost here
   const sync = useCallback(() => {
     files.refresh(); // pictures and PDFs may have changed as well
     void configure().then(() => engine.sync()).then(setStatus, () => {});
   }, [engine, files, configure]);
-  const takeOver = useCallback(() => configure().then(() => engine.takeOver()), [engine, configure]);
+  syncNow.current = sync;
 
   useEffect(() => {
     let live = true;
@@ -64,13 +69,17 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
     };
   }, [engine]);
 
-  const config = JSON.stringify(engineConfig(useSettings(), apiKey, vaultId));
+  const config = JSON.stringify(engineConfig(useSettings(), vaultId));
   useEffect(sync, [sync, config]);
 
   useEffect(() => {
-    window.addEventListener("focus", sync);
-    return () => window.removeEventListener("focus", sync);
-  }, [sync]);
+    const onFocus = () => void look();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      syncNow.current = () => {}; // an answer that comes after closing starts nothing
+    };
+  }, [look]);
 
   const updatedAt = status?.updatedAt ?? null;
   useEffect(() => {
@@ -89,5 +98,5 @@ export function useVaultView(ws: Workspace, label: string, apiKey: string): Vaul
     };
   }, [engine, updatedAt]);
 
-  return useMemo(() => ({ label, status, notes, facets, sync, takeOver }), [label, status, notes, facets, sync, takeOver]);
+  return useMemo(() => ({ label, status, notes, facets, sync }), [label, status, notes, facets, sync]);
 }

@@ -18,6 +18,18 @@ export interface Me {
   key: { last4: string; /** Made by "Connect OpenRouter". */ connected: boolean; expiresAt: number | null } | null;
   /** Kinds of database this server has been tested with. */
   offers: DatabaseKind[];
+  /** The person runs this site and may see how many people use it. */
+  owner: boolean;
+}
+
+/** GET /api/usage. Only counts, and only for the owner. Everyone else gets a 404. Days are those of UTC. */
+export interface Usage {
+  /** Everyone who has an account. */
+  people: number;
+  /** New accounts on each of the last 30 days, the oldest first. */
+  joined: { day: string; count: number }[];
+  /** People who were here today, in the last 7 days, and in the last 30, each with today. */
+  active: { today: number; week: number; month: number };
 }
 
 /** Every answer that isn't 2xx, apart from those passed on from OpenRouter. */
@@ -66,7 +78,8 @@ export interface KeyCheck {
 
 // ---- items --------------------------------------------------------------------
 
-export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture"] as const;
+/** What is in "lock", "chunk" and "memory" was locked in the browser before, so the server can't read it either. */
+export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture", "lock", "chunk", "memory"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 export const SAFE_ID = /^[A-Za-z0-9_.-]{1,80}$/;

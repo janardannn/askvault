@@ -162,7 +162,7 @@ test("the cost is there as soon as something is typed, and goes up with the chat
   await open();
   expect(size()).toBeUndefined();
   type(box(), "Hello");
-  expect(await until(size)).toMatch(/^1\.\dk tokens, about \$0\.000\d+$/);
+  expect(await until(size)).toMatch(/^2\.\dk tokens, about \$0\.001$/);
   type(box(), "Hello ".repeat(4000));
   await until(() => /^[78]\.\dk tokens, about \$0\.003\d$/.test(size() ?? ""));
   type(box(), "");

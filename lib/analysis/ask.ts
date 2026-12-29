@@ -1,10 +1,12 @@
 /** The one place thorough mode talks to a model, and what each kind of failure means for a run. */
 
 import { streamText } from "ai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { forOnce } from "../caching";
 import { findModel, labelFor } from "../catalog";
 import { isPrivacyRefusal, settingsFor } from "../errors";
+import { openRouter } from "../openrouter";
+import { serverProblem } from "../problem";
+import { askOpenRouter } from "../remote";
 import { tokensOf } from "./plan";
 
 export interface AskRequest {
@@ -53,24 +55,20 @@ const LONGEST_SILENCE = 90_000;
 // OpenRouter says every few seconds that a model is still at it, also when it thinks without showing it
 const LONGEST_WITHOUT_WORDS = 10 * 60_000;
 
-export function openRouterAsk(deps: { getApiKey: () => string; allowTraining: () => boolean }): Ask {
+export function openRouterAsk(deps: { allowTraining: () => boolean }): Ask {
   return async ({ model, system, prompt, maxTokens, signal, schema }) => {
     const inForm = !!schema && !!findModel(model)?.fixedForm && !refusedForm.has(model);
     let answered = false;
-    const openrouter = createOpenRouter({
-      apiKey: deps.getApiKey(),
-      appName: "askvault",
-      fetch: async (...args) => {
-        const response = await fetch(...args);
-        answered = response.ok;
-        const passing = new TransformStream<Uint8Array, Uint8Array>({
-          transform(piece, controller) {
-            heard();
-            controller.enqueue(piece);
-          },
-        });
-        return new Response(response.body?.pipeThrough(passing), response);
-      },
+    const openrouter = openRouter(async (...args) => {
+      const response = await askOpenRouter(...args);
+      answered = response.ok;
+      const passing = new TransformStream<Uint8Array, Uint8Array>({
+        transform(piece, controller) {
+          heard();
+          controller.enqueue(piece);
+        },
+      });
+      return new Response(response.body?.pipeThrough(passing), response);
     });
     const stop = new AbortController();
     const abortSignal = AbortSignal.any([signal, stop.signal]);
@@ -158,6 +156,7 @@ const TOO_LONG = /context.length|too many tokens|too long/;
 /** Providers word this in many ways, so it is any refusal that isn't clearly about something else. */
 const mayMeanForm = (err: unknown, model: string) =>
   [400, 404, 422].includes(statusOf(err) ?? 0) &&
+  !serverProblem(err) &&
   !isPrivacyRefusal(err) &&
   settingsFor(err, model) !== "key" && // the key or the credit
   !TOO_LONG.test(wordsOf(err));
@@ -185,6 +184,10 @@ export function problemWith(err: unknown, model: string): Problem {
     kind, message, model: false, ...more,
   });
 
+  const own = serverProblem(err);
+  if (own?.code === "offline" || own?.code === "too-often") return problem("busy", own.message, { wait: retryAfter(e?.responseHeaders) });
+  if (own?.code === "failed" || own?.code === "database") return problem("flaky", own.message);
+  if (own) return problem(own.code === "too-large" ? "note" : "halt", own.message);
   if (isPrivacyRefusal(err))
     return problem(
       "halt",

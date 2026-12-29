@@ -3,10 +3,12 @@
 import { existsSync } from "node:fs";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import { expect, test } from "vitest";
+import { OPENROUTER } from "@/lib/api";
 import { EngineCore } from "@/lib/engine/core";
 import { parseNote } from "@/lib/engine/parse";
 import type { EngineConfig } from "@/lib/engine/protocol";
 import { FakeFolder } from "../tests/fake-vault";
+import { bodyOf } from "../tests/helpers";
 import { asking, measureKinds, together, TOP, type Method, type Tally } from "./measure";
 import { oldSearch, oldSearchWithRetries } from "./old-search";
 import { questions } from "./questions";
@@ -32,6 +34,16 @@ async function engineWith(config: Omit<EngineConfig, "excluded">): Promise<Engin
   const status = await engine.status();
   if (status.state !== "idle") throw new Error(status.message);
   return engine;
+}
+
+/** Stands in for askvault's server, which has the key and passes requests on. */
+function withKey(key: string) {
+  const plain = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (!String(url).startsWith(OPENROUTER)) return plain(url, init);
+    const body = JSON.stringify(await bodyOf(init));
+    return plain(`https://openrouter.ai/api/v1${String(url).slice(OPENROUTER.length)}`, { ...init, body, headers: { "content-type": "application/json", authorization: `Bearer ${key}` } });
+  };
 }
 
 /** A failed rerank request keeps the usual order without a word, which would make its column say nothing about the model. */
@@ -81,10 +93,11 @@ test("quality of search", async () => {
     ["old, word by word", (q) => oldSearchWithRetries(vault, q.ask)],
     ["keyword only", asking(await engineWith({ embedding: null }))],
   ];
+  if (apiKey) withKey(apiKey);
   const reranks = countReranks();
   let combined: EngineCore | undefined;
   if (apiKey) {
-    const yes = { apiKey, allowTraining: false };
+    const yes = { allowTraining: false };
     combined = await engineWith({ embedding: { ...yes, model, providers }, rerank: { ...yes, model: rerankModel, providers: rerankProviders } });
     methods.push(["combined", asking(combined)], ["and reranked", asking(combined, true)]);
   }

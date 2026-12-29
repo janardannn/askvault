@@ -66,7 +66,7 @@ describe("problems", () => {
   });
 
   it("doesn't take a problem for a clash", async () => {
-    server.problem = "no-database"; // comes with the same status
+    vi.stubGlobal("fetch", async () => Response.json({ code: "no-database", message: "Made up." }, { status: 409 })); // the status of a clash
     await expect(remote.save(save())).rejects.toMatchObject({ code: "no-database", status: 409 });
   });
 

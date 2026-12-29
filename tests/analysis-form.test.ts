@@ -3,6 +3,7 @@ import { openRouterAsk, type AskRequest } from "@/lib/analysis/ask";
 import {
   atListPrice, careful, decisions, freshStart, notesEngine, open, readCount, run, scriptedModel, waits,
 } from "./analysis-fakes";
+import { bodyOf } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let strict = "";
@@ -20,7 +21,7 @@ function openRouter(refuse: (body: any) => boolean, dress = (text: string) => te
   const refused: any[] = [];
   const answered: { body: any; cost: number }[] = [];
   vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
-    const body = JSON.parse(init.body as string);
+    const body = await bodyOf(init);
     if (refuse(body)) {
       refused.push(body);
       return Response.json({ error: { code: status, message: "Invalid schema for response_format" } }, { status });
@@ -38,7 +39,7 @@ function openRouter(refuse: (body: any) => boolean, dress = (text: string) => te
   });
   return { refused, answered };
 }
-const ask = () => openRouterAsk({ getApiKey: () => "k", allowTraining: () => false });
+const ask = () => openRouterAsk({ allowTraining: () => false });
 const total = (answered: { cost: number }[]) => answered.reduce((sum, a) => sum + a.cost, 0);
 
 test("findings are asked for in a fixed form, and the report as plain text", async () => {

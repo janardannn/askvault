@@ -144,7 +144,7 @@ test("only a question that asks for it can use the web, and keeping to the links
 
 // ---- one search ------------------------------------------------------------------
 
-const options = { apiKey: "k", model: "small/model", allowTraining: false };
+const options = { model: "small/model", allowTraining: false };
 
 test("words that could hold a piece of a note are refused before anything is sent", async () => {
   script({});

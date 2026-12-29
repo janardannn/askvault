@@ -6,6 +6,7 @@ import {
   atListPrice, brokeOff, careful, decisions, everything, findings, freshStart, gaveUp, go, httpError, later, noteIn, notesEngine, open, pathIn,
   readCount, reply, run, scriptedModel, settled, waits, when, type chromeLocks,
 } from "./analysis-fakes";
+import { bodyOf } from "./helpers";
 
 const LEEWAY = 1.25;
 let locks: ReturnType<typeof chromeLocks>;
@@ -226,7 +227,7 @@ test("a report whose writing falls silent is paid for once, and going on asks fi
   const sent: AskRequest[] = [];
   let silent = true;
   vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
-    const { messages, max_tokens } = JSON.parse(init.body as string);
+    const { messages, max_tokens } = await bodyOf(init);
     const [system, prompt] = messages.map((m: { content: string | { text: string }[] }) => (typeof m.content === "string" ? m.content : m.content[0].text));
     const task = system.startsWith("You write") ? "write" : "read";
     const req: AskRequest = { task, model: "a/dear", system, prompt, maxTokens: max_tokens, signal: init.signal! };
@@ -246,7 +247,7 @@ test("a report whose writing falls silent is paid for once, and going on asks fi
       { headers: { "content-type": "text/event-stream" } },
     );
   });
-  const analysis = open(notesEngine(decisions(3)), openRouterAsk({ getApiKey: () => "k", allowTraining: () => false }), { model: () => "a/dear" });
+  const analysis = open(notesEngine(decisions(3)), openRouterAsk({ allowTraining: () => false }), { model: () => "a/dear" });
   const stopped = await run(analysis);
   const writes = () => sent.filter((r) => r.task === "write");
   expect(stopped).toMatchObject({ state: "paused", error: "a/dear took too long to answer." });

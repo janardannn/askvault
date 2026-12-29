@@ -1,5 +1,6 @@
 /** The page's side of the engine: a typed interface over messages to the worker. */
 
+import type { FolderSource } from "../folder";
 import { EngineError } from "./errors";
 import type { Engine, IndexStatus } from "./protocol";
 import type { Method, Opening, Reply, Request } from "./serve";
@@ -11,13 +12,14 @@ export interface EnginePort {
   terminate(): void;
 }
 
-/** Opens this vault's index. If another tab has it, the engine works but reports "blocked". */
-export async function createEngine(handle: FileSystemDirectoryHandle, vaultId: string): Promise<Engine> {
+/** Longer than the engine gives itself for saving what was paid for. */
+const CLOSING_TIME = 6000;
+
+/** An engine for this folder. Its index is empty until the first `sync`. */
+export async function createEngine(source: FolderSource, vaultId: string): Promise<Engine> {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   const engine = connect(worker);
-  worker.postMessage({ open: { handle, vaultId } } satisfies Opening);
-  // without this Chrome may clear the index, and paid-for vectors with it, when the disk is full
-  void navigator.storage?.persist?.().catch(() => false);
+  worker.postMessage({ open: { source, vaultId } } satisfies Opening);
   try {
     await engine.status();
   } catch (err) {
@@ -72,7 +74,7 @@ export function connect(port: EnginePort): Engine {
     sync: ask("sync"),
     rebuild: ask("rebuild"),
     status: ask("status"),
-    takeOver: ask("takeOver"),
+    setFolder: ask("setFolder"),
     search: ask("search"),
     relevant: ask("relevant"),
     findExact: ask("findExact"),
@@ -88,8 +90,8 @@ export function connect(port: EnginePort): Engine {
     async close() {
       if (ended) return;
       end("The search engine was closed.");
-      // let the worker close its files, but don't wait forever for one that hangs
-      await Promise.race([send("close", []), new Promise((r) => setTimeout(r, 1000))]).catch(() => {});
+      // let the worker save what it made, but don't wait forever for one that hangs
+      await Promise.race([send("close", []), new Promise((r) => setTimeout(r, CLOSING_TIME))]).catch(() => {});
       port.terminate();
     },
     recall: ask("recall"),

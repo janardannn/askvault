@@ -4,6 +4,7 @@ import type { ChatInfo } from "../chat/ChatView";
 import { count, finely, plural } from "@/app/lib/format";
 import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { useActions } from "@/lib/use-actions";
+import { useAccount } from "@/lib/use-account";
 import { useVault } from "@/lib/use-vault";
 import { ContextRing } from "../ContextRing";
 import { Gem } from "../Gem";
@@ -22,7 +23,6 @@ export function TopBar({
   panelOpen,
   onPanel,
   onMenu,
-  onLock,
 }: {
   info: ChatInfo;
   pref: string;
@@ -35,7 +35,6 @@ export function TopBar({
   panelOpen: boolean;
   onPanel: () => void;
   onMenu: () => void;
-  onLock: () => void;
 }) {
   const { openSettings, newChat } = useActions();
   return (
@@ -58,11 +57,22 @@ export function TopBar({
         {effort && <EffortSwitcher {...effort} started={info.started} />}
         <Cost info={info} />
         <ContextRing usage={info.usage} onClick={() => openSettings("assistant")} />
-        <IconButton icon="sliders" label="Settings" onClick={() => openSettings("key")} />
-        <IconButton icon="lock" label="Lock" onClick={onLock} />
+        <IconButton icon="sliders" label="Settings" onClick={() => openSettings("models")} />
+        <Person />
         <IconButton icon="panel" label={panelOpen ? "Hide side panel" : "Show side panel"} aria-expanded={panelOpen} onClick={onPanel} />
       </div>
     </header>
+  );
+}
+
+function Person() {
+  const { person } = useAccount().me;
+  const { openSettings } = useActions();
+  if (!person) return null;
+  return (
+    <button type="button" className="person" title={`${person.name}, ${person.email}`} aria-label="Account" onClick={() => openSettings("account")}>
+      {[...person.name][0]?.toLocaleUpperCase() ?? "?"}
+    </button>
   );
 }
 

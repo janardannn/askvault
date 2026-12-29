@@ -5,9 +5,9 @@ import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
 
 /** Shown above the message box when the notes can't be kept up to date. */
-export function EngineNotice({ onAllow, onChangeVault }: { onAllow: () => Promise<boolean>; onChangeVault: () => Promise<void> }) {
+export function EngineNotice({ onAllow }: { onAllow: () => Promise<boolean> }) {
   const { status, sync } = useVault();
-  const { openSettings } = useActions();
+  const { openSettings, openNotes } = useActions();
   const [refused, setRefused] = useState<string | null>(null);
   if (status?.state !== "error") return null;
   const problem = status.problem ?? "other";
@@ -22,7 +22,7 @@ export function EngineNotice({ onAllow, onChangeVault }: { onAllow: () => Promis
   async function again() {
     setRefused(null);
     if (problem !== "folder" || (await onAllow().catch(() => false))) sync();
-    else setRefused("Chrome didn’t allow access to the folder. Try again, or choose the folder again.");
+    else setRefused("The browser didn’t allow access to the folder. Try again, or choose the folder again.");
   }
   return (
     <div className="notice notice-bad" role="alert">
@@ -37,7 +37,7 @@ export function EngineNotice({ onAllow, onChangeVault }: { onAllow: () => Promis
       </div>
       <div className="notice-actions">
         {problem === "folder" && (
-          <button type="button" className="ghost-sm" onClick={() => onChangeVault().catch((err: Error) => setRefused(err.message))}>
+          <button type="button" className="ghost-sm" onClick={openNotes}>
             Choose the folder again
           </button>
         )}

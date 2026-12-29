@@ -1,7 +1,8 @@
-/** Stored vectors, and the in-memory copy that is searched. */
+/** The vectors of the sections: which are missing, and the table that is searched. */
 
 import { filterNotes } from "./filters";
 import { embedInput } from "./indexer";
+import type { Vectors } from "./pack";
 import type { Filters } from "./protocol";
 import { count, rows, type Db } from "./schema";
 
@@ -42,33 +43,26 @@ export function textFor(db: Db, hash: string): string | null {
   return row ? embedInput(row[0], row[1], row[2].slice(row[3], row[4])) : null;
 }
 
-export function saveVectors(db: Db, model: string, vectors: [string, Int8Array][]): void {
+/** From here on these sections don't count as missing. */
+export function markPrepared(db: Db, model: string, hashes: string[]): void {
+  if (!hashes.length) return;
   db.transaction(() => {
-    const add = db.prepare("insert or replace into vector(model, hash, data) values(?, ?, ?)");
+    const add = db.prepare("insert or ignore into vector(model, hash) values(?, ?)");
     try {
-      for (const [hash, data] of vectors) add.bind([model, hash, new Uint8Array(data.buffer, data.byteOffset, data.length)]).stepReset();
+      for (const hash of hashes) add.bind([model, hash]).stepReset();
     } finally {
       add.finalize();
     }
   });
 }
 
-/** The model that was used last, whose vectors are worth keeping when another is chosen. */
-export function lastModel(db: Db): string {
-  return rows<[string]>(db, "select model from vector order by rowid desc limit 1")[0]?.[0] ?? "";
+export function forgetPrepared(db: Db, model: string): void {
+  db.exec({ sql: "delete from vector where model = ?", bind: [model] });
 }
 
-/** Vectors of these models stay, so switching between two costs nothing. */
-export function keepModels(db: Db, models: string[]): void {
-  db.exec({ sql: `delete from vector where model not in (${models.map(() => "?").join()})`, bind: models });
-}
-
-/** Old versions of edited notes add up. Some are kept, because edits get undone and notes get moved. */
-export function dropUnused(db: Db, model: string): boolean {
-  const used = count(db, "select count(distinct hash) from section");
-  if (!used || count(db, "select count(*) from vector where model = ?", [model]) < used * 2 + 1000) return false;
-  db.exec({ sql: "delete from vector where model = ? and hash not in (select hash from section where hash is not null)", bind: [model] });
-  return true;
+/** Every text that is in the index now, by its hash. */
+export function usedHashes(db: Db): Set<string> {
+  return new Set(rows<[string]>(db, "select distinct hash from section where hash is not null").map(([hash]) => hash));
 }
 
 function usual(scores: number[]): { mean: number; spread: number } {
@@ -88,21 +82,31 @@ export class VectorTable {
     private db: Db,
     readonly model: string,
   ) {
-    const all = db.prepare("select hash, data from vector where model = ?");
-    try {
-      all.bind([model]);
-      while (all.step()) this.put(all.getString(0)!, new Int8Array(all.getBlob(1)!.buffer));
-    } finally {
-      all.finalize();
-    }
+    forgetPrepared(db, model);
   }
 
   get size() {
     return this.rowOf.size;
   }
 
-  add(vectors: [string, Int8Array][]) {
-    for (const [hash, v] of vectors) this.put(hash, v);
+  /** Its sections count as missing again. */
+  forget(): void {
+    forgetPrepared(this.db, this.model);
+    this.rowOf.clear();
+    this.norms = [];
+    this.data = new Int8Array(0);
+    this.sections = null;
+  }
+
+  /** Vectors of another length mean that the model has changed, so they replace all there were. */
+  add(vectors: Vectors): void {
+    if (!vectors.length) return;
+    const length = vectors[0][1].length;
+    if (this.dims !== length) this.forget();
+    this.dims = length;
+    const fitting = vectors.filter(([, v]) => v.length === length);
+    for (const [hash, v] of fitting) this.put(hash, v);
+    markPrepared(this.db, this.model, fitting.map(([hash]) => hash));
     this.sections = null;
   }
 
@@ -112,8 +116,7 @@ export class VectorTable {
   }
 
   private put(hash: string, v: Int8Array) {
-    this.dims ||= v.length;
-    if (v.length !== this.dims || this.rowOf.has(hash)) return;
+    if (this.rowOf.has(hash)) return;
     const row = this.norms.length;
     if ((row + 1) * this.dims > this.data.length) {
       const grown = new Int8Array(Math.max(256, Math.ceil((row + 1) * 1.5)) * this.dims);

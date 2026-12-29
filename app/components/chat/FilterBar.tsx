@@ -36,6 +36,7 @@ export function FilterChips({ filters, onChange }: { filters: Filters; onChange:
 
 type Kind = "folder" | "tags" | "dates";
 
+/** For the list of notes to read, which has its own way to say what is chosen. */
 export function FilterButton({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
   return (
     <Popover
@@ -54,7 +55,7 @@ export function FilterButton({ filters, onChange }: { filters: Filters; onChange
   );
 }
 
-function FilterPicker({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
+export function FilterPicker({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
   const [kind, setKind] = useState<Kind>("folder");
   const { facets } = useVault();
   return (

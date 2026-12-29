@@ -6,23 +6,26 @@ import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
 import { clock, count, finely, fullTime, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
-import { soundPieces, sourcesOf } from "@/app/lib/sources";
+import { soundPieces, sourcesOf, type Source } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
 import { webPagesIn } from "@/app/lib/web-pages";
 import { attachedIn, isOnlyLinked, mayUseWeb } from "@/lib/attach/send";
 import type { QuestionMeta } from "@/lib/attach/types";
 import { labelFor } from "@/lib/catalog";
+import { askedBackIn, isForChat, suggestionIn, type Suggestion as Suggested } from "@/lib/chat-tools";
 import { filtersOf, lastQuestion, limitsOf, type MetaEvt } from "@/lib/chats";
 import { asChoice, EFFORT_NAMES } from "@/lib/effort";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
 import { TRIES } from "@/lib/steady";
 import { isThorough, thoroughIn } from "@/lib/thorough";
+import { isMarkdown } from "@/lib/vault-browser";
 import { useActions } from "@/lib/use-actions";
 import { Gem } from "../Gem";
 import { ThoroughAnswer, type ThoroughTools } from "../thorough/ThoroughAnswer";
 import { CopyButton } from "../ui/controls";
 import { Icon } from "../ui/Icon";
+import { AskBack } from "./AskBack";
 import { Markdown } from "./Markdown";
 import { LocateContext, useNoteIndex } from "./NoteLinks";
 import { CostButton, QuestionCost } from "./QuestionCost";
@@ -30,7 +33,9 @@ import { QuestionActions } from "./QuestionActions";
 import { QuestionPieces } from "./QuestionPieces";
 import { QuestionText } from "./QuestionText";
 import { QuoteCheck } from "./QuoteCheck";
+import { Suggestion } from "./Suggestion";
 import { ToolSteps } from "./ToolSteps";
+import { Recalled } from "../memory/Recalled";
 import { WebPages } from "./WebPages";
 
 export interface MessagesProps {
@@ -47,6 +52,10 @@ export interface MessagesProps {
   onRetry: () => void;
   /** Asks the last question again, in Thorough. */
   onThorough: (question: UIMessage) => void;
+  /** The assistant offered to read everything relevant, and the person wants to see that. */
+  onSuggested: (suggested: Suggested, question: UIMessage) => void;
+  /** An answer to what the assistant asked back. */
+  onReply: (text: string) => void;
   tools: ThoroughTools;
 }
 
@@ -59,7 +68,7 @@ const NO_QUOTES: string[] = [];
 const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool) || !!metaOf(m).cut || !!thoroughIn(m);
 
 /** The conversation, with markers and errors where they happened. */
-export function Messages({ messages, read, events, busy, tryNumber, selected, onSources, onRetry, onThorough, tools }: MessagesProps) {
+export function Messages({ messages, read, events, busy, tryNumber, selected, onSources, onRetry, onThorough, onSuggested, onReply, tools }: MessagesProps) {
   const last = messages.at(-1);
   const lastEvent = events.at(-1);
   const after = (id: string | null) =>
@@ -121,6 +130,9 @@ export function Messages({ messages, read, events, busy, tryNumber, selected, on
               asked={askedBy(i)}
               question={!busy && m === last && question ? question : null}
               onThorough={onThorough}
+              onSuggested={onSuggested}
+              onReply={onReply}
+              reply={messages[i + 1]?.role === "user" ? textOf(messages[i + 1]) : undefined}
             />
           ) : null}
           {after(m.id)}
@@ -229,7 +241,7 @@ function blocksOf(message: UIMessage): Block[] {
   for (const p of message.parts) {
     const last = out.at(-1);
     if (p.type === "text" && p.text.trim()) out.push({ kind: "text", text: p.text });
-    else if (isTool(p)) {
+    else if (isTool(p) && !isForChat(p)) {
       if (last?.kind === "tools") last.parts.push(p);
       else out.push({ kind: "tools", parts: [p] });
     }
@@ -246,6 +258,9 @@ const Answer = memo(function Answer({
   question,
   onSources,
   onThorough,
+  onSuggested,
+  onReply,
+  reply,
 }: {
   message: UIMessage;
   live: boolean;
@@ -255,13 +270,18 @@ const Answer = memo(function Answer({
   question: UIMessage | null; // set on the last answer only
   onSources: (id: string) => void;
   onThorough: (question: UIMessage) => void;
+  onSuggested: MessagesProps["onSuggested"];
+  onReply: (text: string) => void;
+  reply?: string; // what the person said next
 }) {
   const idx = useNoteIndex();
-  const { model, createdAt, usage, effort, cut } = metaOf(message);
+  const { model, createdAt, usage, effort, cut, recalled } = metaOf(message);
   const level = asChoice(effort);
   const reused = reusedPart(usage);
   const text = textOf(message);
   const blocks = blocksOf(message);
+  const suggested = question && suggestionIn(message.parts);
+  const askedBack = live ? null : askedBackIn(message.parts);
   const sources = useMemo(() => sourcesOf(message.parts, idx, attachedIn(asked)), [message, idx, asked]);
   const pages = useMemo(() => (live ? [] : webPagesIn(message.parts)), [message, live]);
   const locate = useMemo(() => {
@@ -289,16 +309,19 @@ const Answer = memo(function Answer({
         {!live && cut && <CutShort own={cut === "limit"} empty={!text} />}
         <QuoteCheck quotes={notFound} />
         <WebPages pages={pages} />
+        {askedBack && <AskBack {...askedBack} picked={reply} onPick={question ? onReply : undefined} />}
+        {suggested && <Suggestion suggested={suggested} onChoose={(s) => onSuggested(s, question)} />}
         {!live && (
           <footer className="msg-foot">
             {sources.length > 0 && (
-              <button type="button" className="foot-btn sources-btn" aria-pressed={selected} onClick={() => onSources(message.id)}>
+              <button type="button" className="foot-btn sources-btn" title="Everything this answer could draw on" aria-pressed={selected} onClick={() => onSources(message.id)}>
                 <Icon name="stack" size={14} />
-                {plural(sources.length, "source")}
+                {behind(sources)}
               </button>
             )}
+            {!!recalled?.length && <Recalled ids={recalled} />}
             {text && <CopyButton text={text} className="foot-btn" />}
-            {question && (
+            {question && !suggested && !askedBack && (
               <button
                 type="button"
                 className="foot-btn"
@@ -321,6 +344,14 @@ const Answer = memo(function Answer({
     </div>
   );
 });
+
+/** "12 passages in 5 notes". Says how much is behind an answer before anyone opens it. */
+function behind(sources: Source[]): string {
+  const passages = sources.reduce((sum, s) => sum + s.sections.length, 0);
+  // what was linked can be a picture or a chat
+  const notes = plural(sources.length, sources.every((s) => isMarkdown(s.path)) ? "note" : "source");
+  return passages > sources.length ? `${plural(passages, "passage")} in ${notes}` : notes;
+}
 
 /** All that an answer cost, with sending the question. */
 function Price({ usage, lost }: { usage: NonNullable<MessageMeta["usage"]>; lost?: QuestionMeta["lost"] }) {

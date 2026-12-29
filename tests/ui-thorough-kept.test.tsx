@@ -141,20 +141,7 @@ function writing() {
 }
 const held = async (id: string) => thoroughIn((await getChat(id))!.messages[1])?.report;
 
-test("a reading started in another tab shows here as soon as this one is used again", async () => {
-  const { analysis, engine } = await openApp(steady);
-  await plan();
-  engine.setStatus({ state: "blocked" });
-  await until(() => $(".blocked"));
-  const chat = await startElsewhere(analysis);
-  await press("Use askvault here", $(".blocked")!);
-  await until(() => card()?.querySelector(".run"));
-  expect(control("Start reading")).toBeUndefined();
-  expect(analysis.started).toHaveLength(0);
-  expect(await held(chat.id)).toBe("theirs");
-});
-
-test("and when the window is looked at again", async () => {
+test("a reading started in another tab shows here as soon as the window is looked at again", async () => {
   const { analysis } = await openApp(steady);
   await plan();
   await startElsewhere(analysis);
@@ -216,7 +203,7 @@ test("a newer version of the open chat from a file isn't undone by the next ques
   await until(() => front().textContent!.includes("First."));
   const file = { app: "askvault", chats: [{ ...chat, updatedAt: 50, messages: [...start, turn("q2", "user", "Two?"), turn("a2", "assistant", "Imported answer.")] }], reports: [] };
   await press(/settings/i);
-  await press(/^Storage/);
+  await press(/^Database/, await until(() => $(".settings-nav")));
   const input = await until(() => $<HTMLInputElement>('input[accept="application/json,.json"]'));
   Object.defineProperty(input, "files", { value: [{ text: async () => JSON.stringify(file) }], configurable: true });
   input.dispatchEvent(new Event("change", { bubbles: true }));

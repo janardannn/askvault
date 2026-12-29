@@ -1,8 +1,9 @@
 /** Saved chats hold no text of notes, and get it back when the notes are still the same. */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { UIMessage } from "ai";
 import { beforeEach, expect, test, vi } from "vitest";
 import { seenIn } from "@/app/lib/seen-text";
-import { createVaultAgent } from "@/lib/agent";
 import { forModel } from "@/lib/attach/send";
 import { attachedSchema } from "@/lib/attach/schema";
 import { linksOf } from "@/lib/attach/links";
@@ -11,7 +12,6 @@ import type { Attached } from "@/lib/attach/types";
 import { makeBackup, readBackup } from "@/lib/backup";
 import { deleteChat, getChat, getPicture, putChat, renameChat, saveTurn } from "@/lib/chats";
 import type { Engine } from "@/lib/engine/protocol";
-import { webTools } from "@/lib/web-search";
 import { NOT_KEPT, withNotes, withoutMarks, withoutNotes, type Sources } from "@/lib/keep";
 import { PIECES, TOOLS } from "@/lib/keep-shapes";
 import { checkChat } from "@/lib/records";
@@ -94,6 +94,9 @@ async function everything() {
       { ...step("read_note", { path: "Work/Plan.md", heading: "Nope" }, null), state: "output-error", errorText: '"Work/Plan.md" has no heading "Nope". Its headings are: "Quince costs", "saffron".', rawInput: "zinnia" },
       { ...step("read_note", { path: "x.md" }, null), state: "output-error", errorText: 'There is no note at "x.md". It may have been moved or deleted.' },
       { ...step("search_notes", { query: "q" }, null), state: "output-error", errorText: "Something else about the marigold" },
+      step("look_in_memory", { query: "garden" }, { entries: [{ title: "Loves saffron", text: "zinnia", who: "concluded", date: "2026-01-01" }], total: 4 }),
+      { ...step("look_in_memory", {}, null), state: "output-error", errorText: "It broke at saffron" },
+      ...WHOLE,
       step("read_minds", { mind: "saffron" }, { text: "zinnia" }),
       { type: "dynamic-tool", toolName: "guess", toolCallId: "g", state: "output-available", input: { a: "saffron" }, output: "dahlia" },
       { type: "data-later", data: "marigold" },
@@ -106,6 +109,15 @@ async function everything() {
   const sources: Sources = { engine: it, files, picture: async (id) => (await getPicture("a-chat-id", id)) ?? null, leftOut: () => [] };
   return { messages, engine, vault, sources, linked: linked.flatMap((r) => r.attached) };
 }
+/** What the person and the assistant said to each other through a tool is saved as it is. */
+const WHOLE = [
+  step("remember", { what: "Ada prefers tea." }, { changed: ["Added: Prefers tea"] }),
+  step("remember", { what: "Ada is Ada." }, { changed: [], note: "Nothing was changed." }),
+  step("suggest_thorough", { question: "How did it change?", why: "It reads all of them.", folder: "Work" }, { shown: true, notes: 12, filters: { folder: "Work", tags: ["a"] } }),
+  step("suggest_thorough", { question: "How?", why: "All." }, { shown: false, why: "There are only 2 notes in there." }),
+  step("ask_back", { question: "Which garden?", choices: ["Home", "Work"] }, { asked: true }),
+  step("ask_back", { question: "Which?", choices: ["A", "B"] }, { asked: false, why: "You asked back just before this." }),
+];
 const textsIn = (messages: UIMessage[]) => JSON.stringify(messages);
 const countOf = (messages: UIMessage[]) => textsIn(messages).split(JSON.stringify(NOT_KEPT).slice(1, -1)).length - 1;
 
@@ -125,6 +137,8 @@ test("nothing of a note is saved, and everything else is", async () => {
 
   for (const stays of ["What does it cost?", "It costs four hundred.", "A fig is cheap", "From a friend: tulips", "https://figs.example", "Garden/Log.md", "links to", "There is no note at"]) expect(json).toContain(stays);
   expect(json).toContain('\\"Work/Plan.md\\" has no heading \\"Nope\\"."');
+  expect(saved[1].parts).toEqual(expect.arrayContaining(WHOLE));
+  expect(json).toContain("what is in the memory isn't saved with a chat");
   expect(checkChat(chat({ messages: saved }))).not.toBeNull();
   expect(saved.map((m) => m.id)).toEqual(messages.map((m) => m.id));
   expect(saved[0].metadata).toEqual(messages[0].metadata);
@@ -144,13 +158,14 @@ test("what is still the same is put back, and the array stays the same when noth
   const saved = structuredClone(withoutNotes(messages).messages);
   await putChat(chat({ id: "a-chat-id", messages }));
   const whole = await withNotes(saved, sources);
-  const asBefore = (m: UIMessage) => m.parts.filter((p) => p.type.startsWith("tool-") && (p as any).state === "output-available" && p.type !== "tool-read_minds").map((p) => (p as any).output);
+  const asBefore = (m: UIMessage) => m.parts.filter((p) => p.type.startsWith("tool-") && (p as any).state === "output-available" && !["tool-read_minds", "tool-look_in_memory"].includes(p.type)).map((p) => (p as any).output);
   const plain = (outputs: any[]) => outputs.map((o) => (Array.isArray(o) ? o.map(({ heading: _, ...h }: any) => h) : o));
   expect(plain(asBefore(whole[1]))).toEqual(plain(asBefore(messages[1])));
   expect((whole[1].parts as any[]).find((p) => p.type === "tool-search_notes").output[0].heading).toBe("Plan");
   expect(whole[0]).toEqual(messages[0]);
   expect(whole[2].metadata).toMatchObject({ links: (messages[2].metadata as any).links });
   expect(countOf(whole)).toBe(3); // the unknown tools, and an error
+  expect(textsIn(whole)).toContain("what is in the memory isn't saved with a chat"); // nobody puts that back
   expect(await withNotes(messages, sources)).toBe(messages);
   const again = await withNotes(whole, sources);
   expect(again).toBe(whole);
@@ -186,10 +201,12 @@ test("while the settings aren't loaded nothing of the vault is put back, and a b
   expect(await withNotes(saved, broken)).toBe(saved);
 });
 
-test("a new tool, or a new kind of piece, has to be decided about here", async () => {
-  const agent = createVaultAgent({ apiKey: "k", engine: {} as Engine, getModel: () => "a/b", getLeftOut: () => [], getAbout: async () => ({}) } as any);
-  const today = [...new Set([...Object.keys(agent.tools), ...Object.keys(webTools(() => ({}) as any))])];
-  expect(Object.keys(TOOLS).sort()).toEqual([...today, "search_vault"].sort());
+test("a new tool, or a new kind of piece, has to be decided about here", () => {
+  const code = readdirSync("lib", { recursive: true, encoding: "utf8" }).filter((path) => /\.tsx?$/.test(path)).map((path) => readFileSync(join("lib", path), "utf8"));
+  const made = code.flatMap((text) => [...text.matchAll(/(\w+)(?::| =) tool\(/g)].map((m) => m[1]));
+  expect(made.length).toBeGreaterThan(10);
+  expect(code.join("\n").match(/\b(?:tool|dynamicTool)\(/g)).toHaveLength(made.length); // none is made in another way
+  expect(Object.keys(TOOLS).sort()).toEqual([...new Set(made), "search_vault"].sort());
   const kinds = attachedSchema.options.flatMap((o) => [...((o.shape.kind as any).values ?? (o.shape.kind as any).options)]);
   expect(Object.keys(PIECES).sort()).toEqual([...new Set(kinds)].sort());
 });

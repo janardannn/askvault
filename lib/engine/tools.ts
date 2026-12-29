@@ -9,7 +9,7 @@ import type { Engine, ExactResult, Filters, NoteList, NotePage, RelatedNote, Sec
 const EXACT_SHOWN = 40;
 const LINKED_SHOWN = 10;
 
-const filterInputs = {
+export const filterInputs = {
   folder: z.string().optional().describe("Only this folder and everything below it, e.g. 'Work/Clients'."),
   tags: z.array(z.string()).optional().describe("Only notes that have all of these tags."),
   after: z.string().optional().describe("Only notes dated on or after this day, YYYY-MM-DD."),
@@ -101,7 +101,7 @@ const outside = (path: string) =>
   new EngineError(`There is no note "${path}" among those the user limited this chat to. Tell them if they need it.`);
 
 /** The user's limits and the model's own, both at once. Null when no note could match. */
-function narrow(user: Filters, asked: Filters): Filters | null {
+export function narrow(user: Filters, asked: Filters): Filters | null {
   const [mine, theirs] = [folderOf(user), folderOf({ folder: asked.folder?.trim() })]; // models add stray spaces
   const inside = (a: string, b: string) => fold(a) === fold(b) || fold(a).startsWith(fold(b) + "/");
   let folder = mine || theirs;

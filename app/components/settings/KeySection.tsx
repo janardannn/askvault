@@ -1,39 +1,30 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { checkKey, type Secrets } from "@/app/lib/key";
-import { failure, Field, ResultLine, Row, type Result } from "./parts";
+import { useState } from "react";
+import { shortDate } from "@/app/lib/format";
+import { checkKey, removeKey } from "@/lib/account";
+import { useAccount } from "@/lib/use-account";
+import { ConnectKey } from "../gate/ConnectKey";
+import { ConfirmButton } from "../ui/controls";
+import { failure, ResultLine, Row, type Result } from "./parts";
 
-/** A stand-in until the key is on the server: a new one counts until the page is loaded again. */
-export function KeySection({ secrets, onSecrets }: { secrets: Secrets; onSecrets: (s: Secrets) => void }) {
+const SOON = 14 * 86_400_000;
+
+/** The key that pays for the models. Only its last characters ever come back from the server. */
+export function KeySection({ onKey }: { /** A new key is there. */ onKey: () => void }) {
+  const { me, onMe, leaveFor } = useAccount();
   const [busy, setBusy] = useState(false);
-  const [test, setTest] = useState<Result>(null);
-  const [newKey, setNewKey] = useState("");
-  const [keyResult, setKeyResult] = useState<Result>(null);
+  const [replacing, setReplacing] = useState(false);
+  const [result, setResult] = useState<Result>(null);
+  const { key } = me;
 
-  async function testKey() {
+  async function run(work: () => Promise<Result>) {
     setBusy(true);
-    const r = await checkKey(secrets.openrouter);
-    setTest({ ok: r.ok, text: r.summary });
-    setBusy(false);
-  }
-
-  async function replaceKey(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setKeyResult(null);
+    setResult(null);
     try {
-      const checked = await checkKey(newKey.trim());
-      if (!checked.ok) {
-        setKeyResult({ ok: false, text: `${checked.summary} Your current key is still in use.` });
-        return;
-      }
-      onSecrets({ openrouter: newKey.trim() });
-      setNewKey("");
-      setTest(null);
-      setKeyResult({ ok: true, text: "Your next message uses the new key." });
+      setResult(await work());
     } catch (err) {
-      setKeyResult(failure(err));
+      setResult(failure(err));
     } finally {
       setBusy(false);
     }
@@ -42,21 +33,57 @@ export function KeySection({ secrets, onSecrets }: { secrets: Secrets; onSecrets
   return (
     <>
       <h3>OpenRouter key</h3>
-      <Row title={`Key ending in ${secrets.openrouter.slice(-4)}`} hint="Held until this page is closed. Only ever sent to OpenRouter.">
-        <button type="button" className="ghost-sm" onClick={testKey} disabled={busy}>
-          Test key
-        </button>
-      </Row>
-      <ResultLine result={test} />
-
-      <form className="set-form" onSubmit={replaceKey}>
-        <h4>Replace the key</h4>
-        <Field secret label="New key" value={newKey} onChange={setNewKey} placeholder="sk-or-v1-" />
-        <button className="primary-sm" disabled={busy || !newKey.trim()}>
-          Use new key
-        </button>
-        <ResultLine result={keyResult} />
-      </form>
+      {key ? (
+        <>
+          <Row
+            title={`Key ending in ${key.last4}`}
+            hint={`Kept encrypted on the server, which adds it to your questions. ${key.connected ? "OpenRouter made it for askvault." : "You pasted it."}${key.expiresAt ? ` It ends on ${shortDate(key.expiresAt)}.` : ""}`}
+          >
+            <button type="button" className="ghost-sm" disabled={busy} onClick={() => void run(async () => checkKey().then((r) => ({ ok: r.ok, text: r.summary })))}>
+              Test key
+            </button>
+          </Row>
+          {key.expiresAt !== null && key.expiresAt - Date.now() < SOON && <p className="set-warning">This key ends soon. Connect OpenRouter again below, and askvault goes on without a break.</p>}
+          <Row title="What it may spend" hint="Its limit, what was spent, and your credit are on OpenRouter’s own pages.">
+            <a className="ghost-sm" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">
+              Open OpenRouter
+            </a>
+          </Row>
+          <Row title="Use another key" hint="Your chats stay as they are. The next question uses the new one.">
+            <button type="button" className="ghost-sm" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>
+              {replacing ? "Close" : "Replace"}
+            </button>
+          </Row>
+          <Row title="Remove the key" hint="Nothing can be asked until there is a new one. Chats, reports and settings stay. To make it useless for good, delete it on OpenRouter too.">
+            <ConfirmButton
+              confirm="Remove it?"
+              disabled={busy}
+              onConfirm={() =>
+                void run(async () => {
+                  onMe(await removeKey());
+                  return { ok: true, text: "The key is removed." };
+                })
+              }
+            >
+              Remove key
+            </ConfirmButton>
+          </Row>
+        </>
+      ) : (
+        <p className="set-lead">There is no key, so no model can answer. Everything you have saved is still here.</p>
+      )}
+      {(replacing || !key) && (
+        <ConnectKey
+          go={leaveFor}
+          onDone={(next) => {
+            onMe(next);
+            setReplacing(false);
+            setResult({ ok: true, text: "New key saved. Your next question uses it." });
+            onKey();
+          }}
+        />
+      )}
+      <ResultLine result={result} />
     </>
   );
 }

@@ -58,7 +58,7 @@ async function show(ui: React.ReactNode, notes: Record<string, FakeNote> = NOTES
   const { engine } = fake.workspace;
   await engine.sync();
   const [list, facets] = [await allNotes(engine), await engine.facets()];
-  const vault = { label: "Fjord notes", status: null, notes: list, facets, sync: () => {}, takeOver: () => engine.takeOver() };
+  const vault = { label: "Fjord notes", status: null, notes: list, facets, sync: () => {} };
   const idx = buildNoteIndex("Fjord notes", list.map((n) => n.path));
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(
@@ -81,7 +81,7 @@ const asked = (text: string, pieces: unknown[] = [], metadata: object = {}): UIM
   ({ id: "q1", role: "user", metadata: { createdAt: "2026-12-01T10:00:00Z", ...metadata }, parts: [...pieces.map((data) => ({ type: "data-attached", data })), { type: "text", text }] }) as UIMessage;
 const answer = { id: "a1", role: "assistant", parts: [{ type: "text", text: "In spring." }] } as UIMessage;
 const drawn = (messages: UIMessage[], busy = false) => (
-  <Messages messages={messages} read={messages} events={[]} busy={busy} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} tools={{ model: "m", onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
+  <Messages messages={messages} read={messages} events={[]} busy={busy} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} onSuggested={() => {}} onReply={() => {}} tools={{ model: "m", onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
 );
 const chatWith = (...messages: UIMessage[]) => drawn(messages);
 const pieces = () => $$(".pieces > li").map((li) => li.textContent);
@@ -437,7 +437,7 @@ const report = (over: object = {}) =>
     droppedQuotes: 0, markdown: "Text", estimatedCost: 0, cost: 0, createdAt: 1, updatedAt: 1, ...over,
   }) as Report;
 const library = { chats: [chat("front", "In front"), chat("old", "An old one")], reports: [report(), report({ id: "r2", title: "Not written yet", markdown: "" })] } as unknown as Library;
-const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReports={[]} busy={new Set()} filters={{}} {...props} />;
+const sidebar = (props: object = {}) => <Sidebar library={library} activeChat="front" activeReports={[]} busy={new Set()} filters={{}} entry={null} {...props} />;
 
 test("notes and folders in the sidebar can be added to the question", async () => {
   await show(sidebar());

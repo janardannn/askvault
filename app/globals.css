@@ -10,8 +10,10 @@
 @import "./styles/markdown.css";
 @import "./styles/panel.css";
 @import "./styles/thorough.css";
+@import "./styles/memory.css";
 @import "./styles/settings.css";
 @import "./styles/models.css";
 @import "./styles/about.css";
 @import "./styles/problems.css";
+@import "./styles/kinds.css";
 @import "./styles/motion.css";

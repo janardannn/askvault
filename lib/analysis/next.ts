@@ -140,8 +140,8 @@ async function stillSays(engine: Engine, path: string, hash: string, problemWith
 
 /** What is known to be wrong with the folder, without having the engine check it. */
 async function problemSoFar(engine: Engine, err: unknown): Promise<string | null> {
-  const { state, problem, message } = await engine.status();
-  if (state === "blocked" || problem === "folder") return message ?? reasonFor(err);
+  const { problem, message } = await engine.status();
+  if (problem === "folder") return message ?? reasonFor(err);
   return reasonFor(err) === LOST_ACCESS ? LOST_ACCESS : null;
 }
 

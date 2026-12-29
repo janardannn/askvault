@@ -1,11 +1,8 @@
-/** The index database. Everything but the vectors can be rebuilt from the notes for free. */
+/** The index database. It is only in memory: a new visit reads the notes again, and gets the vectors from the server. */
 
 import type { Database } from "@sqlite.org/sqlite-wasm";
 
 export type Db = Database;
-
-/** Raise this whenever a table or the way notes are split changes. */
-const VERSION = 2;
 
 const TABLES = `
 create table meta(key text primary key, value) without rowid;
@@ -31,15 +28,15 @@ create virtual table fts using fts5(
   tokenize="porter unicode61 remove_diacritics 2 categories 'L* N* M* Co'"
 );
 `;
-// vectors cost money, so they are kept by content and survive a rebuild
+/** Which sections have a vector, by content, so moved and copied notes need no new one. The vectors are in `VectorTable`. */
 const VECTORS = `
-create table if not exists vector(model text not null, hash text not null, data blob not null);
-create unique index if not exists vector_key on vector(model, hash);
+drop table if exists vector;
+create table vector(model text not null, hash text not null, primary key(model, hash)) without rowid;
 `;
 
 export function prepareDb(db: Db): void {
-  db.exec("pragma synchronous = normal; pragma temp_store = memory; pragma cache_size = -32000;");
-  if (db.selectValue("pragma user_version") !== VERSION) resetIndex(db);
+  db.exec("pragma temp_store = memory; pragma cache_size = -32000;");
+  resetIndex(db);
   db.exec(VECTORS);
 }
 
@@ -48,7 +45,6 @@ export function resetIndex(db: Db): void {
   db.transaction(() => {
     for (const t of ["fts", "link", "tag", "section", "note", "meta"]) db.exec(`drop table if exists ${t}`);
     db.exec(TABLES);
-    db.exec(`pragma user_version = ${VERSION}`);
   });
 }
 
@@ -67,10 +63,4 @@ export function rows<T extends unknown[]>(db: Db, sql: string, bind: Bind = []):
 }
 export function count(db: Db, sql: string, bind: Bind = []): number {
   return Number(db.selectValue(sql, some(bind)) ?? 0);
-}
-
-/** SQLite's codes for a corrupt file and for a file that isn't a database. */
-export function isDamaged(err: unknown): boolean {
-  const code = (err as { resultCode?: number })?.resultCode;
-  return code !== undefined && [11, 26].includes(code & 0xff);
 }

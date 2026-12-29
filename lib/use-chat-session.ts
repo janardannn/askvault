@@ -18,7 +18,10 @@ import { repairHistory } from "./history";
 import { withNotes, type Sources } from "./keep";
 import { excludedAnywhere, excludedIn, getSettings } from "./settings";
 import { keepReports, reportsIn, thoroughIn, thoroughTurn, withThorough, type Thorough } from "./thorough";
+import { EMPTY } from "./memory/graph";
+import { teacherFor } from "./memory/teacher";
 import { createVaultTransport } from "./transport";
+import { useMemory } from "./use-memory";
 import { useCatalog } from "./use-catalog";
 import type { Workspace } from "./workspace";
 
@@ -28,13 +31,14 @@ export interface SessionOptions {
   initialEvents: MetaEvt[];
   workspace: Workspace;
   vaultLabel: string;
-  apiKey: string;
   /** The choice that counts here: a fixed model, or "Best free". */
   pref: string;
   /** Set when that choice belongs to this chat alone. */
   own: string | null;
   /** How long the model should think, when that was chosen for this chat alone. */
   effort: EffortChoice | null;
+  /** Whether the memory is used in this chat. */
+  remembers: boolean;
   /** For the next question. An answer keeps the ones its question was sent with. */
   filters: Filters;
   /** A stored version of the same messages that came in since. */
@@ -109,11 +113,13 @@ function useSessionModel(pref: string) {
 }
 
 export function useChatSession(opts: SessionOptions) {
-  const { id, workspace, apiKey, pref } = opts;
+  const { id, workspace, pref } = opts;
   const { model, start } = useSessionModel(pref);
+  const { memory, meaning } = useMemory();
   // the transport lives as long as the chat, so it reads the latest of these
-  const live = useRef({ ...opts, model });
-  live.current = { ...opts, model };
+  const live = useRef({ ...opts, model, memory, meaning });
+  live.current = { ...opts, model, memory, meaning };
+  const memoryNow = () => (live.current.remembers && getSettings().memory.use ? live.current.memory : null);
 
   const messagesRef = useRef<UIMessage[]>(opts.initialMessages);
   const setMessagesRef = useRef<(change: (all: UIMessage[]) => UIMessage[]) => void>(() => {});
@@ -142,7 +148,6 @@ export function useChatSession(opts: SessionOptions) {
   const transport = useMemo(
     () =>
       createVaultTransport({
-        apiKey,
         chatId: id,
         engine: workspace.engine,
         getModel: () => live.current.model,
@@ -154,6 +159,10 @@ export function useChatSession(opts: SessionOptions) {
         allowTraining: () => getSettings().allowTraining,
         getOptions: () => getSettings().chat,
         getEffort: () => sentWith.current,
+        getHelps: () => getSettings().helps,
+        getMemory: memoryNow,
+        getClose: async (question) => (await live.current.meaning?.closeTo(memoryNow()?.graph ?? EMPTY, question)) ?? [],
+        getTeacher: (signal) => teacherFor(signal, live.current.model),
         onTry: setTryNumber,
         getAbout: async () => {
           const { pref, own, effort } = live.current;
@@ -179,7 +188,7 @@ export function useChatSession(opts: SessionOptions) {
           return err instanceof Error ? err.message : String(err);
         },
       }),
-    [apiKey, id, workspace, sources, setEvents],
+    [id, workspace, sources, setEvents],
   );
 
   /** Shows the readings that were started in another tab or on another device since. */
@@ -195,9 +204,9 @@ export function useChatSession(opts: SessionOptions) {
   const [notSaved, setNotSaved] = useState<string | null>(null);
   const persist = useCallback(
     async (messages: UIMessage[], { late }: { late: boolean }) => {
-      const { model: used, vaultLabel, own, effort, onSaved } = live.current;
+      const { model: used, vaultLabel, own, effort, remembers, onSaved } = live.current;
       try {
-        takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, held, late }));
+        takeReports(await saveTurn({ id, messages, model: used, vaultLabel, events: eventsRef.current, pref: own, effort, memory: remembers, held, late }));
         setNotSaved(null);
       } catch (err) {
         setNotSaved(err instanceof Error ? err.message : String(err));

@@ -9,9 +9,11 @@ import {
   type AgentConfig,
   type AgentPreset,
 } from "@/lib/agent-config";
-import { useSettings } from "@/lib/settings";
+import { saveSettings, useSettings } from "@/lib/settings";
 import { fmtTokens, type CtxUsage } from "@/lib/usage";
 import { fillTone } from "../ContextRing";
+import { Toggle } from "../ui/controls";
+import { Row } from "./parts";
 
 /** Builds on what is saved now, which a sync or another tab may just have changed. */
 function change(next: (now: AgentConfig) => Partial<AgentConfig>) {
@@ -22,32 +24,42 @@ function change(next: (now: AgentConfig) => Partial<AgentConfig>) {
 const toggle = (id: string) =>
   change(({ presets }) => ({ presets: presets.includes(id) ? presets.filter((p) => p !== id) : [...presets, id] }));
 
-/** How full the current chat is, and how the assistant should behave. */
-export function AssistantSection({ usage }: { usage: CtxUsage }) {
+/** Ways to answer, each on or off. */
+export function PresetPills({ presets }: { presets: AgentPreset[] }) {
   const config = useAgentConfig();
-
-  const { space } = useSettings().chat;
-  const { pct, used, budget, window: win } = usage;
-
-  const pills = (presets: AgentPreset[]) => (
+  return (
     <div className="agent-pills">
-      {presets.map((p) => {
-        const on = config.presets.includes(p.id);
-        return (
-          <button
-            key={p.id}
-            type="button"
-            className="pill"
-            onClick={() => toggle(p.id)}
-            title={p.hint}
-            aria-pressed={on}
-          >
-            {p.label}
-          </button>
-        );
-      })}
+      {presets.map((p) => (
+        <button key={p.id} type="button" className="pill" onClick={() => toggle(p.id)} title={p.hint} aria-pressed={config.presets.includes(p.id)}>
+          {p.label}
+        </button>
+      ))}
     </div>
   );
+}
+
+export function OwnInstructions({ rows = 4 }: { rows?: number }) {
+  const { custom } = useAgentConfig();
+  return (
+    <textarea
+      className="field"
+      aria-label="Extra instructions"
+      value={custom}
+      onChange={(e) => change(() => ({ custom: e.target.value }))}
+      placeholder="For example: answer in the same voice as my notes, and group results by month."
+      autoComplete="off"
+      spellCheck={false}
+      rows={rows}
+    />
+  );
+}
+
+/** How full the current chat is, and how the assistant should behave. */
+export function AssistantSection({ usage }: { usage: CtxUsage }) {
+  const { helps, chat } = useSettings();
+  const { space } = chat;
+  const help = (change: Partial<typeof helps>) => saveSettings((now) => ({ helps: { ...now.helps, ...change } }));
+  const { pct, used, budget, window: win } = usage;
 
   return (
     <>
@@ -69,26 +81,31 @@ export function AssistantSection({ usage }: { usage: CtxUsage }) {
       </section>
 
       <section className="agent-section">
+        <h4>What it may do by itself</h4>
+        <Row title="Suggest reading all relevant notes" hint="When a question needs more than a search can show. You see which notes and the cost first.">
+          <Toggle on={helps.suggest} label="Suggest reading all relevant notes" onChange={(suggest) => help({ suggest })} />
+        </Row>
+        <Row title="Ask back when a question is unclear" hint="One short question with answers to pick, at most once.">
+          <Toggle on={helps.askBack} label="Ask back when a question is unclear" onChange={(askBack) => help({ askBack })} />
+        </Row>
+        <Row title="Name chats" hint="A small, cheap model reads your first question and the start of its answer. With a free model, that one does it. A name you type always stays.">
+          <Toggle on={helps.name} label="Name chats" onChange={(name) => help({ name })} />
+        </Row>
+      </section>
+
+      <section className="agent-section">
         <h4>Answers</h4>
-        {pills(UTILITY_PRESETS)}
+        <PresetPills presets={UTILITY_PRESETS} />
       </section>
 
       <section className="agent-section">
         <h4>Personality</h4>
-        {pills(BEHAVIOR_PRESETS)}
+        <PresetPills presets={BEHAVIOR_PRESETS} />
       </section>
 
       <section className="agent-section">
         <h4>Extra instructions</h4>
-        <textarea
-          className="field"
-          aria-label="Extra instructions"
-          value={config.custom}
-          onChange={(e) => change(() => ({ custom: e.target.value }))}
-          placeholder="For example: answer in the same voice as my notes, and group results by month."
-          spellCheck={false}
-          rows={4}
-        />
+        <OwnInstructions />
         <p className="muted agent-foot">Applies to every chat, from your next message.</p>
       </section>
     </>

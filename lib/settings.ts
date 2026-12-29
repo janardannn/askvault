@@ -53,6 +53,25 @@ export interface Settings {
   chat: ChatOptions;
   /** How long models think in chats that have no choice of their own. */
   effort: EffortChoice;
+  /** What the assistant may do by itself in a chat. */
+  helps: {
+    /** Suggest reading every relevant note. */
+    suggest: boolean;
+    /** Ask back when a question is unclear. */
+    askBack: boolean;
+    /** Have a small model name the chat. */
+    name: boolean;
+  };
+  memory: {
+    /** What fits a question goes along with it. */
+    use: boolean;
+    /** Learn from chats once they are quiet. */
+    learn: boolean;
+  };
+  /** Vaults whose notes are also saved in the database, locked with the passphrase, by id. */
+  copies: string[];
+  /** The page for setting up was finished, so it doesn't come again. */
+  ready: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -65,6 +84,10 @@ export const DEFAULT_SETTINGS: Settings = {
   rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
+  helps: { suggest: true, askBack: true, name: true },
+  memory: { use: true, learn: true },
+  copies: [],
+  ready: false,
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -86,7 +109,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 function parse(saved: unknown): Settings {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -97,6 +120,10 @@ function parse(saved: unknown): Settings {
     rerank: agreement(DEFAULT_SETTINGS.rerank, rerank),
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
+    helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
+    memory: { use: memory?.use !== false, learn: memory?.learn !== false },
+    copies: texts(copies),
+    ready: ready === true,
   };
 }
 
@@ -182,9 +209,9 @@ const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId =
 export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
 export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
 
-export function engineConfig(settings: Settings, apiKey: string, vaultId: string): EngineConfig {
+export function engineConfig(settings: Settings, vaultId: string): EngineConfig {
   const { meaning, rerank, allowTraining } = settings;
-  const agreed = ({ model, providers }: Agreement) => ({ apiKey, model, providers, allowTraining });
+  const agreed = ({ model, providers }: Agreement) => ({ model, providers, allowTraining });
   return {
     excluded: excludedIn(settings, vaultId),
     embedding: meaningIsOn(settings, vaultId) ? agreed(meaning) : null,

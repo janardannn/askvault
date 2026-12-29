@@ -10,7 +10,7 @@ interface Row extends ItemVersion {
 }
 
 const STATUS: Record<Problem["code"], number> = {
-  "signed-out": 401, "no-database": 409, "no-key": 409, database: 503, refused: 400, "too-large": 413, "too-often": 429, "not-set-up": 503, failed: 500,
+  "signed-out": 401, "no-database": 412, "no-key": 412, database: 503, refused: 400, "too-large": 413, "too-often": 429, "not-set-up": 503, failed: 500,
 };
 const nameOf = ({ kind, id }: { kind: string; id: string }) => `${kind}/${id}`;
 
@@ -37,7 +37,7 @@ export class FakeServer {
   saves: ItemSave[] = [];
   me: Me = {
     missing: [], open: true, person: { name: "Ada", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
-    key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"],
+    key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"], owner: false,
   };
 
   // ---- for tests ----

@@ -34,12 +34,15 @@ export interface StoredChat {
   events?: MetaEvt[];
   pinned?: boolean;
   titleCustom?: boolean; // user renamed it — don't auto-overwrite
+  named?: true; // a small model named it, which counts until the user does
   /** The model choice of this chat alone. Missing means it follows the one for all chats. */
   pref?: string;
   /** The same for how long the model thinks. */
   effort?: string;
   /** When one of the two was last chosen. */
   choseAt?: number;
+  /** False keeps the memory out of this chat: nothing goes in, and nothing is learned from it. */
+  memory?: false;
 }
 
 export function newChatId(): string {
@@ -118,7 +121,7 @@ const change = (id: string, next: Next<StoredChat>): Promise<boolean> =>
 const EVENT = { id: true, kind: true, label: true, reason: true, detail: false, model: true, settings: true, afterId: true } satisfies Record<keyof MetaEvt, boolean>;
 const CHAT = {
   id: true, title: true, model: true, vaultLabel: true, createdAt: true, updatedAt: true, editedAt: true, messages: true, events: true,
-  pinned: true, titleCustom: true, pref: true, effort: true, choseAt: true,
+  pinned: true, titleCustom: true, named: true, pref: true, effort: true, choseAt: true, memory: true,
 } satisfies Record<keyof StoredChat, boolean>;
 const only = <T extends object>(value: T, fields: Record<string, boolean>) => Object.fromEntries(Object.entries(value).filter(([key]) => fields[key])) as T;
 
@@ -253,6 +256,8 @@ export async function saveTurn(params: {
   pref?: string | null;
   /** The same for how long the model thinks. */
   effort?: EffortChoice | null;
+  /** Whether the memory is used in it. Missing leaves it as it is. */
+  memory?: boolean;
   /** The ids of all messages that were ever shown here. What is saved besides them was said in another browser, and stays. */
   held?: ReadonlySet<string>;
   /** For an answer, which can end after its chat was deleted. Only a new question brings a chat back. */
@@ -273,8 +278,9 @@ export async function saveTurn(params: {
     return {
       id: params.id,
       // keep a user-renamed title; otherwise derive from the first message
-      title: existing?.titleCustom ? existing.title : deriveTitle(messages),
+      title: existing?.titleCustom || existing?.named ? existing.title : deriveTitle(messages),
       titleCustom: existing?.titleCustom,
+      ...(existing?.named && { named: true as const }),
       model: params.model,
       vaultLabel: params.vaultLabel,
       createdAt: existing?.createdAt ?? now,
@@ -284,6 +290,7 @@ export async function saveTurn(params: {
       pinned: existing?.pinned,
       pref: params.pref === undefined ? existing?.pref : (params.pref ?? undefined),
       effort: params.effort === undefined ? existing?.effort : (params.effort ?? undefined),
+      ...((params.memory ?? existing?.memory) === false && { memory: false as const }),
       choseAt: isNew(params.pref, existing?.pref) || isNew(params.effort, existing?.effort) ? now : existing?.choseAt,
     };
   });
@@ -314,6 +321,11 @@ export async function renameChat(id: string, title: string): Promise<void> {
   await change(id, (c) => (c ? { ...c, title: next, titleCustom: true, editedAt: nextEdit(editedAt(c)) } : null));
 }
 
+/** The name a small model found. Never over one that the person typed. */
+export async function setChatName(id: string, title: string): Promise<void> {
+  await change(id, (c) => (c && !c.titleCustom && c.title !== title ? { ...c, title, named: true, editedAt: nextEdit(editedAt(c)) } : null));
+}
+
 /** Pin / unpin a chat. */
 export async function setChatPinned(id: string, pinned: boolean): Promise<void> {
   await change(id, (c) => (c ? { ...c, pinned, editedAt: nextEdit(editedAt(c)) } : null));
@@ -322,6 +334,15 @@ export async function setChatPinned(id: string, pinned: boolean): Promise<void> 
 /** Gives a chat its own model, or null to have it follow the one for all chats again. */
 export async function setChatModel(id: string, pref: string | null): Promise<void> {
   await change(id, (c) => (c && (c.pref ?? null) !== pref ? { ...c, pref: pref ?? undefined, choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) } : null));
+}
+
+/** Keeps the memory out of a chat, or lets it in again. */
+export async function setChatMemory(id: string, on: boolean): Promise<void> {
+  await change(id, (c) => {
+    if (!c || (c.memory !== false) === on) return null;
+    const { memory: _, ...rest } = c;
+    return { ...rest, ...(!on && { memory: false as const }), choseAt: Date.now(), editedAt: nextEdit(editedAt(c)) };
+  });
 }
 
 /** Gives a chat its own thinking effort, or null to have it follow the one for all chats again. */

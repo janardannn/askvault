@@ -29,7 +29,6 @@ export function createAnalysis(
     engine: Engine;
     vaultId: string;
     vaultLabel: string;
-    getApiKey: () => string;
     getModel: () => string;
     allowTraining: () => boolean;
     /** Folders whose notes and quotes must not be sent. */

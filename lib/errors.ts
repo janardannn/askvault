@@ -1,6 +1,7 @@
 /** Turn raw model and network errors into something a person can act on. */
 
 import { AUTO_FREE, labelFor } from "./catalog";
+import { serverProblem } from "./problem";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -88,6 +89,8 @@ export function worthAnotherTry(err: unknown): boolean {
   if (e?.name === "AbortError") return false;
   if (e instanceof BadAnswer) return e.kind !== "filtered";
   if (isPrivacyRefusal(e)) return false;
+  const own = serverProblem(e);
+  if (own) return ["offline", "too-often", "failed", "database"].includes(own.code);
   const seen = read(e);
   if (seen.status !== undefined && seen.status >= 400) return [408, 409, 425, 429].includes(seen.status) ? !isUsedUp(seen) : seen.status >= 500;
   return !isKeyProblem(seen) && !isCreditProblem(seen) && !isMissing(seen);
@@ -120,6 +123,8 @@ const isMissing = ({ status, text }: Read) =>
 
 /** The settings where an error can be fixed, if there are any. */
 export function settingsFor(err: unknown, model: string): "key" | "models" | undefined {
+  const own = serverProblem(unwrapped(err));
+  if (own) return own.code === "no-key" ? "key" : undefined;
   if (model === AUTO_FREE) return undefined;
   if (isPrivacyRefusal(err)) return "models";
   if (unwrapped(err) instanceof BadAnswer) return undefined;
@@ -149,6 +154,8 @@ export function explainError(err: unknown, model: string): string {
       case "filtered":
         return `The content filter of the company behind ${name} stopped this answer. Choose another model, or ask in another way.`;
     }
+  const own = serverProblem(bad);
+  if (own) return own.message;
   if (model === AUTO_FREE)
     return "The model list hasn't loaded yet. Check your connection and retry, or choose a model at the top.";
   if (isPrivacyRefusal(err))

@@ -1,12 +1,8 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { connect, type EnginePort } from "@/lib/engine/client";
-import { EngineHost } from "@/lib/engine/host";
 import type { Engine, EngineConfig, SectionHit } from "@/lib/engine/protocol";
 import { Reranker } from "@/lib/engine/rerank";
-import { serve } from "@/lib/engine/serve";
 import { vaultTools } from "@/lib/engine/tools";
-import { engineFor, fakeLocks, memoryDb, OFF, ON, ranking, RERANK, sharedFile, stubEmbeddings, stubRerank } from "./engine-fakes";
-import { FakeFolder } from "./fake-vault";
+import { engineFor, memoryDb, OFF, ON, ranking, RERANK, stubEmbeddings, stubRerank } from "./engine-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -60,7 +56,8 @@ test("a request carries the question, each section with its note's name and head
     { ...OFF, rerank: { ...RERANK, providers: ["judge", "spare"] } },
   );
   await engine.search(" ferry ", again);
-  expect(calls[0]).toMatchObject({ url: "https://openrouter.ai/api/v1/rerank", method: "POST", headers: { Authorization: "Bearer test" } });
+  expect(calls[0]).toMatchObject({ url: "/api/openrouter/rerank", method: "POST" });
+  expect(new Headers(calls[0].headers).has("authorization")).toBe(false);
   expect(calls[0].body).toEqual({
     model: "fake/rerank",
     query: "ferry",
@@ -396,38 +393,28 @@ test("the assistant's search asks for it, inside the user's limits, and nothing 
   expect(calls).toHaveLength(1);
 });
 
-test("the setting reaches the engine through the worker, and a tab without the index sends nothing", async () => {
-  const locks = fakeLocks();
-  const { store } = sharedFile();
-  const root = new FakeFolder(NOTES).handle;
-  /** The page and the worker, talking through copies as they would in Chrome. */
-  const tab = async () => {
-    const port: EnginePort = { postMessage() {}, onmessage: null, onerror: null, terminate() {} };
-    const post = (m: unknown) => port.onmessage?.({ data: structuredClone(m) } as MessageEvent);
-    const host = new EngineHost({ root, vaultId: "v", locks, store: store(), onStatus: (status) => post({ status }), grace: 5 });
-    await host.start();
-    const receive = serve(host, (reply) => queueMicrotask(() => post(reply)));
-    port.postMessage = (m) => void receive(structuredClone(m) as any);
-    return connect(port);
-  };
-  const one = await tab();
-  const two = await tab();
-  await one.configure(RANKED);
-  await two.configure(RANKED);
-  await one.sync();
-  const usual = paths(await one.search("launch"));
-  await expect(two.search("launch", again)).rejects.toThrow(/another tab/);
-  expect(calls).toEqual([]);
-  expect(paths(await one.search("launch", again))).toEqual([...usual].reverse());
-  // the other tab takes over in the middle of a request, with the setting it was given
-  const slow = slowModel();
-  const cut = one.search("launch plan", again);
-  const refused = expect(cut).rejects.toThrow(/another tab/);
-  await slow.asked();
-  await two.takeOver();
-  slow.answer();
-  await refused;
-  expect(paths(await two.search("launch", again))).toEqual([...usual].reverse());
+test("after a refusal it is asked again some minutes later, since the key or the credit may be new", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { engine, seen } = await engineFor(NOTES, RANKED);
+  const usual = paths(await engine.search("launch"));
+  calls = stubRerank(() => error(402, "Insufficient credits"));
+  await engine.search("launch", again);
+  calls = stubRerank();
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(paths(await engine.search("launch", again))).toEqual(usual);
+  expect(calls).toHaveLength(0);
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  expect(paths(await engine.search("launch", again))).toEqual([...usual].reverse());
+  expect(seen.at(-1)!.rerankProblem).toBeUndefined();
+  vi.useRealTimers();
+});
+
+test("when askvault's own server refuses, its words are passed on", async () => {
+  const { engine } = await engineFor(NOTES, RANKED);
+  const usual = paths(await engine.search("launch"));
+  calls = stubRerank(() => Response.json({ code: "signed-out", message: "You are signed out. Sign in again." }, { status: 401 }));
+  expect(paths(await engine.search("launch", again))).toEqual(usual);
+  expect((await engine.status()).rerankProblem).toBe("You are signed out. Sign in again. Matches are in the usual order.");
 });
 
 test("a closed engine doesn't touch its database when a late answer arrives", async () => {

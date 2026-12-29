@@ -1,0 +1,108 @@
+/**
+ * The passphrase lock around chunks and memory. A random key does the locking,
+ * and the passphrase only locks that key, so a new passphrase changes one item.
+ * Neither the passphrase nor the open key ever leaves the browser.
+ */
+
+/** Saved as the item `lock/key`. Useless without the passphrase. */
+export interface LockedKey {
+  v: 1;
+  salt: string;
+  rounds: number;
+  iv: string;
+  key: string;
+}
+
+export const SHORTEST_PASSPHRASE = 10;
+const ROUNDS = 600_000;
+
+export class WrongPassphrase extends Error {
+  constructor() {
+    super("That passphrase isn’t right.");
+    this.name = "WrongPassphrase";
+  }
+}
+/** Something that was locked can't be opened: it is damaged, or was locked with another key. */
+export class CantOpen extends Error {
+  constructor() {
+    super("This couldn’t be opened with your passphrase.");
+    this.name = "CantOpen";
+  }
+}
+
+const enc = new TextEncoder();
+const bytes = (text: string) => enc.encode(text) as Uint8Array<ArrayBuffer>;
+const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+
+function toBase64(data: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < data.length; i += 0x8000) out += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** The same letters can be typed in two ways, on a Mac and on Windows. */
+const same = (passphrase: string) => passphrase.normalize("NFKC");
+
+async function fromPassphrase(passphrase: string, salt: Uint8Array<ArrayBuffer>, rounds: number): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey("raw", bytes(same(passphrase)), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: rounds }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+const KEY_NAME = bytes("askvault/lock/key");
+
+async function lockKey(raw: Uint8Array<ArrayBuffer>, passphrase: string, rounds: number): Promise<LockedKey> {
+  const [salt, iv] = [random(16), random(12)];
+  const key = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: KEY_NAME }, await fromPassphrase(passphrase, salt, rounds), raw);
+  return { v: 1, salt: toBase64(salt), rounds, iv: toBase64(iv), key: toBase64(new Uint8Array(key)) };
+}
+async function rawKey(passphrase: string, saved: LockedKey): Promise<Uint8Array<ArrayBuffer>> {
+  // a wrong number here could only come from someone who wants the browser to hang, or the lock to be weak
+  if (!(saved.rounds >= 100_000 && saved.rounds <= 5_000_000)) throw new CantOpen();
+  const key = await fromPassphrase(passphrase, fromBase64(saved.salt), saved.rounds);
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(saved.iv), additionalData: KEY_NAME }, key, fromBase64(saved.key)));
+  } catch {
+    throw new WrongPassphrase();
+  }
+}
+/** Scripts can use it, but not read it. */
+const usable = (raw: Uint8Array<ArrayBuffer>) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+
+export async function makeLock(passphrase: string, rounds = ROUNDS): Promise<{ saved: LockedKey; key: CryptoKey }> {
+  const raw = random(32);
+  return { saved: await lockKey(raw, passphrase, rounds), key: await usable(raw) };
+}
+export const openLock = async (passphrase: string, saved: LockedKey): Promise<CryptoKey> => usable(await rawKey(passphrase, saved));
+
+/** The same key behind a new passphrase, so nothing else has to be locked again. */
+export const changePassphrase = async (now: string, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> => lockKey(await rawKey(now, saved), next, rounds);
+
+export function isLockedKey(value: unknown): value is LockedKey {
+  const { v, salt, rounds, iv, key } = (value ?? {}) as Partial<LockedKey>;
+  return v === 1 && typeof rounds === "number" && [salt, iv, key].every((x) => typeof x === "string" && x.length > 0);
+}
+
+// ---- locking things -----------------------------------------------------------
+
+const through = async (data: BodyInit, stream: CompressionStream | DecompressionStream) =>
+  new Uint8Array(await new Response(new Response(data).body!.pipeThrough(stream as ReadableWritablePair<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>)).arrayBuffer());
+
+/** `name` is where it is kept, such as "chunk/3f2a". Nothing can be put in another one's place. */
+export async function seal(key: CryptoKey, name: string, value: unknown): Promise<string> {
+  const iv = random(12);
+  const small = await through(JSON.stringify(value), new CompressionStream("gzip"));
+  const locked = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: bytes(`askvault/${name}`) }, key, small));
+  const all = new Uint8Array(iv.length + locked.length);
+  all.set(iv);
+  all.set(locked, iv.length);
+  return toBase64(all);
+}
+export async function unseal<T>(key: CryptoKey, name: string, sealed: unknown): Promise<T> {
+  try {
+    const all = fromBase64(sealed as string);
+    const small = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.subarray(0, 12), additionalData: bytes(`askvault/${name}`) }, key, all.subarray(12));
+    return JSON.parse(new TextDecoder().decode(await through(small, new DecompressionStream("gzip"))));
+  } catch {
+    throw new CantOpen();
+  }
+}

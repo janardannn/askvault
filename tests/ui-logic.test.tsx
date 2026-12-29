@@ -135,12 +135,12 @@ test("starter questions use the person's own folders, tags and notes", () => {
 test("search by meaning counts as on only for the vault and companies it was agreed for", () => {
   const meaning = { enabled: true, model: "baai/bge-m3", vaultId: "one", providers: ["deepinfra"] };
   const settings = { ...DEFAULT_SETTINGS, excluded: { one: ["Private"] }, meaning };
-  expect(engineConfig(settings, "k", "one")).toEqual({
-    excluded: ["Private"], embedding: { apiKey: "k", model: "baai/bge-m3", providers: ["deepinfra"], allowTraining: false },
+  expect(engineConfig(settings, "one")).toEqual({
+    excluded: ["Private"], embedding: { model: "baai/bge-m3", providers: ["deepinfra"], allowTraining: false },
   });
-  expect(engineConfig(settings, "k", "two")).toEqual({ excluded: [], embedding: null });
-  expect(engineConfig({ ...settings, meaning: { ...meaning, enabled: false } }, "k", "one").embedding).toBeNull();
-  expect(engineConfig({ ...settings, meaning: { ...meaning, providers: [] } }, "k", "one").embedding).toBeNull();
+  expect(engineConfig(settings, "two")).toEqual({ excluded: [], embedding: null });
+  expect(engineConfig({ ...settings, meaning: { ...meaning, enabled: false } }, "one").embedding).toBeNull();
+  expect(engineConfig({ ...settings, meaning: { ...meaning, providers: [] } }, "one").embedding).toBeNull();
 });
 
 test("the companies that receive notes are read from the list, one name each", async () => {

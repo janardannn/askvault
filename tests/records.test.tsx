@@ -130,7 +130,7 @@ async function use(c: StoredChat) {
       <WorkspaceContext.Provider value={workspace}>
         <ActionsContext.Provider value={actions}>
           <h1>{c.title}</h1>
-          <Messages messages={c.messages} read={withReports(c.messages, () => null, { vaultId: "fake", room: 1000 })} events={c.events ?? []} busy={false} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} tools={{ model: c.model, onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
+          <Messages messages={c.messages} read={withReports(c.messages, () => null, { vaultId: "fake", room: 1000 })} events={c.events ?? []} busy={false} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} onSuggested={() => {}} onReply={() => {}} tools={{ model: c.model, onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
           {c.messages.map((m, i) => (
             <SourcesPanel key={i} sources={sourcesOf(m.parts, null)} busy={false} />
           ))}

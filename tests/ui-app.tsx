@@ -2,8 +2,12 @@
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { vi } from "vitest";
+import { MemoryProvider } from "@/app/components/memory/MemoryProvider";
 import { Shell, type ShellProps } from "@/app/components/shell/Shell";
 import { AUTO_FREE, refreshCatalog, resetCatalogForTests } from "@/lib/catalog";
+import type { Me } from "@/lib/api";
+import type { Remote } from "@/lib/remote";
+import { AccountContext, type Account } from "@/lib/use-account";
 import { startDesk } from "./fake-server";
 import { createFakeWorkspace, type FakeOptions } from "./fake-workspace";
 import { freeModel, stubBrowser, until } from "./helpers";
@@ -30,7 +34,7 @@ export const MODELS = [
   freeModel("maker/steady", "Maker: Steady", { pricing: { prompt: "0.0000004", completion: "0.0000012" } }),
 ];
 
-/** Says who runs a model, the way OpenRouter's public list does. Models not named here have no list. */
+/** Says who runs a model, the way askvault's server passes it on from OpenRouter. Models not named here have no list. */
 export function listCompanies(byModel: Record<string, [name: string, tag: string][]>) {
   const rest = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: string | Request, init?: RequestInit) => {
@@ -41,30 +45,37 @@ export function listCompanies(byModel: Record<string, [name: string, tag: string
   });
 }
 
-export async function openApp(opts: FakeOptions & { props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void } = {}) {
+/** Somebody who is signed in, with everything set up. */
+export const ADA: Me = {
+  missing: [], open: true, person: { name: "Ada Holm", email: "ada@example.test", work: false }, database: { kind: "postgresql", host: "db.example.test" },
+  key: { last4: "7f3a", connected: true, expiresAt: null }, offers: ["postgresql"], owner: false,
+};
+export const accountOf = (over: Partial<Account> = {}): Account => ({ me: ADA, onMe: () => {}, leaveFor: () => {}, startAgain: () => {}, signOut: async () => {}, onDeleted: () => {}, ...over });
+
+export async function openApp(opts: FakeOptions & { account?: Partial<Account>; props?: Partial<ShellProps>; prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void; /** Where the passphrase and the memory are saved. Without it there is neither. */ remote?: Remote } = {}) {
   await refreshCatalog(true);
   const fake = createFakeWorkspace(opts);
   opts.prepare?.(fake);
   const el = document.body.appendChild(document.createElement("div"));
   root = createRoot(el);
-  root.render(
+  const shell = (
     <Shell
       workspace={fake.workspace}
       vaultLabel="Fjord notes"
-      secrets={{ openrouter: "sk-or-test" }}
-      onSecrets={() => {}}
       pref={AUTO_FREE}
       onPref={() => {}}
-      onLock={() => {}}
       onAllow={async () => true}
-      onChangeVault={async () => {}}
-      onRemoveKey={() => {}}
-      onRemoveAll={async () => {}}
+      onOpenNotes={() => {}}
       {...opts.props}
-    />,
+    />
+  );
+  root.render(
+    <AccountContext.Provider value={accountOf(opts.account)}>
+      {opts.remote ? <MemoryProvider remote={opts.remote} person="ada">{shell}</MemoryProvider> : shell}
+    </AccountContext.Provider>,
   );
   await until(() => $(".app"));
-  if (!opts.blocked) await until(() => $(".starter"));
+  await until(() => $(".starter"));
   return fake;
 }
 

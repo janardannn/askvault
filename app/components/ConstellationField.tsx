@@ -3,17 +3,33 @@
 import { useEffect, useRef } from "react";
 
 /**
- * A living "knowledge constellation" — notes as drifting stars, proximity links
- * as constellation lines. Calm at rest; when `active` (the agent is searching)
- * it comes alive: faster drift, brighter and longer links, bigger bloom. The
- * intensity is eased, never switched, so the transition feels physical.
+ * Notes as drifting stars, with lines between those that are close. Calm at
+ * rest. While the assistant searches (`active`) it wakes up: faster, brighter,
+ * longer lines. `ripple()` sends a wave through it, when a question goes out.
  *
- * Pure canvas 2D, DPR-aware, pointer-reactive, and accessible: it renders a
- * single static frame under prefers-reduced-motion and pauses when hidden.
+ * One still picture for people who prefer less motion, and it rests while hidden.
  */
 
-const ACCENT: [number, number, number] = [139, 108, 239]; // #8B6CEF
-const SOFT: [number, number, number] = [173, 145, 247];
+/* the colours of kinds.css: notes most of all, then chats, reports, memory and the web */
+const KINDS: [share: number, rgb: string][] = [
+  [0.58, "164,148,255"],
+  [0.76, "134,197,244"],
+  [0.87, "239,197,133"],
+  [0.95, "241,160,187"],
+  [1, "131,219,183"],
+];
+const kindOf = () => {
+  const x = Math.random();
+  return KINDS.find(([share]) => x < share)?.[1] ?? KINDS[0][1];
+};
+
+/** How long a wave takes to cross the screen, in milliseconds. */
+const WAVE = 1900;
+const waves = new Set<(x: number, y: number) => void>();
+/** Sends a wave through the stars from this place in the window. */
+export function ripple(x: number, y: number) {
+  for (const start of waves) start(x, y);
+}
 
 interface Particle {
   x: number;
@@ -23,6 +39,7 @@ interface Particle {
   r: number;
   tw: number;
   twSpeed: number;
+  rgb: string;
 }
 
 export function ConstellationField({
@@ -54,6 +71,7 @@ export function ConstellationField({
     let hidden = false;
 
     const pointer = { x: -9999, y: -9999, on: false };
+    let wave: { x: number; y: number; at: number } | null = null;
     const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
     function seed() {
@@ -69,6 +87,7 @@ export function ConstellationField({
         r: rand(0.6, 1.9),
         tw: Math.random() * Math.PI * 2,
         twSpeed: rand(0.5, 1.5),
+        rgb: kindOf(),
       }));
     }
 
@@ -97,6 +116,10 @@ export function ConstellationField({
       ctx2.clearRect(0, 0, width, height);
       ctx2.globalCompositeOperation = "lighter";
 
+      const age = wave ? (performance.now() - wave.at) / WAVE : 1;
+      if (age >= 1) wave = null;
+      const front = age * Math.hypot(width, height);
+
       for (const p of particles) {
         if (animate) {
           p.x += p.vx * speed;
@@ -109,11 +132,20 @@ export function ConstellationField({
         const twinkle = animate
           ? 0.6 + 0.4 * Math.sin(frameCount * 0.02 * p.twSpeed + p.tw)
           : 0.85;
-        const a = (0.45 + intensity * 0.4) * twinkle;
-        const r = p.r * (1 + intensity * 0.35) * 4;
+        let lit = 0;
+        if (wave) {
+          const dx = p.x - wave.x;
+          const dy = p.y - wave.y;
+          const away = Math.hypot(dx, dy) || 1;
+          lit = Math.max(0, 1 - Math.abs(away - front) / 130) * (1 - age);
+          p.x += (dx / away) * lit * 1.6;
+          p.y += (dy / away) * lit * 1.6;
+        }
+        const a = Math.min(1, (0.45 + intensity * 0.4) * twinkle + lit * 0.7);
+        const r = p.r * (1 + intensity * 0.35 + lit * 0.9) * 4;
         const g = ctx2.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, `rgba(${SOFT[0]},${SOFT[1]},${SOFT[2]},${a})`);
-        g.addColorStop(1, `rgba(${ACCENT[0]},${ACCENT[1]},${ACCENT[2]},0)`);
+        g.addColorStop(0, `rgba(${p.rgb},${a})`);
+        g.addColorStop(1, `rgba(${p.rgb},0)`);
         ctx2.fillStyle = g;
         ctx2.beginPath();
         ctx2.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -131,7 +163,7 @@ export function ConstellationField({
           const d2 = dx * dx + dy * dy;
           if (d2 < linkDist2) {
             const alpha = linkAlpha * (1 - Math.sqrt(d2) / linkDist);
-            ctx2.strokeStyle = `rgba(${ACCENT[0]},${ACCENT[1]},${ACCENT[2]},${alpha})`;
+            ctx2.strokeStyle = `rgba(${a.rgb},${alpha})`;
             ctx2.beginPath();
             ctx2.moveTo(a.x, a.y);
             ctx2.lineTo(b.x, b.y);
@@ -145,7 +177,7 @@ export function ConstellationField({
           const d2 = dx * dx + dy * dy;
           if (d2 < pd * pd) {
             const alpha = (0.22 + intensity * 0.28) * (1 - Math.sqrt(d2) / pd);
-            ctx2.strokeStyle = `rgba(${SOFT[0]},${SOFT[1]},${SOFT[2]},${alpha})`;
+            ctx2.strokeStyle = `rgba(${a.rgb},${alpha})`;
             ctx2.beginPath();
             ctx2.moveTo(a.x, a.y);
             ctx2.lineTo(pointer.x, pointer.y);
@@ -178,7 +210,9 @@ export function ConstellationField({
     ro.observe(canvas);
     resize();
 
+    const startWave = (x: number, y: number) => void (wave = { x, y, at: performance.now() });
     if (!reduce) {
+      waves.add(startWave);
       window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("pointerleave", onLeave);
       document.addEventListener("visibilitychange", onVis);
@@ -187,6 +221,7 @@ export function ConstellationField({
 
     return () => {
       cancelAnimationFrame(raf);
+      waves.delete(startWave);
       ro.disconnect();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerleave", onLeave);

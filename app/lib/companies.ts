@@ -1,7 +1,9 @@
 /** Which companies OpenRouter may pass a model's requests to. Read live, because the list changes. */
 
 import { useEffect, useState } from "react";
+import { MODELS } from "@/lib/api";
 import { findModel, labelFor } from "@/lib/catalog";
+import { call } from "@/lib/remote";
 import { useCatalog } from "@/lib/use-catalog";
 import { anyOf } from "./format";
 
@@ -11,8 +13,7 @@ export interface Company {
 }
 
 export async function fetchCompanies(model: string): Promise<Company[]> {
-  const res = await fetch(`https://openrouter.ai/api/v1/models/${model}/endpoints`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const res = await call(`${MODELS}/${model}`);
   const endpoints: { tag?: string; provider_name?: string }[] = (await res.json())?.data?.endpoints ?? [];
   const found = new Map<string, string>();
   for (const { tag, provider_name } of endpoints) {

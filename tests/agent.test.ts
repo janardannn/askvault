@@ -69,7 +69,7 @@ test("the five tools for notes answer from the index", async () => {
     ["read_note", { path: "Work/Plan.md", heading: "Plan" }],
     ["related_notes", { path: "Work/Plan.md" }],
   ]);
-  expect(sent[0].tools.map((t: any) => t.function.name).sort()).toEqual(["about_askvault", "find_exact", "list_notes", "read_note", "related_notes", "search_notes"]);
+  expect(sent[0].tools.map((t: any) => t.function.name).sort()).toEqual(["about_askvault", "ask_back", "find_exact", "list_notes", "read_note", "related_notes", "search_notes", "suggest_thorough"]);
   expect(search[0]).toMatchObject({ path: "Work/Plan.md", heading: "Plan" });
   expect(exact).toMatchObject({ matches: 3, notes: 3 });
   expect(list).toMatchObject({ total: 3, notes: [{ path: "Journal/Diary.md" }, { path: "Work/Plan.md" }] });

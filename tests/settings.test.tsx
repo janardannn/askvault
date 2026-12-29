@@ -5,17 +5,19 @@ import { listChats } from "@/lib/chats";
 import { desk } from "@/lib/desk";
 import type { EngineConfig } from "@/lib/engine/protocol";
 import { DEFAULT_SETTINGS, engineConfig, excludedIn, getSettings, saveSettings, type Settings } from "@/lib/settings";
+import type { Account } from "@/lib/use-account";
 import { allSaved, comesFromElsewhere, serverInUse } from "./fake-server";
 import type { createFakeWorkspace, FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { RERANK_MODELS, rerankModel, searchPrice } from "@/app/lib/rerank-models";
-import { $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
+import { ADA, $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 beforeEach(resetApp);
 afterEach(closeApp);
 
 interface ShowOptions extends FakeOptions {
   props?: Partial<ShellProps>;
+  account?: Partial<Account>;
   prepare?: (fake: ReturnType<typeof createFakeWorkspace>) => void;
   companies?: Parameters<typeof listCompanies>[0];
 }
@@ -32,25 +34,90 @@ async function show(section: string, opts: ShowOptions = {}) {
 const fill = (label: string, value: string) =>
   type($$(".settings-body label").find((l) => l.textContent === label)!.querySelector("input")!, value);
 
-test("a new key is checked and used", async () => {
-  const onSecrets = vi.fn();
-  await show("Key", { props: { onSecrets } });
-  vi.stubGlobal("fetch", async () => Response.json({ data: { limit_remaining: 4.2 } }));
-  fill("New key", "sk-or-new2");
-  await press("Use new key");
+/** Answers for the account's own addresses, everything else as before. */
+function stubAccount(answers: Record<string, unknown>) {
+  const rest = globalThis.fetch;
+  const asked: { what: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (url: string | Request, init: RequestInit = {}) => {
+    const what = `${init.method ?? "GET"} ${typeof url === "string" ? url : url.url}`;
+    if (!(what in answers)) return rest(url, init);
+    asked.push({ what, body: init.body ? JSON.parse(String(init.body)) : null });
+    const answer = answers[what];
+    return answer instanceof Error ? Response.json({ code: "refused", message: answer.message }, { status: 400 }) : answer === null ? new Response(null, { status: 204 }) : Response.json(answer);
+  });
+  return asked;
+}
+const secretBox = () => until(() => $<HTMLTextAreaElement>(".settings-body .secret-box textarea"));
+
+test("another key is saved on the server, and counts from the next question on", async () => {
+  const onMe = vi.fn();
+  const { engine } = await show("Key", { account: { onMe } });
+  expect($(".settings-body")!.textContent).toContain("Key ending in 7f3a");
+  const next = { ...ADA, key: { last4: "new2", connected: false, expiresAt: null } };
+  const asked = stubAccount({ "PUT /api/me/key": next });
+  const syncs = engine.named("sync").length;
+  await press("Replace");
+  type(await secretBox(), "sk-or-new2");
+  await press("Save key");
   await until(() => $(".set-result.ok"));
-  expect(onSecrets).toHaveBeenCalledWith({ openrouter: "sk-or-new2" });
+  expect(asked).toEqual([{ what: "PUT /api/me/key", body: { key: "sk-or-new2" } }]);
+  expect(onMe).toHaveBeenCalledWith(next);
+  expect(document.body.textContent).not.toContain("sk-or-new2");
+  await until(() => engine.named("sync").length > syncs); // what the old one had stopped goes on
 });
 
 test("a key OpenRouter rejects never replaces a working one", async () => {
-  const onSecrets = vi.fn();
-  await show("Key", { props: { onSecrets } });
-  vi.stubGlobal("fetch", async () => new Response("{}", { status: 401 }));
-  fill("New key", "bad");
-  await press("Use new key");
-  await until(() => $(".set-result.bad"));
-  expect(document.body.textContent).toContain("Your current key is still in use");
-  expect(onSecrets).not.toHaveBeenCalled();
+  const onMe = vi.fn();
+  await show("Key", { account: { onMe } });
+  stubAccount({ "PUT /api/me/key": new Error("OpenRouter doesn't accept this key.") });
+  await press("Replace");
+  type(await secretBox(), "sk-or-bad");
+  await press("Save key");
+  expect((await until(() => $(".settings-body [role=alert]"))).textContent).toContain("doesn't accept this key");
+  expect(onMe).not.toHaveBeenCalled();
+});
+
+test("removing the key asks twice", async () => {
+  const onMe = vi.fn();
+  await show("Key", { account: { onMe } });
+  const asked = stubAccount({ "DELETE /api/me/key": { ...ADA, key: null } });
+  await press("Remove key");
+  expect(asked).toHaveLength(0);
+  await press("Remove it?");
+  await until(() => onMe.mock.calls.length);
+  expect(onMe).toHaveBeenCalledWith({ ...ADA, key: null });
+});
+
+test("deleting the account asks twice, says what goes, and only empties the database with the tick", async () => {
+  const onDeleted = vi.fn();
+  const { body } = await show("Account", { account: { onDeleted } });
+  const asked = stubAccount({ "DELETE /api/me": null });
+  expect(body.textContent).toContain("Also delete everything askvault saved in db.example.test");
+  body.querySelector<HTMLInputElement>("input[type=checkbox]")!.click();
+  await until(() => body.textContent!.includes("can never be opened again"));
+  await press("Delete my account", body);
+  expect(asked).toHaveLength(0);
+  await press("Yes, delete my account", body);
+  await until(() => onDeleted.mock.calls.length);
+  expect(asked).toEqual([{ what: "DELETE /api/me", body: { empty: false } }]);
+});
+
+test("signing out everywhere ends the other sessions first", async () => {
+  const signOut = vi.fn(async () => {});
+  await show("Account", { account: { signOut } });
+  const asked = stubAccount({ "DELETE /api/me/sessions": null });
+  await press("Sign out everywhere");
+  await press("Sign out everywhere?");
+  await until(() => signOut.mock.calls.length);
+  expect(asked.map((a) => a.what)).toEqual(["DELETE /api/me/sessions"]);
+});
+
+test("only whoever runs askvault sees how many people use it", async () => {
+  await show("Account");
+  expect(control("People", $(".settings-nav")!)).toBeUndefined();
+  await closeApp();
+  await show("Account", { account: { me: { ...ADA, owner: true } } });
+  expect(control("People", $(".settings-nav")!)).toBeTruthy();
 });
 
 const SMALL = "openai/text-embedding-3-small";
@@ -133,10 +200,10 @@ test("the price waits until every note has been read once", async () => {
 
 test("a folder that can't be read is explained where the price would be, with a way out", async () => {
   const onAllow = vi.fn(async () => true);
-  const onChangeVault = vi.fn(async () => {});
+  const onOpenNotes = vi.fn();
   const { engine, body } = await show("Search", {
     companies: COMPANIES,
-    props: { onAllow, onChangeVault },
+    props: { onAllow, onOpenNotes },
     prepare: ({ workspace }) => {
       workspace.engine.estimateEmbedding = async () => ({ sections: 0, tokens: 0, ready: false });
     },
@@ -147,12 +214,13 @@ test("a folder that can't be read is explained where the price would be, with a 
   expect(notice.textContent).toContain("The vault folder can't be found.");
   expect(body.textContent).not.toContain("Still reading your notes");
   expect($<HTMLButtonElement>(".consent > .set-actions .primary-sm")!.disabled).toBe(true);
-  await press("Choose the folder again", notice);
-  expect(onChangeVault).toHaveBeenCalledOnce();
   const syncs = engine.named("sync").length;
   await press("Try again", notice);
   await until(() => engine.named("sync").length > syncs);
   expect(onAllow).toHaveBeenCalledOnce();
+  engine.setStatus({ state: "error", problem: "folder", message: "The vault folder can't be found. It may have been moved." });
+  await press("Choose the folder again", body);
+  expect(onOpenNotes).toHaveBeenCalledOnce();
 });
 
 test("a yes given for another vault, or before the companies were named, doesn't count", async () => {
@@ -193,7 +261,7 @@ test("the reading model gets nothing until a clear yes that names the companies 
   await press("Yes, send matches to Azure or Cohere", body);
   expect(getSettings().rerank).toEqual(judge({ model: FAST, providers: ["azure", "cohere"] }));
   await until(() => configs(engine).at(-1)!.rerank);
-  expect(configs(engine).at(-1)).toMatchObject({ embedding: null, rerank: { apiKey: "sk-or-test", model: FAST, providers: ["azure", "cohere"], allowTraining: false } });
+  expect(configs(engine).at(-1)).toMatchObject({ embedding: null, rerank: { model: FAST, providers: ["azure", "cohere"], allowTraining: false } });
   await until(() => !$(".consent"));
   expect(body.textContent).toContain(rerankModel(FAST)!.label);
   expect(body.textContent).toMatch(/only to Azure or Cohere/);
@@ -295,7 +363,7 @@ test("each yes counts for its own vault and companies, and taking one back leave
 test("settings saved before this existed, or damaged since, mean off", async () => {
   const saved = async (rerank?: unknown) => {
     await comesFromElsewhere("setting", "settings", { meaning: agreed(), ...(rerank === undefined ? {} : { rerank }) });
-    return engineConfig(getSettings(), "k", "this-vault");
+    return engineConfig(getSettings(), "this-vault");
   };
   expect(await saved()).toMatchObject({ embedding: { model: BGE } });
   expect((await saved()).rerank).toBeUndefined();
@@ -303,7 +371,7 @@ test("settings saved before this existed, or damaged since, mean off", async () 
   expect(DEFAULT_SETTINGS.rerank).toMatchObject({ enabled: false, vaultId: null, providers: [], model: LITE });
   for (const odd of [null, true, "yes", [], { enabled: true }, judge({ providers: [] }), judge({ enabled: false }), judge({ vaultId: null }), { ...judge(), providers: "voyageai" }])
     expect((await saved(odd)).rerank, JSON.stringify(odd)).toBeUndefined();
-  expect((await saved(judge())).rerank).toEqual({ apiKey: "k", model: LITE, providers: ["voyageai"], allowTraining: false });
+  expect((await saved(judge())).rerank).toEqual({ model: LITE, providers: ["voyageai"], allowTraining: false });
 });
 
 test("the models on offer charge by the token, cheapest first", () => {
@@ -317,7 +385,7 @@ test("the models on offer charge by the token, cheapest first", () => {
 const box = (name: string) => $$(".check-list label").find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
 
 test("folders are left out by choosing them, and only when saved", async () => {
-  const { engine, body } = await show("Vault", { vaultId: "this-vault" });
+  const { engine, body } = await show("Notes", { vaultId: "this-vault" });
   box("Health").click();
   await until(() => control("Leave out 1 folder", body));
   expect(excludedIn(getSettings(), "this-vault")).toEqual([]);
@@ -330,18 +398,18 @@ test("folders are left out by choosing them, and only when saved", async () => {
 
 test("folders left out before each vault had its own list stay out of every vault", async () => {
   await comesFromElsewhere("setting", "settings", { excluded: ["Health"], meaning: agreed({ vaultId: "a" }) });
-  const a = await show("Vault", { vaultId: "a", companies: COMPANIES });
+  const a = await show("Notes", { vaultId: "a", companies: COMPANIES });
   expect(configs(a.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
   await closeApp();
 
-  const b = await show("Vault", { vaultId: "b" });
+  const b = await show("Notes", { vaultId: "b" });
   expect(configs(b.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
   box("Health").click();
   await press("Leave out nothing", b.body);
   await until(() => configs(b.engine).at(-1)!.excluded.length === 0);
   await closeApp();
 
-  const again = await show("Vault", { vaultId: "a" });
+  const again = await show("Notes", { vaultId: "a" });
   expect(configs(again.engine).every((c) => c.excluded[0] === "Health")).toBe(true);
   box("Health").click(); // search by meaning is on here, so putting it back sends it
   expect((await until(() => $(".set-block .set-actions"))).textContent).toContain("are sent to DeepInfra or Parasail");
@@ -355,7 +423,7 @@ async function otherTab(change: object, { told = true } = {}) {
 }
 
 test("choices made in another tab are followed here, and saving doesn't undo them", async () => {
-  const { engine, body } = await show("Vault", { vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
+  const { engine, body } = await show("Notes", { vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
   expect(configs(engine).at(-1)!.embedding).not.toBeNull();
   await otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) });
   await until(() => configs(engine).at(-1)!.embedding === null && configs(engine).at(-1)!.excluded[0] === "Health");
@@ -370,20 +438,21 @@ test("choices made in another tab are followed here, and saving doesn't undo the
   expect(serverInUse().data("setting", "settings")).toMatchObject(both);
 });
 
-test("taking over from another tab starts with what was chosen there", async () => {
+test("before the notes are looked at again, what was chosen in another tab counts", async () => {
   stubOpenRouter(MODELS, () => sse("ok"));
-  const { engine } = await openApp({ blocked: true, vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
-  await until(() => $("[role=alertdialog]"));
-  await otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) });
-  await press("Use askvault here");
-  await until(() => engine.named("takeOver").length);
+  const { engine } = await openApp({ vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
+  await until(() => engine.named("sync").length);
+  const before = engine.calls.length;
+  await otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) }, { told: false });
+  window.dispatchEvent(new Event("focus"));
+  await until(() => engine.calls.slice(before).some((c) => c.name === "sync"));
   const names = engine.calls.map((c) => c.name);
-  const last = names.lastIndexOf("configure", names.indexOf("takeOver"));
+  const last = names.lastIndexOf("configure", names.indexOf("sync", before));
   expect(engine.calls[last].args[0]).toEqual({ excluded: ["Health"], embedding: null });
 });
 
 test("a file with damaged chats brings in the good ones and says what it left out", async () => {
-  const { body } = await show("Storage");
+  const { body } = await show("Database");
   const good = { id: "good1", title: "Berth prices", model: "m", vaultLabel: "V", createdAt: 1, updatedAt: 1, messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hi" }] }] };
   const file = new File([JSON.stringify({ chats: [{ ...good, id: "x1", title: { a: 1 } }, { ...good, id: "x2", messages: [null] }, good] })], "chats.json");
   const input = body.querySelector<HTMLInputElement>("input[type=file]")!;
@@ -391,15 +460,6 @@ test("a file with damaged chats brings in the good ones and says what it left ou
   input.dispatchEvent(new Event("change", { bubbles: true }));
   await until(() => body.textContent!.includes("Imported 1 chat. 2 were damaged and left out."));
   expect((await listChats()).map((c) => c.id)).toEqual(["good1"]);
-});
-
-test("removing everything asks twice", async () => {
-  const onRemoveAll = vi.fn(async () => {});
-  const { body } = await show("Reset", { props: { onRemoveAll } });
-  await press("Remove everything", body);
-  expect(onRemoveAll).not.toHaveBeenCalled();
-  await press("Yes, delete it all", body);
-  expect(onRemoveAll).toHaveBeenCalledOnce();
 });
 
 // ---- advanced ---------------------------------------------------------------

@@ -29,7 +29,7 @@ describe("what isn't loaded", () => {
     for (const settings of [getSettings(), { ...getSettings() }]) {
       expect(() => excludedIn(settings, "v1")).toThrow("aren't loaded");
       expect(() => excludedAnywhere(settings)).toThrow("aren't loaded");
-      expect(() => engineConfig(settings, "k", "v1")).toThrow("aren't loaded");
+      expect(() => engineConfig(settings, "v1")).toThrow("aren't loaded");
     }
     await startDesk(server);
     expect(excludedIn(getSettings(), "v1")).toEqual(["Private"]);

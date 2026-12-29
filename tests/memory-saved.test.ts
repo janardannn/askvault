@@ -1,0 +1,251 @@
+import "fake-indexeddb/auto";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { UIMessage } from "ai";
+import type { AskRequest } from "@/lib/analysis/ask";
+import type { StoredChat } from "@/lib/chats";
+import { keepChunks, openChunks } from "@/lib/chunks";
+import { CantOpen, makeLock, WrongPassphrase } from "@/lib/lock";
+import { keepOpen, keptKey } from "@/lib/lock-store";
+import { LockedItems } from "@/lib/locked-items";
+import { LEFT, materialIn, nextToLearn, QUIET } from "@/lib/memory/from-chat";
+import { EMPTY, type Origin, type Step } from "@/lib/memory/graph";
+import { Memory } from "@/lib/memory/memory";
+import { batches, learnFromChat, learnFromNotes, learnFromWish, BATCH } from "@/lib/memory/teach";
+import { Safe } from "@/lib/safe";
+import { FakeRemote } from "./fake-remote";
+
+const ROUNDS = 100_000;
+let key: CryptoKey;
+let remote: FakeRemote;
+const from: Origin = { kind: "self", id: "", title: "", at: 1 };
+const theme = (id: string, title = id): Step => ({ do: "add", id, kind: "theme", title });
+const titles = (m: Memory) => Object.values(m.graph.nodes).map((n) => n.title).sort();
+beforeAll(async () => void ({ key } = await makeLock("a made up passphrase", ROUNDS)));
+beforeEach(() => void (remote = new FakeRemote()));
+
+// ---- saving
+
+test("what is learned is there after opening it again, and unreadable on the server", async () => {
+  const one = await Memory.open(remote, key);
+  one.steps([theme("sea", "Sailing with Marlin")], from);
+  expect(titles(one)).toEqual(["Sailing with Marlin"]); // at once
+  await one.save();
+  expect(remote.text).not.toContain("Marlin");
+  expect(titles(await Memory.open(remote, key))).toEqual(["Sailing with Marlin"]);
+});
+
+test("two devices that learn at the same time keep both", async () => {
+  const [one, two] = [await Memory.open(remote, key), await Memory.open(remote, key)];
+  one.steps([theme("sea")], from);
+  two.steps([theme("work")], from);
+  await Promise.all([one.save(), two.save()]);
+  await Promise.all([one.refresh(), two.refresh()]);
+  expect(titles(one)).toEqual(["sea", "work"]);
+  expect(two.graph).toEqual(one.graph);
+});
+
+test("without a connection it says so, and saves everything once that is back", async () => {
+  const one = await Memory.open(remote, key);
+  remote.offline = true;
+  one.steps([theme("sea")], from);
+  await vi.waitFor(() => expect(one.problem ?? "").toContain("can't be reached"));
+  one.steps([theme("work")], from);
+  remote.offline = false;
+  one.retry(); // or after a second by itself
+  await one.save();
+  expect(one.problem).toBeNull();
+  expect(titles(await Memory.open(remote, key))).toEqual(["sea", "work"]);
+});
+
+test("a memory behind another passphrase is never saved over", async () => {
+  const one = await Memory.open(remote, key);
+  one.steps([theme("sea")], from);
+  await one.save();
+  const other = (await makeLock("something else", ROUNDS)).key;
+  await expect(Memory.open(remote, other)).rejects.toThrow(CantOpen);
+  // it changed while this one was open
+  const theirs = new FakeRemote();
+  const two = await Memory.open(theirs, other);
+  two.steps([theme("theirs")], from);
+  await two.save();
+  remote.items_.set("memory/graph", { ...theirs.items_.get("memory/graph")!, version: 7 });
+  one.steps([theme("mine")], from);
+  await vi.waitFor(() => expect(one.problem ?? "").toContain("somewhere else"));
+  expect(remote.items_.get("memory/graph")!.version).toBe(7);
+  one.close();
+});
+
+test("a change can be taken back, also from the other device", async () => {
+  const one = await Memory.open(remote, key);
+  const id = one.steps([theme("sea")], from);
+  await one.save();
+  const two = await Memory.open(remote, key);
+  two.takeBack(id);
+  await two.save();
+  await one.refresh();
+  expect(titles(one)).toEqual([]);
+});
+
+// ---- the passphrase
+
+test("a passphrase is set, forgotten by the tab, and opens again", async () => {
+  const safe = new Safe(remote, "ada", ROUNDS);
+  expect((await safe.look()).is).toBe("none");
+  await expect(safe.create("short", false)).rejects.toThrow("at least 10");
+  await safe.create("a fine passphrase", false);
+  expect(safe.state.is).toBe("open");
+  expect(remote.text).not.toContain("fine");
+  const later = new Safe(remote, "ada", ROUNDS);
+  expect((await later.look()).is).toBe("closed");
+  await expect(later.open("a fine passphrasf", false)).rejects.toThrow(WrongPassphrase);
+  expect(later.state.is).toBe("closed");
+  await later.open("a fine passphrase", false);
+  expect(later.state.is).toBe("open");
+});
+
+test("it is kept open for 7 days when asked to, for this account and this lock only", async () => {
+  const safe = new Safe(remote, "ada", ROUNDS);
+  await safe.create("a fine passphrase", true);
+  expect((await new Safe(remote, "ada", ROUNDS).look()).is).toBe("open");
+  expect((await new Safe(remote, "bob", ROUNDS).look()).is).toBe("closed");
+  await keepOpen(key, "ada", "salt", 0);
+  expect(await keptKey("ada", "salt", 6 * 86_400_000)).toBeTruthy();
+  expect(await keptKey("ada", "other", 0)).toBeNull();
+  await keepOpen(key, "ada", "salt", 0);
+  expect(await keptKey("ada", "salt", 8 * 86_400_000)).toBeNull();
+  await safe.close();
+  expect((await new Safe(remote, "ada", ROUNDS).look()).is).toBe("closed");
+});
+
+test("a new passphrase opens everything that was there, and the old one nothing", async () => {
+  const safe = new Safe(remote, "ada", ROUNDS);
+  await safe.create("a fine passphrase", true);
+  const memory = await Memory.open(remote, (safe.state as { key: CryptoKey }).key);
+  memory.steps([theme("sea")], from);
+  await memory.save();
+  await expect(safe.change("not this one", "a better passphrase")).rejects.toThrow(WrongPassphrase);
+  await safe.change("a fine passphrase", "a better passphrase");
+  const later = new Safe(remote, "ada", ROUNDS);
+  expect((await later.look()).is).toBe("closed");
+  await expect(later.open("a fine passphrase", false)).rejects.toThrow(WrongPassphrase);
+  await later.open("a better passphrase", false);
+  expect(titles(await Memory.open(remote, (later.state as { key: CryptoKey }).key))).toEqual(["sea"]);
+});
+
+test("two devices can't both set the first passphrase", async () => {
+  const [one, two] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
+  await Promise.all([one.look(), two.look()]);
+  await one.create("a fine passphrase", false);
+  await expect(two.create("another passphrase", false)).rejects.toThrow("on another device");
+  expect(two.state.is).toBe("closed");
+  await one.open("a fine passphrase", false);
+});
+
+test("starting over deletes chunks, memory and lock, and a new passphrase works", async () => {
+  const safe = new Safe(remote, "ada", ROUNDS);
+  await safe.create("a fine passphrase", false);
+  const open = () => (safe.state as { key: CryptoKey }).key;
+  const store = new LockedItems(remote, "chunk");
+  const notes = { store, key: open(), vaultId: "v1", label: "Fjord", notes: [{ path: "a.md", modified: 1, size: 2 }], read: async () => "Marlin" };
+  await keepChunks(notes);
+  const memory = await Memory.open(remote, open());
+  memory.steps([theme("sea")], from);
+  await memory.save();
+  expect(remote.text).not.toContain("Marlin");
+  await safe.startOver();
+  expect(safe.state.is).toBe("none");
+  expect([...remote.items_.values()].every((i) => i.gone)).toBe(true);
+  await safe.create("the next passphrase", false);
+  expect(titles(await Memory.open(remote, open()))).toEqual([]);
+  await keepChunks({ ...notes, key: open(), store: new LockedItems(remote, "chunk") });
+  const found = await openChunks({ store, key: open(), vaultId: "v1", leftOut: () => false });
+  expect(await found!.files[0].file.text()).toBe("Marlin");
+});
+
+// ---- learning
+
+const says = (id: string, role: "user" | "assistant", text: string, more: object[] = []): UIMessage => ({ id, role, parts: [...more, { type: "text", text }] as UIMessage["parts"] });
+const chatOf = (messages: UIMessage[], over: Partial<StoredChat> = {}): StoredChat => ({ id: "c1", title: "Berths", model: "m", vaultLabel: "Fjord", createdAt: 1, updatedAt: 1_000_000, messages, ...over });
+const looked = { type: "tool-read_note", toolCallId: "t", state: "output-available", input: { path: "Diary.md" }, output: { text: "SECRETNOTE" } };
+const talk = [says("1", "user", "My berth is in Oslo now."), says("2", "assistant", "Noted.", [looked])];
+
+test("only what was said and answered is read, never what stood in notes", () => {
+  const found = materialIn(chatOf(talk), undefined)!;
+  expect(found.text).toContain("My berth is in Oslo now.");
+  expect(found.text).toContain("Noted.");
+  expect(found.text).not.toContain("SECRETNOTE");
+  expect(found.upTo).toBe("2");
+  expect(materialIn(chatOf(talk), "2")).toBeNull();
+  const more = materialIn(chatOf([...talk, says("3", "user", "And it has power."), says("4", "assistant", "Good.")]), "2")!;
+  expect(more.text).not.toContain("Oslo");
+  expect(more.text).toContain("power");
+});
+
+test("a chat has to be quiet first, and some are never learned from", () => {
+  const now = 1_000_000 + 5_000;
+  const chat = chatOf(talk);
+  const next = (over: Partial<StoredChat> = {}, opts: Partial<Parameters<typeof nextToLearn>[2]> = {}, graph = EMPTY) =>
+    nextToLearn([{ ...chat, ...over }], graph, { mine: new Set(["c1"]), active: "c1", busy: new Set(), now, ...opts });
+  expect(next()!.wait).toBe(QUIET - 5_000);
+  expect(next({}, { active: "c2" })!.wait).toBe(0); // left for another one
+  expect(next({}, { mine: new Set() })!.wait).toBe(LEFT - 5_000); // answered elsewhere
+  expect(next({}, { busy: new Set(["c1"]) })).toBeNull();
+  expect(next({ memory: false })).toBeNull();
+  expect(next({}, {}, { ...EMPTY, seen: { c1: "2" } })).toBeNull();
+  expect(next({}, {}, { ...EMPTY, since: 2_000_000 })).toBeNull();
+  expect(next({ messages: talk.slice(0, 1) })).toBeNull(); // no answer yet
+});
+
+const teacher = (answer: string | Error, asked: AskRequest[] = []) => ({
+  model: "small", signal: new AbortController().signal,
+  ask: async (r: AskRequest) => {
+    asked.push(r);
+    if (answer instanceof Error) throw answer;
+    return { text: answer, input: 1, output: 1, cost: 0.002, truncated: false };
+  },
+});
+const adds = (title: string) => JSON.stringify({ steps: [{ do: "add", id: "a", kind: "theme", title, sure: "said" }] });
+
+test("a chat is learned from once, with where it came from and what it cost", async () => {
+  const memory = await Memory.open(remote, key);
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")));
+  const [node] = Object.values(memory.graph.nodes);
+  expect(node).toMatchObject({ title: "Sailing", from: [{ kind: "chat", id: "c1", title: "Berths" }] });
+  expect(memory.graph).toMatchObject({ seen: { c1: "2" }, spent: 0.002 });
+  const asked: AskRequest[] = [];
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Again"), asked));
+  expect(asked).toHaveLength(0);
+});
+
+test("an answer that makes no sense isn't asked for again, but a failed call is", async () => {
+  const memory = await Memory.open(remote, key);
+  await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")))).rejects.toThrow("no credit");
+  expect(memory.graph.seen).toEqual({});
+  await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."));
+  expect(memory.graph.seen).toEqual({ c1: "2" });
+  memory.forgetChats(["c1"]);
+  expect(memory.graph.seen).toEqual({});
+});
+
+test("a wish says what it did", async () => {
+  const memory = await Memory.open(remote, key);
+  expect(await learnFromWish(memory, "Remember that I sail", teacher(adds("Sailing")))).toEqual(["added: Sailing"]);
+  expect(await learnFromWish(memory, "Remember nothing", teacher('{"steps":[]}'))).toEqual([]);
+});
+
+test("notes are read in batches, and one that fails doesn't stop the rest", async () => {
+  const note = (path: string, text: string) => ({ path, title: path.replace(".md", ""), modified: 1, text });
+  const made = batches([note("a.md", "short"), note("b.md", "x".repeat(BATCH + 10)), note('c".md', "end"), note("empty.md", " \n")]);
+  expect(made.map((b) => b.from.title)).toEqual(["a", "b", "b and 1 more"]);
+  expect(made[2].text).toContain('name="c\'.md"');
+  const memory = await Memory.open(remote, key);
+  let n = 0;
+  const steps: number[] = [];
+  const result = await learnFromNotes(memory, [note("a.md", "x".repeat(BATCH)), note("b.md", "y".repeat(BATCH))], {
+    ...teacher(""),
+    ask: async (r) => (n++ ? teacher(adds("From b")).ask(r) : teacher(new Error("busy")).ask(r)),
+  }, (done) => steps.push(done));
+  expect(result).toMatchObject({ failed: 1, total: 2 });
+  expect(steps).toEqual([1, 2]);
+  expect(titles(memory)).toEqual(["From b"]);
+});

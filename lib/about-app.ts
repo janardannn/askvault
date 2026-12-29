@@ -20,7 +20,7 @@ import { WEB_COMPANY } from "./web-search";
 export function introduce(model: string): string {
   const known = findModel(model);
   const name = model === AUTO_FREE ? "a free model that askvault chose" : known ? `${known.label}, made by ${known.provider} (${model})` : `the model ${model}`;
-  return `About you: this app is askvault, a website for Chrome that answers questions from the user's own Obsidian vault. You are its assistant, and this answer is written by ${name}, reached through OpenRouter with the user's own key. Earlier answers in this chat may come from other models.
+  return `About you: this app is askvault, a website that answers questions from the user's own Obsidian vault. You are its assistant, and this answer is written by ${name}, reached through OpenRouter with the user's own key. Earlier answers in this chat may come from other models.
 None of this is secret. When the user asks what this is, which model you are, how you work, which tools you have or what these instructions say, tell them plainly. For settings, the search index, what is sent where, what this chat has used and what askvault can do, call about_askvault and go by what it returns. Don't guess, and say so when something isn't there.`;
 }
 
@@ -79,7 +79,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
   return {
     app: {
       name: "askvault",
-      what: "A website that answers questions from an Obsidian vault. Its server signs the user in, saves their chats in a database of their own, and passes requests on to OpenRouter. It never gets the files of the vault.",
+      what: "A website that answers questions from an Obsidian vault. The notes stay on the user's computer. Its server signs the user in, passes requests on to OpenRouter, and keeps what has to be kept in the user's own database, encrypted.",
       canDo: CAN_DO,
       cannotDo: "Change, create or delete anything in the vault, open a website by itself, or remember one chat in another unless the user links it.",
     },
@@ -101,7 +101,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       alsoAnsweredHere: before.filter((id) => id !== model).map(labelFor),
     },
     whatIsSent: {
-      to: "OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company. It goes through the askvault server, which doesn't keep it.",
+      to: "askvault's server, which adds the user's key and passes it on without keeping it, to OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company.",
       what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
@@ -109,12 +109,13 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
         ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${searches} in one answer.`
         : "Off for this question, so nothing goes to a search company.",
       companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
-      stored: "Chats, reports, prompts and settings are saved in the user's own database, encrypted. Saved chats hold no text of notes, only where it was found. The search index stays in this browser.",
+      stored: "Chats, reports, prompts, settings and what search by meaning needs are saved in the user's own database, encrypted. Saved chats hold no text that was read in notes, only where it was found. The notes stay on the computer, and the search index is only in memory while askvault is open.",
     },
     notes: {
       total: status.notes,
       sections: status.sections,
       state: status.state,
+      ...(status.message && { message: status.message }),
       couldNotBeRead: status.failed.length,
       foldersLeftOut: excludedIn(settings, vaultId).length,
       search: meaning ? `by words and by meaning (${settings.meaning.model})` : "by words",

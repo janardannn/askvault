@@ -9,9 +9,12 @@ import type { Filters } from "@/lib/engine/protocol";
 import { reportsIn } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import type { Library } from "@/lib/use-library";
+import { useGraph, useMemory } from "@/lib/use-memory";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Found } from "../chat/ToolSteps";
+import { MemoryTree } from "../memory/MemoryTree";
+import { Closed } from "../memory/MemoryView";
 import { readCount, ReportState } from "../thorough/ReportState";
 import { ConfirmButton, Empty, Loading } from "../ui/controls";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -21,7 +24,7 @@ import { LibraryRow } from "./LibraryRow";
 import { NoteBrowser, NoteRow } from "./NoteBrowser";
 import { useAdd } from "./use-add";
 
-type Section = "chats" | "reports" | "notes";
+type Section = "chats" | "reports" | "notes" | "memory";
 
 export interface SidebarProps {
   library: Library;
@@ -31,12 +34,15 @@ export interface SidebarProps {
   /** Chats that are still being answered. */
   busy: ReadonlySet<string>;
   filters: Filters;
+  /** The entry of the memory that is shown. */
+  entry: string | null;
 }
 
 export function Sidebar(props: SidebarProps) {
   const { library } = props;
   const { newChat } = useActions();
   const { notes } = useVault();
+  const { safe } = useMemory();
   const [section, setSection] = useState<Section>("chats");
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query.trim());
@@ -78,16 +84,38 @@ export function Sidebar(props: SidebarProps) {
               { id: "chats", label: "Chats", count: library.chats?.length },
               { id: "reports", label: "Reports", count: library.reports?.length },
               { id: "notes", label: "Notes", count: notes?.length },
+              ...(safe ? [{ id: "memory" as const, label: "Memory", count: null }] : []),
             ]}
           />
           <div className="side-scroll" id="library" role="tabpanel" aria-label={section}>
             {section === "chats" && <Chats {...props} />}
             {section === "reports" && <Reports {...props} />}
             {section === "notes" && <NoteBrowser filters={props.filters} />}
+            {section === "memory" && <Remembered entry={props.entry} />}
           </div>
         </>
       )}
     </div>
+  );
+}
+
+function Remembered({ entry }: { entry: string | null }) {
+  const { memory, problem } = useMemory();
+  const { openMemory } = useActions();
+  const graph = useGraph();
+  if (!memory) return <Closed problem={problem} />;
+  return (
+    <>
+      <button type="button" className="ghost-sm side-wide" onClick={() => openMemory()}>
+        <Icon name="memory" size={15} />
+        Show as a graph
+      </button>
+      {Object.keys(graph.nodes).length ? (
+        <MemoryTree graph={graph} chosen={entry} onChoose={openMemory} />
+      ) : (
+        <Empty title="Nothing remembered yet">askvault learns from your chats once they are quiet. You can also write “remember that …” in any chat.</Empty>
+      )}
+    </>
   );
 }
 

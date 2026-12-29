@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AddFilesButton } from "@/app/components/chat/AddFilesButton";
+import { AddMenu } from "@/app/components/chat/AddMenu";
 import { filesIn, linksFromFiles } from "@/lib/attach/dropped";
 import { useFileDrop } from "@/lib/use-file-drop";
 
@@ -90,7 +90,7 @@ let onFiles = vi.fn<(files: File[]) => void>();
 let over: boolean[] = [];
 function Page({ enabled = true }: { enabled?: boolean }) {
   over.push(useFileDrop(onFiles, enabled));
-  return <AddFilesButton onFiles={onFiles} />;
+  return <AddMenu disabled={false} onSign={() => {}} onFiles={onFiles} />;
 }
 const render = (page: React.ReactNode) => act(async () => root.render(page));
 
@@ -166,12 +166,14 @@ test("nothing is taken while it is turned off", async () => {
   expect(onFiles).not.toHaveBeenCalled();
 });
 
-test("the button opens Chrome's file picker, and the same file can be chosen twice", async () => {
+test("the button opens the browser's file picker, and the same file can be chosen twice", async () => {
   const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
   expect(input.multiple).toBe(true);
   expect(input.accept).toContain("application/pdf");
   const opened = vi.spyOn(input, "click").mockImplementation(() => {});
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Add files from this computer"]')!.click());
+  const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent!.startsWith(text))!;
+  await act(async () => button("Add").click());
+  await act(async () => button("Files from this computer").click());
   expect(opened).toHaveBeenCalledOnce();
 
   let value = "";

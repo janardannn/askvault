@@ -20,22 +20,6 @@ const openMenu = async () => {
 };
 const chosen = () => $("[role=option][aria-selected=true]")?.textContent ?? "";
 
-test("a vault open in another tab can be taken over here", async () => {
-  const { engine } = await openApp({ blocked: true });
-  await until(() => $("[role=alertdialog]"));
-  expect($(".app")!.hasAttribute("inert")).toBe(true);
-  key("k", { metaKey: true }, window);
-  key("Escape");
-  expect($(".command")).toBeNull();
-  expect($("[role=alertdialog]")).toBeTruthy(); // there is nothing to go back to
-
-  await press("Use askvault here");
-  await until(() => !$("[role=alertdialog]"));
-  expect(engine.named("takeOver")).toHaveLength(1);
-  await until(() => $(".starter"));
-  expect($(".app")!.hasAttribute("inert")).toBe(false);
-});
-
 test("the command menu works from the keyboard alone", async () => {
   await openApp();
   const from = $<HTMLElement>(".composer textarea")!;
@@ -57,10 +41,10 @@ test("the command menu works from the keyboard alone", async () => {
 
   from.focus();
   input = await openMenu();
-  type(input, "settings storage");
-  await until(() => chosen().includes("Storage"));
+  type(input, "settings database");
+  await until(() => chosen().includes("Database"));
   key("Enter");
-  await until(() => $(".settings-body h3")?.textContent === "Storage");
+  await until(() => $(".settings-body h3")?.textContent === "Your database");
 });
 
 test("Escape closes only the top layer and gives the focus back", async () => {
