@@ -27,7 +27,7 @@ let answer: (body: any) => Response | Promise<Response>;
 let learns: (body: any) => Response | Promise<Response>;
 let remote: FakeRemote;
 const learned = () => bodies.filter(isLearning).map((b) => JSON.stringify(b.messages));
-const pause = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+const pause = (ms = 300) => new Promise<void>((r) => setTimeout(r, ms));
 
 const NOTES = { "Private/Health.md": { text: "# Health\n\nTablets for the heart.", date: "2026-01-02" }, "Work/Two.md": { text: "# Two\n\nPlan.", date: "2026-01-03" } };
 const long = (what: string) => ({ text: `# ${what}\n\n${`${what} secret words. `.repeat(1_100)}`, date: "2026-01-02" });
@@ -72,6 +72,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await closeApp();
   stubBrowser();
+  Reflect.deleteProperty(navigator, "locks");
   vi.unstubAllGlobals();
 });
 
@@ -201,4 +202,75 @@ test.each<[string, () => Promise<void>]>([
   await until(() => !$(".learn-notes"));
   await go();
   expect(learned()).toHaveLength(1);
+});
+
+// ---- what another device changed a moment ago
+
+/** As another device does it: this browser hasn't heard of it. */
+const leftOutElsewhere = async () => {
+  await pause(); // finding a name for the chat looks for news as well
+  await allSaved();
+  serverInUse().put("setting", "settings", { ...getSettings(), excluded: { v1: ["Private"] } });
+};
+const lastOf = (what: any[]) => JSON.stringify(what.at(-1).messages);
+
+test("a folder that was left out on another device is out of the very next question", async () => {
+  await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
+  answer = (b) => (b.messages.at(-1).role === "tool" ? says("You take something.") : toolCall("read_note", { path: "Private/Health.md" }));
+  await ask("What do I take?");
+  await answered(1);
+  expect(lastOf(bodies)).toContain("Tablets for the heart");
+  await leftOutElsewhere();
+  answer = () => says("Fine.");
+  await ask("And how often?");
+  await answered(2);
+  expect(lastOf(bodies)).toContain("And how often?");
+  expect(lastOf(bodies)).not.toContain("Tablets for the heart");
+});
+
+test("and out of a question that is sent again", async () => {
+  await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
+  answer = (b) => (b.messages.at(-1).role === "tool" ? says("You take something.") : toolCall("read_note", { path: "Private/Health.md" }));
+  await ask("What do I take?");
+  await answered(1);
+  answer = () => new Response(JSON.stringify({ error: { message: "no credit", code: 402 } }), { status: 402 });
+  await ask("And how often?");
+  const again = await until(() => control("Retry"));
+  await leftOutElsewhere();
+  answer = () => says("Fine.");
+  const before = bodies.length;
+  await act(async () => again.click());
+  await answered(2);
+  expect(bodies.length).toBeGreaterThan(before);
+  expect(lastOf(bodies)).not.toContain("Tablets for the heart");
+});
+
+test("a server that doesn't answer holds a question up for no more than two seconds", async () => {
+  await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
+  await allSaved();
+  serverInUse().slow = 60_000;
+  const asked = Date.now();
+  await ask("Hello?");
+  await until(() => bodies.length, 5_000);
+  expect(Date.now() - asked).toBeLessThan(3_500);
+  serverInUse().slow = 0;
+});
+
+test("the next tab only gets its turn when what was learned is saved, so that no chat is paid for twice", async () => {
+  const key = await prepare();
+  const seen: object[] = []; // by the next one, right when it may start
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: async (name: string, ...rest: any[]) => {
+        await rest.at(-1)({ name });
+        if (name === "askvault.learning") seen.push((await Memory.open(remote, key)).graph.seen);
+      },
+    },
+  });
+  remote.before = () => pause(200);
+  await putChat(quiet({ messages: [said("user", "q", "I sail."), said("assistant", "a", "Nice.")] }));
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => seen.length);
+  expect(seen[0]).toEqual({ c1: "a" });
 });

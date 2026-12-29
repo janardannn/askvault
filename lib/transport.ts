@@ -13,6 +13,7 @@ import type { MessageMeta } from "./engine/protocol";
 import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
 import { asBackground, recall } from "./memory/recall";
+import { catchUp } from "./settings";
 import { reportsIn, withReports } from "./thorough";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
@@ -54,7 +55,10 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 
   return {
     async sendMessages({ messages: shown, abortSignal, ...rest }) {
-      await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
+      await Promise.all([
+        ensureCatalog(), // it says whether the model can look at pictures, and how long it can think
+        catchUp(), // a folder can have been left out on another device, and this chat can have read it already
+      ]);
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
       const messages = withoutMarks(opts.sources ? await withNotes(shown, opts.sources) : shown);
