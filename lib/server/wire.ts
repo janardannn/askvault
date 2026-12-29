@@ -1,6 +1,7 @@
 /** Connections to a person's database. It may belong to someone who means harm, so each leads only where it was checked to lead, and none can bring in more than fits. */
 
 import { connect, Socket } from "node:net";
+import { TURSO } from "./address";
 
 /** For one answer. The largest that askvault asks for is a page of rows, or one item of 5 MB, which Postgres sends twice as large. */
 const MOST_BYTES = 16_000_000;
@@ -61,6 +62,9 @@ export class Wire {
 /** The same for Turso, which is spoken to over HTTPS. */
 export function guardedFetch(cut: AbortSignal, most = MOST_BYTES): typeof fetch {
   return async (input, init) => {
+    const { protocol, hostname, port } = new URL(input instanceof Request ? input.url : input);
+    // an answer can name another server for what comes next, and the token would go there as well
+    if (protocol !== "https:" || port || !TURSO.test(hostname)) throw new Error("The database named an address that isn't Turso's.");
     const response = await fetch(input, { ...init, redirect: "error", signal: cut });
     let came = 0;
     const counted = response.body?.pipeThrough(
