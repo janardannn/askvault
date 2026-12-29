@@ -38,6 +38,78 @@ export function rehypeNotes(idx: NoteIndex | null) {
   return (tree: Root) => walk(tree);
 }
 
+/** What starts afresh: nothing was said yet when one of these begins. */
+const BLOCKS = new Set(["p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "dt", "dd"]);
+const WORDS = /[\p{L}\p{N}]/u;
+/** Only this between two notes makes them one list. */
+const BETWEEN = /^[\s,;&/+]*(?:and|or|und|oder|et|y|e)?[\s,;&]*$/iu;
+
+/** After these a sentence needs a word, and a number wouldn't be one: "it is in 2". */
+const NEEDS_NAME = /(?:^|[\s([])(?:in|into|from|see|at|of|on|per|to|by|with|within|under|like|and|or|is|are|was|the|your|this|note|notes|file|open|read|called|named|titled)[\s"“'‘]+$/iu;
+
+const isMention = (node: ElementContent | RootContent | undefined) => node?.type === "element" && node.tagName === "note-mention";
+const isMark = (node: ElementContent | RootContent | undefined) => node?.type === "element" && isMention(node) && node.properties.dataAs === "mark";
+
+/**
+ * Makes the paths in an answer short. After words, a path is a reference, so it
+ * becomes a small mark. Where a line begins with it, or a sentence needs it as
+ * a word, it shows the name of the note. Goes after `rehypeNotes`.
+ */
+export function rehypeMarks() {
+  interface Line {
+    hasWords: boolean;
+    since: string; // the text after the last note
+    last: "mark" | "name" | null;
+  }
+  const walk = (parent: Parent, line: Line) => {
+    withLinks(parent.children);
+    for (const child of parent.children) {
+      if (child.type === "text") {
+        line.since += child.value;
+        line.hasWords ||= WORDS.test(child.value);
+      } else if (isMention(child)) {
+        const { properties, children: [said] } = child as Element;
+        if (said?.type === "text" && /\.md\b/i.test(said.value)) {
+          properties.dataAs = line.last && BETWEEN.test(line.since) ? line.last : line.hasWords && !NEEDS_NAME.test(line.since) ? "mark" : "name";
+          line.last = properties.dataAs as Line["last"];
+        } else line.last = null; // it has a name of its own already
+        line.since = "";
+        line.hasWords = true;
+      } else if (child.type === "element") walk(child, BLOCKS.has(child.tagName) ? { hasWords: false, since: "", last: null } : line);
+    }
+    // models put paths in `code`, which is for reading them letter by letter
+    parent.children = parent.children.flatMap((child) => (child.type === "element" && child.tagName === "code" && child.children.length === 1 && isMention(child.children[0]) ? child.children : [child])) as Parent["children"];
+    withoutParentheses(parent.children);
+  };
+  return (tree: Root) => walk(tree, { hasWords: false, since: "", last: null });
+}
+
+/** `[the plan](Work/Launch plan.md)` is no link in Markdown, because of the space. It was meant as one, so it gets its words. */
+function withLinks(children: Parent["children"]) {
+  children.forEach((mention, i) => {
+    const [before, after] = [children[i - 1], children[i + 1]];
+    if (!isMention(mention) || before?.type !== "text" || after?.type !== "text" || !/^>?\)/.test(after.value)) return;
+    const [all, words] = /\[([^[\]]+)\]\(<?$/.exec(before.value) ?? [];
+    if (!all) return;
+    before.value = before.value.slice(0, -all.length);
+    after.value = after.value.replace(/^>?\)/, "");
+    (mention as Element).children = [{ type: "text", value: words }];
+  });
+}
+
+/** "(" and ")" around nothing but marks say no more than the marks do. */
+function withoutParentheses(children: Parent["children"]) {
+  children.forEach((open, i) => {
+    if (open.type !== "text" || !open.value.endsWith("(") || !isMark(children[i + 1])) return;
+    let at = i + 1;
+    for (let next = children[at]; isMark(next) || (next?.type === "text" && BETWEEN.test(next.value)); next = children[at]) at++;
+    const close = children[at];
+    if (close?.type !== "text" || !close.value.startsWith(")")) return;
+    open.value = open.value.slice(0, -1);
+    close.value = close.value.slice(1);
+  });
+}
+
 /** Tags that only format what is in them, and are safe to follow. */
 const FORMATS = new Set(["b", "strong", "i", "em", "u", "s", "del", "ins", "sub", "sup", "mark", "kbd", "code", "small"]);
 /** Tags that say nothing without their looks, so only what is in them is shown. */

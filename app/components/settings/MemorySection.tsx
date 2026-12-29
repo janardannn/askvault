@@ -6,7 +6,8 @@ import { finely, plural } from "@/app/lib/format";
 import { resolveModel } from "@/lib/catalog";
 import { hasNotes } from "@/lib/engine/none";
 import { asMarkdown } from "@/lib/memory/export";
-import { learnFromChats, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { teacherModel, whenItReads } from "@/lib/memory/teacher";
+import { learnFromChats, learnFromOpened, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useCatalog } from "@/lib/use-catalog";
 import { useGraph, useMemory } from "@/lib/use-memory";
@@ -15,6 +16,7 @@ import { LearnNotes } from "../memory/LearnNotes";
 import { Closed } from "../memory/MemoryView";
 import { ConfirmButton, Toggle } from "../ui/controls";
 import { Icon } from "../ui/Icon";
+import { LearningModel } from "./LearningModel";
 import { Row } from "./parts";
 
 /** What askvault remembers, and what it may learn from. */
@@ -29,12 +31,20 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
   const [learning, setLearning] = useState(false);
   const nodes = Object.values(graph.nodes);
   const themes = nodes.filter((n) => n.kind === "theme").length;
+  const reads = whenItReads(all, teacherModel(resolveModel(chatPref)));
   const isEmpty = !nodes.length && !graph.learned.length; // what was deleted is still in the list of changes
 
   const learns = (
-    <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">
-      <Toggle on={settings.learn} label="Learn from chats" onChange={learnFromChats} />
-    </Row>
+    <>
+      <Row title="Learn from chats" hint={`${reads.chat} Everything it learns can be undone.`}>
+        <Toggle on={settings.learn} label="Learn from chats" onChange={learnFromChats} />
+      </Row>
+      {settings.learn && (
+        <Row title="Learn from the notes a chat opens" hint={`${reads.opened} The rest of your vault isn’t read for this.`}>
+          <Toggle on={settings.notes !== false} label="Learn from the notes a chat opens" onChange={learnFromOpened} />
+        </Row>
+      )}
+    </>
   );
 
   return (
@@ -50,7 +60,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
         </>
       ) : (
         <>
-          <Row title={nodes.length ? `${plural(nodes.length, "entry", "entries")} in ${plural(themes, "theme")}` : "Nothing remembered yet"} hint={graph.spent > 0 ? `Learning has cost ${finely(graph.spent)} so far.` : "Learning uses a small, cheap model with your key."}>
+          <Row title={nodes.length ? `${plural(nodes.length, "entry", "entries")} in ${plural(themes, "theme")}` : "Nothing remembered yet"} hint={graph.spent > 0 ? `Learning has cost ${finely(graph.spent)} so far.` : "Learning uses your key."}>
             <button type="button" className="ghost-sm" onClick={() => openMemory()}>
               <Icon name="memory" size={14} />
               Open
@@ -60,8 +70,9 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
             <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => saveSettings((now) => ({ memory: { ...now.memory, use } }))} />
           </Row>
           {learns}
+          <LearningModel chatPref={chatPref} />
           {hasNotes(engine) && (
-            <Row title="Learn from notes" hint="Reads the folders you choose once. You see the cost first.">
+            <Row title="Learn from whole folders" hint="Reads the folders you choose once, also what no chat has opened. You see the cost first.">
               <button type="button" className="ghost-sm" aria-expanded={learning} onClick={() => setLearning(!learning)}>
                 {learning ? "Close" : "Choose notes"}
               </button>

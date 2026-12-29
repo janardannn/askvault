@@ -24,6 +24,8 @@ database that belongs to you.
   and askvault's own instructions. Click it for the size of each part and every linked piece.
   Once it is sent, the real number stays under your question, and a click shows what
   sending, looking things up and writing the answer cost.
+- **Small markers instead of long paths.** Where an answer names a note, you see a small
+  marker. Hold the mouse over it for the full path, and click it to open the note at that line.
 - **Search the web**, off until you press Web on the message box. Every search is shown in
   the chat with its exact words, and the pages it found are linked under the answer. A
   search costs about $0.01, and one answer can make at most 5, or 10 or 20
@@ -58,6 +60,9 @@ database that belongs to you.
   its searches as text instead of making them still gets them carried out.
 - **Models stay current.** The list comes live from OpenRouter. "Best free" follows
   the most used free model that is working, and tells you when it changes.
+- **Set up new chats once.** Settings, New chats has what every new chat starts with: web
+  search, memory, Ask or Thorough, the layout of answers, the model and its effort. Each can
+  still be changed in a single chat.
 - **A model per chat.** Settings, Models has the model for all chats. The switcher at the
   top changes only the chat in front of you.
 - **How long a model thinks.** For models with levels, Settings, Models has the effort for
@@ -69,7 +74,12 @@ database that belongs to you.
   or import chats and reports as a file.
 - **A memory you can look at.** With a passphrase, askvault learns from your chats what
   matters to you, and keeps it as a graph of themes with what belongs to them. You can
-  correct and forget anything in it, and keep it out of a single chat.
+  correct and forget anything in it, keep it out of a single chat, and choose the model that
+  does the learning. It learns while an answer is written, from what you say, the answer and
+  the notes that were opened for it. The rest of your vault isn't read for that.
+- **One question on the way in.** If you have a passphrase, askvault asks for it when it
+  opens, and the memory is then on in all chats. It can stay open in that browser for
+  minutes, hours or days, and you can go on without it.
 - **Your notes in any browser.** With a passphrase, a copy of your notes, cut into chunks, is
   locked in your browser and saved in your database. In a browser that doesn't have the
   folder, the passphrase opens it. A line above the message box always says when the model
@@ -94,8 +104,8 @@ without keeping them, and encrypts what is saved.
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | The words of each web search, which the assistant writes and which can come from your notes | A small model and [Exa](https://exa.ai), a search company, through OpenRouter | Only for questions you ask with Web turned on |
 | The first question of a chat and the start of its answer | A small model, through OpenRouter | Once per chat, to name it, unless you turn that off |
-| Your questions and the answers in a chat that has gone quiet | A small model, through OpenRouter | Only if you have a memory that learns from chats, and never when something in the chat is from a folder you left out since |
-| The text of notes you choose for the memory to learn from | A small model, through OpenRouter | When you press Learn from them |
+| Your question, the answer and the notes that were opened for it | A small model, or the one you choose for learning, through OpenRouter | Only if you have a memory that learns from chats, and never when something in the chat is from a folder you left out since |
+| The text of notes you choose for the memory to learn from | A small model, or the one you choose for learning, through OpenRouter | When you press Learn from them |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
 | Chats with the pictures you added, reports, prompts, settings, and the numbers for search by meaning | Your own database, encrypted by the server | As you go |
 | Your memory, and your notes as chunks | Your own database, locked with your passphrase in the browser before they are sent | Only if you set a passphrase |

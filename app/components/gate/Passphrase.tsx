@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { SHORTEST_PASSPHRASE, WrongPassphrase } from "@/lib/lock";
+import { lastChoice } from "@/lib/lock-store";
 import type { Safe } from "@/lib/safe";
 import { Icon, IconButton } from "../ui/Icon";
 import { ErrorText, messageOf } from "./GateFrame";
@@ -36,22 +37,48 @@ export function SecretField({ label, value, onChange, hint, focus }: { label: st
   );
 }
 
-const Keep = ({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) => (
-  <label className="tick">
-    <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
-    <span>
-      Keep it open in this browser for 7 days
-      <small>Only on a computer that nobody else uses.</small>
-    </span>
+const HOUR = 60;
+const DAY = 24 * HOUR;
+const TIMES = [
+  { name: "Minutes", list: [[15, "15 minutes"], [30, "30 minutes"]] },
+  { name: "Hours", list: [[HOUR, "1 hour"], [2 * HOUR, "2 hours"], [4 * HOUR, "4 hours"], [8 * HOUR, "8 hours"]] },
+  { name: "Days", list: [[DAY, "1 day"], [7 * DAY, "7 days"], [30 * DAY, "30 days"]] },
+] as const;
+
+/** How long this browser keeps it open. It never asks while the app is open. */
+const Keep = ({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) => (
+  <label>
+    Remember on this browser
+    <select className="field" value={minutes} onChange={(e) => onChange(Number(e.target.value))}>
+      <option value={0}>Until I close or reload this page</option>
+      {TIMES.map(({ name, list }) => (
+        <optgroup key={name} label={name}>
+          {list.map(([value, label]) => (
+            <option key={value} value={value}>
+              For {label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+    <span className="fineprint">{minutes > 0 ? "Only on a computer that nobody else uses. It isn’t asked for again while askvault stays open." : "Choose a time, and it isn’t asked for again until then."}</span>
   </label>
 );
+const isOffered = (minutes: number) => TIMES.some(({ list }) => list.some(([value]) => value === minutes));
 
 /** One form for a first passphrase, opening with it, and changing it. */
 export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; mode: "create" | "open" | "change"; onDone?: () => void; children?: React.ReactNode }) {
   const [now, setNow] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
-  const [keep, setKeep] = useState(false);
+  const [keep, setKeep] = useState<number | null>(null); // minutes, once chosen here
+  const [before, setBefore] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void lastChoice().then((minutes) => live && isOffered(minutes) && setBefore(minutes));
+    return () => void (live = false);
+  }, []);
+  const minutes = keep ?? before;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isNew = mode !== "open";
@@ -65,8 +92,8 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
     setBusy(true);
     setError(null);
     try {
-      if (mode === "create") await safe.create(next, keep);
-      else if (mode === "open") await safe.open(now, keep);
+      if (mode === "create") await safe.create(next, minutes);
+      else if (mode === "open") await safe.open(now, minutes);
       else await safe.change(now, next);
       setNow("");
       setNext("");
@@ -92,7 +119,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
           </p>
         </>
       )}
-      {mode !== "change" && <Keep on={keep} onChange={setKeep} />}
+      {mode !== "change" && <Keep minutes={minutes} onChange={setKeep} />}
       <div className="setup-row">
         {children}
         <button type="submit" className="primary" disabled={!enough || busy}>

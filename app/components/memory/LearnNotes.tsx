@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { count, finely, plural } from "@/app/lib/format";
 import { readWhole } from "@/lib/analysis/read";
-import { findModel, labelFor } from "@/lib/catalog";
+import { labelFor } from "@/lib/catalog";
 import { estimateTokens } from "@/lib/context";
 import { outline } from "@/lib/memory/graph";
 import { OUTLINE } from "@/lib/memory/learn";
-import { teacherFor, teacherModel } from "@/lib/memory/teacher";
+import { learningCost, teacherFor, teacherModel } from "@/lib/memory/teacher";
 import { batches, learnFromNotes, together, type NoteToLearn } from "@/lib/memory/teach";
 import { excludedIn, getSettings, useSettings } from "@/lib/settings";
 import { useGraph, useMemory } from "@/lib/use-memory";
@@ -17,10 +17,6 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { FolderList } from "../settings/FolderList";
 import { failure, ResultLine, type Result } from "../settings/parts";
 import { Icon } from "../ui/Icon";
-
-/** The instructions and what the model already knows go along every time. */
-const AROUND = 1_100;
-const ANSWER = 700; // tokens, on average
 
 /** Reads chosen folders once and learns from them. The price comes first. */
 export function LearnNotes({ chatModel, onDone }: { chatModel: string; onDone?: () => void }) {
@@ -45,10 +41,8 @@ export function LearnNotes({ chatModel, onDone }: { chatModel: string; onDone?: 
   const price = useMemo(() => {
     if (!ready) return null;
     const parts = batches(ready);
-    const known = findModel(model);
-    const own = estimateTokens(outline(graph, OUTLINE).text);
-    const input = parts.reduce((sum, p) => sum + estimateTokens(together(p).text) + AROUND + own, 0);
-    return { parts: parts.length, cost: known ? (input * known.inCost + parts.length * ANSWER * known.outCost) / 1e6 : null };
+    const known = estimateTokens(outline(graph, OUTLINE).text); // what the model already knows goes along every time
+    return { parts: parts.length, cost: learningCost(model, parts.reduce((sum, p) => sum + estimateTokens(together(p).text) + known, 0), parts.length) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, model]); // not again for everything it learns meanwhile
 
@@ -83,7 +77,7 @@ export function LearnNotes({ chatModel, onDone }: { chatModel: string; onDone?: 
         ready,
         teacherFor(control.signal, chatModel),
         (path) => isLeftOut(path, excludedIn(getSettings(), vaultId)),
-        (done, total) => setStep(`Learned from ${done} of ${plural(total, "part")}`),
+        { onStep: (done, total) => setStep(`Learned from ${done} of ${plural(total, "part")}`) },
       );
       const added = Object.keys(memory.graph.nodes).length - before;
       const rest = failed ? ` ${plural(failed, "part")} of ${total} didn’t work. ${problem instanceof Error ? problem.message : ""}` : "";

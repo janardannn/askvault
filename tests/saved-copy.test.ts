@@ -236,7 +236,7 @@ test("with the passphrase the copy opens in another browser and can be searched,
   device()();
   const safe = new Safe(remote, "ada");
   expect(await safe.look()).toEqual({ is: "closed" });
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   const copy = (await openCopy(remote, (safe.state as { key: CryptoKey }).key, V))!;
   expect(copy).toMatchObject({ vaultId: V, missing: 0, source: { kind: "files", name: "Fjord" } });
 
@@ -251,7 +251,7 @@ test("a wrong passphrase is said in plain words, and opens nothing", async () =>
   await new LockedItems(remote, "lock").save("key", JSON.stringify(locked));
   const safe = new Safe(remote, "ada");
   await safe.look();
-  await expect(safe.open("four words in a bow", false)).rejects.toThrow("That passphrase isn’t right.");
+  await expect(safe.open("four words in a bow", 0)).rejects.toThrow("That passphrase isn’t right.");
   expect(safe.state).toEqual({ is: "closed" });
   await keep();
   const { key: other } = await makeLock("something else here", 100_000);

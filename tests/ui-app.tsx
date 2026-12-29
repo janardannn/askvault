@@ -86,7 +86,7 @@ export const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 export function control(name: string | RegExp, within: ParentNode = document): HTMLElement | undefined {
   const is = (s: string | null | undefined) => !!s && (typeof name === "string" ? s.trim() === name : name.test(s.trim()));
   return [...within.querySelectorAll<HTMLElement>("button, a, [role=option], label, summary, input")].find(
-    (b) => !b.closest("[hidden]") && !(b as HTMLButtonElement).disabled && (is(b.getAttribute("aria-label")) || is(b.textContent)),
+    (b) => !b.closest("[hidden], [inert]") && !(b as HTMLButtonElement).disabled && (is(b.getAttribute("aria-label")) || is(b.textContent)),
   );
 }
 export async function press(name: string | RegExp, within?: ParentNode) {

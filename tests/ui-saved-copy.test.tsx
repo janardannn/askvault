@@ -79,12 +79,14 @@ async function givePassphrase(words = PASSPHRASE) {
   type(await until(() => $<HTMLTextAreaElement>(".gate textarea, [role=dialog] textarea")), words);
   await press("Open", await until(() => $("form.form")));
 }
+/** The passphrase was asked for already, on the way in. */
 async function openCopy() {
   show();
-  await press(/^Use the saved copy of Fjord notes/);
   await givePassphrase();
+  await press(/^Use the saved copy of Fjord notes/);
   await until(() => $(".app .starter"));
 }
+const goOn = () => press("Continue without memory");
 
 test("a browser without the folder is offered the saved copy, and opens it with the passphrase", async () => {
   await openCopy();
@@ -96,6 +98,15 @@ test("a browser without the folder is offered the saved copy, and opens it with 
   expect(control(/^Looks in: All 3 notes/)).toBeTruthy();
   expect($$(".composer label").map((l) => l.textContent)).toContain("Thorough");
   expect(JSON.stringify(serverInUse().requests) + JSON.stringify(serverInUse().saves)).not.toContain(PASSPHRASE);
+});
+
+test("the passphrase from the way in opens the copy as well, without being asked for again", async () => {
+  show();
+  await givePassphrase();
+  await until(() => page().includes("Welcome back"));
+  await press(/^Use the saved copy of Fjord notes/);
+  await until(() => $(".app .starter"));
+  expect($(".secret-box")).toBeNull();
 });
 
 test("asking works from the copy: what the model looks up comes out of it", async () => {
@@ -121,6 +132,7 @@ test("when the passphrase check can't be loaded there is a way back, and another
     throw new ServerProblem("database", "Your database can't be reached right now.", 503);
   };
   show();
+  await goOn(); // it is still looking there too
   await press(/^Use the saved copy/);
   await until(() => page().includes("Looking for your passphrase"));
   await press("Back"); // also while it is still looking
@@ -138,6 +150,7 @@ test("when the passphrase check can't be loaded there is a way back, and another
 
 test("a wrong passphrase is said plainly, and another try is possible", async () => {
   show();
+  await goOn();
   await press(/^Use the saved copy/);
   await givePassphrase("four words in a bow");
   expect((await until(() => $("[role=alert]"))).textContent).toBe("That passphrase isn’t right.");
@@ -203,6 +216,7 @@ test("somebody who never saved a copy isn't offered one", async () => {
   const server = serverInUse();
   for (const id of server.ids("chunk")) server.delete("chunk", id);
   show();
+  await goOn();
   await until(() => control(/^Go on without notes/));
   await new Promise((r) => setTimeout(r, 50));
   expect(control(/^Use the saved copy/)).toBeUndefined();
@@ -210,6 +224,7 @@ test("somebody who never saved a copy isn't offered one", async () => {
 
 test("without notes it says that the model can't read any, and offers nothing that needs them", async () => {
   show();
+  await goOn();
   await press(/^Go on without notes/);
   await until(() => notice());
   expect(notice()).toContain("The model can’t read your notes here.");
@@ -227,6 +242,7 @@ test("without notes it says that the model can't read any, and offers nothing th
 
 test("from there the copy can still be opened, and the line above the message box changes", async () => {
   show();
+  await goOn();
   await press(/^Go on without notes/);
   await until(() => notice().includes("can’t read your notes"));
   await press("Open notes", $(".standing")!);

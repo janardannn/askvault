@@ -91,28 +91,28 @@ test("a change can be taken back, also from the other device", async () => {
 test("a passphrase is set, forgotten by the tab, and opens again", async () => {
   const safe = new Safe(remote, "ada", ROUNDS);
   expect((await safe.look()).is).toBe("none");
-  await expect(safe.create("short", false)).rejects.toThrow("at least 10");
-  for (const easy of ["1234567890", "29.12.2026 18", "aaaaaaaaaaaa", "abababababab"]) await expect(safe.create(easy, false)).rejects.toThrow("easy to guess");
-  await safe.create("a fine passphrase", false);
+  await expect(safe.create("short", 0)).rejects.toThrow("at least 10");
+  for (const easy of ["1234567890", "29.12.2026 18", "aaaaaaaaaaaa", "abababababab"]) await expect(safe.create(easy, 0)).rejects.toThrow("easy to guess");
+  await safe.create("a fine passphrase", 0);
   expect(safe.state.is).toBe("open");
   expect(remote.text).not.toContain("fine");
   const later = new Safe(remote, "ada", ROUNDS);
   expect((await later.look()).is).toBe("closed");
-  await expect(later.open("a fine passphrasf", false)).rejects.toThrow(WrongPassphrase);
+  await expect(later.open("a fine passphrasf", 0)).rejects.toThrow(WrongPassphrase);
   expect(later.state.is).toBe("closed");
-  await later.open("a fine passphrase", false);
+  await later.open("a fine passphrase", 0);
   expect(later.state.is).toBe("open");
 });
 
 test("it is kept open for 7 days when asked to, for this account and this lock only", async () => {
   const safe = new Safe(remote, "ada", ROUNDS);
-  await safe.create("a fine passphrase", true);
+  await safe.create("a fine passphrase", 7 * 24 * 60);
   expect((await new Safe(remote, "ada", ROUNDS).look()).is).toBe("open");
   expect((await new Safe(remote, "bob", ROUNDS).look()).is).toBe("closed");
-  await keepOpen(key, "ada", "salt", 0);
+  await keepOpen(key, "ada", "salt", 7 * 24 * 60, 0);
   expect(await keptKey("ada", "salt", 6 * 86_400_000)).toBeTruthy();
   expect(await keptKey("ada", "other", 0)).toBeNull();
-  await keepOpen(key, "ada", "salt", 0);
+  await keepOpen(key, "ada", "salt", 7 * 24 * 60, 0);
   expect(await keptKey("ada", "salt", 8 * 86_400_000)).toBeNull();
   await safe.close();
   expect((await new Safe(remote, "ada", ROUNDS).look()).is).toBe("closed");
@@ -120,7 +120,7 @@ test("it is kept open for 7 days when asked to, for this account and this lock o
 
 test("a new passphrase opens everything that was there, and the old one nothing", async () => {
   const safe = new Safe(remote, "ada", ROUNDS);
-  await safe.create("a fine passphrase", true);
+  await safe.create("a fine passphrase", 7 * 24 * 60);
   const memory = await Memory.open(remote, (safe.state as { key: CryptoKey }).key);
   memory.steps([theme("sea")], from);
   await memory.save();
@@ -128,26 +128,26 @@ test("a new passphrase opens everything that was there, and the old one nothing"
   await safe.change("a fine passphrase", "a better passphrase");
   const later = new Safe(remote, "ada", ROUNDS);
   expect((await later.look()).is).toBe("closed");
-  await expect(later.open("a fine passphrase", false)).rejects.toThrow(WrongPassphrase);
-  await later.open("a better passphrase", false);
+  await expect(later.open("a fine passphrase", 0)).rejects.toThrow(WrongPassphrase);
+  await later.open("a better passphrase", 0);
   expect(titles(await Memory.open(remote, (later.state as { key: CryptoKey }).key))).toEqual(["sea"]);
 });
 
 test("two devices can't both set the first passphrase", async () => {
   const [one, two] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
   await Promise.all([one.look(), two.look()]);
-  await one.create("a fine passphrase", false);
-  await expect(two.create("another passphrase", false)).rejects.toThrow("on another device");
+  await one.create("a fine passphrase", 0);
+  await expect(two.create("another passphrase", 0)).rejects.toThrow("on another device");
   expect(two.state.is).toBe("closed");
-  await one.open("a fine passphrase", false);
+  await one.open("a fine passphrase", 0);
 });
 
 /** One device started over and has a new passphrase, while the memory is still open on another. */
 async function startedOverElsewhere({ before, after }: { before: boolean; after: boolean }) {
   const [here, there] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
-  await there.create("a fine passphrase", false);
+  await there.create("a fine passphrase", 0);
   await here.look();
-  await here.open("a fine passphrase", false);
+  await here.open("a fine passphrase", 0);
   const keyOf = (safe: Safe) => (safe.state as { key: CryptoKey }).key;
   const memory = await Memory.open(remote, keyOf(here), 1, () => here.isCurrent());
   if (before) {
@@ -155,7 +155,7 @@ async function startedOverElsewhere({ before, after }: { before: boolean; after:
     await memory.save();
   }
   await there.startOver();
-  await there.create("the next passphrase", false);
+  await there.create("the next passphrase", 0);
   if (after) {
     const next = await Memory.open(remote, keyOf(there));
     next.steps([theme("new")], from);
@@ -189,14 +189,14 @@ test("such a device finds out when it is looked at again, too", async () => {
 
 test("a new passphrase on another device changes nothing for one that is open", async () => {
   const [here, there] = [new Safe(remote, "ada", ROUNDS), new Safe(remote, "ada", ROUNDS)];
-  await here.create("a fine passphrase", false);
+  await here.create("a fine passphrase", 0);
   await there.look();
   await there.change("a fine passphrase", "the next passphrase");
   const memory = await Memory.open(remote, (here.state as { key: CryptoKey }).key, 1, () => here.isCurrent());
   memory.steps([theme("sea")], from);
   await memory.save();
   expect(here.state.is).toBe("open");
-  await there.open("the next passphrase", false);
+  await there.open("the next passphrase", 0);
   expect(titles(await Memory.open(remote, (there.state as { key: CryptoKey }).key))).toEqual(["sea"]);
 });
 
@@ -215,7 +215,7 @@ test("a memory that is damaged elsewhere is left as it is, and that is said", as
 
 test("starting over deletes chunks, memory and lock, and a new passphrase works", async () => {
   const safe = new Safe(remote, "ada", ROUNDS);
-  await safe.create("a fine passphrase", false);
+  await safe.create("a fine passphrase", 0);
   const open = () => (safe.state as { key: CryptoKey }).key;
   const store = new LockedItems(remote, "chunk");
   const notes = { store, key: open(), vaultId: "v1", label: "Fjord", notes: [{ path: "a.md", modified: 1, size: 2 }], read: async () => "Marlin" };
@@ -227,7 +227,7 @@ test("starting over deletes chunks, memory and lock, and a new passphrase works"
   await safe.startOver();
   expect(safe.state.is).toBe("none");
   expect([...remote.items_.values()].every((i) => i.gone)).toBe(true);
-  await safe.create("the next passphrase", false);
+  await safe.create("the next passphrase", 0);
   expect(titles(await Memory.open(remote, open()))).toEqual([]);
   await keepChunks({ ...notes, key: open(), store: new LockedItems(remote, "chunk") });
   const found = await openChunks({ store, key: open(), vaultId: "v1", leftOut: () => false });
@@ -329,7 +329,7 @@ test("notes are read in batches, and one that fails doesn't stop the rest", asyn
   const result = await learnFromNotes(memory, [note("a.md", "x".repeat(BATCH)), note("b.md", "y".repeat(BATCH))], {
     ...teacher(""),
     ask: async (r) => (n++ ? teacher(adds("From b")).ask(r) : teacher(new Error("busy")).ask(r)),
-  }, () => false, (done) => steps.push(done));
+  }, () => false, { onStep: (done) => steps.push(done) });
   expect(result).toMatchObject({ failed: 1, total: 2, leftOut: 0 });
   expect(steps).toEqual([1, 2]);
   expect(titles(memory)).toEqual(["From b"]);

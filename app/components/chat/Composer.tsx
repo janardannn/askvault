@@ -10,7 +10,7 @@ import type { AnswerFormat, Attached, Linked, Outgoing } from "@/lib/attach/type
 import { findModel, labelFor } from "@/lib/catalog";
 import type { MemorySize } from "@/lib/memory/recall";
 import { sendCost } from "@/lib/send-cost";
-import { useSettings } from "@/lib/settings";
+import { startWith, useSettings } from "@/lib/settings";
 import type { Filters } from "@/lib/engine/protocol";
 import { blanksIn, fillBlanks, type Prompt } from "@/lib/prompts";
 import { useActions, type Mode } from "@/lib/use-actions";
@@ -31,6 +31,7 @@ import { FilterChips } from "./FilterBar";
 import { FormatPicker } from "./FormatPicker";
 import { LinkMenu, useLinkMenu } from "./LinkMenu";
 import { LinkRow } from "./LinkRow";
+import { useMemory } from "@/lib/use-memory";
 import { useNoteIndex } from "./NoteLinks";
 import { ScopeButton } from "./ScopeButton";
 import { SendSize } from "./SendPreview";
@@ -56,7 +57,7 @@ export interface Draft {
 
 const NONE: Linked[] = [];
 const TAB_IN_BLANKS = "Tab goes to the next blank. Escape, then Tab, leaves the box.";
-const webNote = (searches: number) => `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${searches} times for one answer.`;
+export const webNote = (searches: number) => `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${searches} times for one answer.`;
 const messageOf = (err: unknown, otherwise: string) => (err instanceof Error && err.message ? err.message : otherwise);
 
 export function Composer({
@@ -108,7 +109,7 @@ export function Composer({
   note?: string | null;
   /** What was in the box when this chat was closed, and what is in it now. */
   unsent?: Unsent;
-  /** Whether the last question in this chat could use the web, if there was one. */
+  /** Whether the last question in this chat could use the web, or what a new chat starts with. */
   web?: boolean;
   /** Gets the switch as it is, for questions that don't come from the box. */
   onWeb?: (on: boolean) => void;
@@ -129,6 +130,8 @@ export function Composer({
   const { engine } = useWorkspace();
   const { facets } = useVault();
   const { openMemory, openSettings } = useActions();
+  const { unlock } = useMemory();
+  const { starts } = useSettings();
   const { textOf } = usePrompts();
   const idx = useNoteIndex();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -137,7 +140,7 @@ export function Composer({
   const without = useInstead() === "no notes";
 
   const { question, links, change, clear, back } = useQuestion({
-    draft, idx, facets, filters, mode, active, unsent, web: webBefore, onUnsent,
+    draft, idx, facets, filters, mode, active, unsent, web: webBefore, isNew: !asked, format: starts.format, onUnsent,
     onDraft: (d) => {
       cancel();
       setRefused([]);
@@ -511,9 +514,14 @@ export function Composer({
           {unused && <span className="composer-note">Thorough reads notes only, so the pictures, files, chats and reports you linked aren’t used.</span>}
         </div>
       )}
-      {web && (
+      {web && !starts.web && (
         <div className="composer-scope">
-          <span className="composer-note">{webNote(searches)}</span>
+          <span className="composer-note">
+            {webNote(searches)}{" "}
+            <button type="button" className="text-btn" onClick={() => startWith({ web: true })}>
+              Start every chat with it
+            </button>
+          </span>
         </div>
       )}
       {!thorough && links.length > 0 && (
@@ -559,7 +567,7 @@ export function Composer({
           </button>
         )}
         {remembers === "locked" && !thorough && (
-          <button type="button" className="tool-btn" title="Your memory is locked. Give your passphrase to use it in your chats" onClick={() => openMemory()}>
+          <button type="button" className="tool-btn" title="Your memory is locked. Give your passphrase to use it in your chats" onClick={() => (unlock ? unlock() : openMemory())}>
             <Icon name="lock" size={15} />
             <span>
               Memory<span className="visually-hidden"> is locked</span>

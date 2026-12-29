@@ -6,6 +6,7 @@ import type { IconName } from "../ui/Icon";
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName; about: string }[] = [
   { id: "account", label: "Account", icon: "user", about: "Who is signed in, signing out, and deleting the account" },
   { id: "key", label: "Key", icon: "key", about: "The OpenRouter key that pays for the models" },
+  { id: "starts", label: "New chats", icon: "plus", about: "What every new chat starts with: web search, memory, layout, model and effort" },
   { id: "models", label: "Models", icon: "sliders", about: "Which model answers, how long it thinks, and data training" },
   { id: "vault", label: "Notes", icon: "folder", about: "Folder, folders to leave out, index" },
   { id: "search", label: "Search", icon: "search", about: "By meaning, and best matches first" },

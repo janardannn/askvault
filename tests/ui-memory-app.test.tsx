@@ -26,7 +26,7 @@ async function prepare(since = 0) {
   remote = new FakeRemote();
   const { saved, key } = await makeLock("a fine passphrase", 100_000);
   await new LockedItems(remote, "lock").save("key", JSON.stringify(saved));
-  await keepOpen(key, "ada", saved.salt);
+  await keepOpen(key, "ada", saved.salt, 60);
   const memory = await Memory.open(remote, key, since);
   memory.steps([
     { do: "add", id: "sea", kind: "theme", title: "Sailing" },

@@ -41,7 +41,7 @@ async function prepare({ learn = true, open = true } = {}) {
   remote = new FakeRemote();
   const { saved, key } = await makeLock("a fine passphrase", 100_000);
   await new LockedItems(remote, "lock").save("key", JSON.stringify(saved));
-  await keepOpen(key, "ada", saved.salt);
+  await keepOpen(key, "ada", saved.salt, 60);
   const memory = await Memory.open(remote, key, 0);
   memory.steps([{ do: "add", id: "sea", kind: "theme", title: "Sailing" }], { kind: "self", id: "", title: "", at: 1 });
   await memory.save();
@@ -408,7 +408,7 @@ test("“What will be sent” names the memory and counts it, unless none of it 
 });
 
 test("wherever a passphrase can be set, it says that a small model reads the chats, and where to switch that off", async () => {
-  const LEARNS = "Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key.";
+  const LEARNS = "With every answer, a small model reads your question, the answer and the notes that were opened for it, to learn from them, with your key.";
   await openApp({ remote: new FakeRemote(), vaultId: "v1", notes: NOTES });
   await press("Settings");
   await press("Passphrase", await until(() => $(".settings-nav")));

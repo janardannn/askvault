@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { numbersIn } from "@/app/lib/sources";
 import { costOf } from "@/app/lib/cost";
 import { plural } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
 import { useActions } from "@/lib/use-actions";
 import { Markdown } from "../chat/Markdown";
-import { LocateContext } from "../chat/NoteLinks";
+import { LocateContext, useNoteIndex } from "../chat/NoteLinks";
 import { Icon } from "../ui/Icon";
 import { Tabs } from "../ui/Tabs";
 import { Findings, NoteResults } from "./ReportParts";
@@ -19,6 +20,8 @@ export function WideReport({ report, calm }: { report: Report; /** It was open a
   const { readWide } = useActions();
   const [tab, setTab] = useState<Tab>("report");
   const locate = useLocate(report);
+  const idx = useNoteIndex();
+  const numbers = useMemo(() => numbersIn(report.markdown, idx), [report.markdown, idx]);
   const quotes = report.notes.reduce((n, x) => n + x.findings.length, 0);
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -59,7 +62,7 @@ export function WideReport({ report, calm }: { report: Report; /** It was open a
         />
         <div id="report-body" role="tabpanel" aria-label={tab}>
           <LocateContext.Provider value={locate}>
-            {tab === "report" && <Markdown className="report-text">{report.markdown}</Markdown>}
+            {tab === "report" && <Markdown className="report-text" numbers={numbers}>{report.markdown}</Markdown>}
             {tab === "quotes" && <Findings report={report} />}
             {tab === "notes" && <NoteResults report={report} />}
           </LocateContext.Provider>

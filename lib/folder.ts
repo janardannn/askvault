@@ -10,8 +10,8 @@ import { isLeftOut, isMarkdown } from "./vault-browser";
 
 export type FolderSource =
   | { kind: "handle"; handle: FileSystemDirectoryHandle }
-  /** Paths are below the folder. The files are as they were when it was chosen. */
-  | { kind: "files"; name: string; files: { path: string; file: File }[] };
+  /** Paths are below the folder. What was added, renamed or deleted since it was chosen isn't in the list. */
+  | { kind: "files"; name: string; files: { path: string; file: File }[]; /** When it was chosen. */ at?: number };
 
 export const canKeepFolder = (): boolean => "showDirectoryPicker" in globalThis;
 
@@ -27,6 +27,7 @@ export function fromInput(files: FileList): FolderSource {
   return {
     kind: "files",
     name: all[0]?.webkitRelativePath.split("/")[0] ?? "",
+    at: Date.now(),
     files: all.map((file) => ({ path: below(file), file })).filter(({ path }) => isUseful(path)),
   };
 }
@@ -43,7 +44,7 @@ export async function fromDrop(items: DataTransferItemList): Promise<FolderSourc
   for (const { entry, handle } of taken) {
     const kept = await handle;
     if (kept?.kind === "directory") return { kind: "handle", handle: kept as FileSystemDirectoryHandle };
-    if (entry?.isDirectory) return { kind: "files", name: entry.name, files: await filesIn(entry as FileSystemDirectoryEntry) };
+    if (entry?.isDirectory) return { kind: "files", name: entry.name, at: Date.now(), files: await filesIn(entry as FileSystemDirectoryEntry) };
   }
   return null;
 }
@@ -88,7 +89,11 @@ async function entriesOf(dir: FileSystemDirectoryEntry): Promise<FileSystemEntry
 
 const chosen = new WeakSet<object>();
 
-/** Whether this folder is only a list from the moment it was chosen. Files that changed since then can't be read. */
+/**
+ * Whether this folder is only a list from the moment it was chosen. A file that
+ * changed since then has its new text in Firefox, with the old date and size.
+ * Other browsers don't give it any more.
+ */
 export const isChosen = (root: FileSystemDirectoryHandle): boolean => chosen.has(root);
 
 /** Reads like the handle Chrome gives. Everything that would write is refused. */

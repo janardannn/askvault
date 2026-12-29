@@ -13,10 +13,11 @@ export function useWorkspace(): Workspace {
   return ws;
 }
 
-/** What is open when it isn't a folder on this computer. */
+/** What is open when it isn't a folder that this browser can look into again. */
 export function useInstead(): Instead {
-  const { copy, engine } = useWorkspace();
-  return hasNotes(engine) ? (copy ? { copy: copy.at } : null) : "no notes";
+  const { copy, engine, folder } = useWorkspace();
+  if (!hasNotes(engine)) return "no notes";
+  return copy ? { copy: copy.at } : folder?.kind === "files" && folder.at ? { chosen: folder.at } : null;
 }
 
 /** Runs are saved note by note, so pausing here loses nothing. */

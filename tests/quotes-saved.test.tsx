@@ -121,7 +121,7 @@ test("on the page: a quote from the memory passes, and a made-up one doesn't", a
   const remote = new FakeRemote();
   const { saved, key } = await makeLock("a fine passphrase", 100_000);
   await new LockedItems(remote, "lock").save("key", JSON.stringify(saved));
-  await keepOpen(key, "ada", saved.salt);
+  await keepOpen(key, "ada", saved.salt, 60);
   const memory = await Memory.open(remote, key, 0);
   memory.steps([{ do: "add", id: "sea", kind: "theme", title: "Sailing" }, { do: "add", id: "june", kind: "point", parent: "sea", title: "Plans for June", text: "I want to sail to Norway with Kim in June." }], self);
   await memory.save();

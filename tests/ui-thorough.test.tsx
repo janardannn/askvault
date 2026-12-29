@@ -353,8 +353,8 @@ test("a finished report says what it covers, its sources are in the panel, and c
   expect(coverage.textContent).toContain("Offline sync.md: The file couldn't be opened.");
   expect(coverage.textContent).toContain("2 quotes from the model were left out");
 
-  const link = await until(() => $(".report-text .note-link"));
-  const line = /, line (\d+)$/.exec(link.title)![1];
+  const link = await until(() => $(".report-text .note-mark"));
+  const line = /, line (\d+)$/.exec(link.getAttribute("aria-label")!)![1];
   link.click();
   await until(() => $(".preview-where")?.textContent === `Line ${line}`);
   await press(/^\d+ sources?$/, card());

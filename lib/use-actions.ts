@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 import type { AnswerFormat, Link, Linked } from "./attach/types";
 import type { Filters } from "./engine/protocol";
 
-export type SettingsSection = "account" | "key" | "models" | "vault" | "search" | "storage" | "assistant" | "memory" | "passphrase" | "prompts" | "advanced" | "usage";
+export type SettingsSection = "account" | "key" | "starts" | "models" | "vault" | "search" | "storage" | "assistant" | "memory" | "passphrase" | "prompts" | "advanced" | "usage";
 export type Mode = "ask" | "thorough";
 
 /** A note, and the place in it to show. */

@@ -4,7 +4,9 @@ import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { ago, count, finely, plural } from "@/app/lib/format";
 import { newNodeId, pathOf, whyStays, type Learned } from "@/lib/memory/graph";
 import { matching } from "@/lib/memory/recall";
+import { learnsFromOpened, whatItReads } from "@/lib/memory/teacher";
 import { useSettings } from "@/lib/settings";
+import { useActions } from "@/lib/use-actions";
 import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
 import { Empty, Loading, Segmented } from "../ui/controls";
@@ -18,6 +20,7 @@ type As = "graph" | "list" | "learned";
 /** The whole memory over the window: as a graph, as a list, and what was learned last. */
 export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen: string | null; onChoose: (id: string | null) => void; onClose: () => void; /** Null without a folder. */ onLearnNotes: (() => void) | null }) {
   const { memory, problem, learning } = useMemory();
+  const { openSettings } = useActions();
   const graph = useGraph();
   const [as, setAs] = useState<As>("graph");
   const [query, setQuery] = useState("");
@@ -73,6 +76,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </button>
             </p>
           )}
+          <Trouble />
           {as === "learned" && (size > 0 || hasLearned) ? (
             <LearnedList onChoose={(id) => (setAs("graph"), onChoose(id))} />
           ) : size === 0 ? (
@@ -82,9 +86,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </span>
               <h3>{hasLearned ? "Nothing left" : "Nothing yet"}</h3>
               {hasLearned && <p>What was deleted can be undone under Learned.</p>}
-              <p>
-                askvault learns from your chats: what matters to you, what you decided, how you like your answers. Say “remember that …” in any chat, add something yourself, or let it read the notes you choose.
-              </p>
+              <HowItLearns />
               <div className="node-actions">
                 <button type="button" className="primary-sm" onClick={() => setAdding(true)}>
                   <Icon name="plus" size={14} />
@@ -96,6 +98,10 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
                     Learn from notes
                   </button>
                 )}
+                <button type="button" className="ghost-sm" onClick={() => openSettings("memory")}>
+                  <Icon name="sliders" size={14} />
+                  Settings
+                </button>
               </div>
               {adding && <AddTheme onDone={() => setAdding(false)} />}
             </div>
@@ -142,11 +148,49 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
   );
 }
 
+/** Why learning failed the last time, until it works again. */
+export function Trouble() {
+  const { trouble } = useMemory();
+  const { openSettings } = useActions();
+  return trouble ? (
+    <p className="set-warning" role="status">
+      It couldn’t learn the last time. {trouble}{" "}
+      <button type="button" className="text-btn" onClick={() => openSettings("memory")}>
+        Settings
+      </button>
+    </p>
+  ) : null;
+}
+
+/** For a memory with nothing in it: where it learns from, and whether it has looked. */
+export function HowItLearns() {
+  const { learning } = useMemory();
+  const { seen, learned } = useGraph();
+  const settings = useSettings();
+  const chats = Object.keys(seen).length;
+  return (
+    <>
+      <p>
+        {!settings.memory.learn
+          ? "Learning is switched off, so only what you add or ask for is remembered."
+          : `askvault learns from your chats${learnsFromOpened(settings) ? " and the notes they open" : ""} while you use it: what matters to you, what you decided, how you like your answers.`}{" "}
+        Say “remember that …” in any chat, add something yourself, or let it read whole folders.
+      </p>
+      {settings.memory.learn && chats > 0 && !learned.length && (
+        <p role="status">
+          {learning ? "It is learning right now." : `It has been through ${plural(chats, "chat")} so far and found nothing about you to keep. Questions about your own notes, plans and decisions teach it the most.`}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Before the passphrase was given, or when there is none yet. */
 export function Closed({ problem }: { problem: string | null }) {
   const { safe, tryAgain } = useMemory();
   const state = useSafeState();
-  const { learn } = useSettings().memory;
+  const settings = useSettings();
+  const { learn } = settings.memory;
   if (problem)
     return (
       <Empty title="Your memory can’t be opened">
@@ -169,7 +213,7 @@ export function Closed({ problem }: { problem: string | null }) {
         {state.is === "none"
           ? "askvault can remember what matters to you across chats, as a graph of themes and what belongs to them. It is locked in this browser before it is saved, so it needs a passphrase of your own."
           : "Enter your passphrase to use it. Chats work without it, but the assistant doesn’t know what it remembered."}
-        {state.is === "none" && learn && " Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key. You can switch that off under Settings, Memory."}
+        {state.is === "none" && learn && ` ${whatItReads(settings)} You can switch that off under Settings, Memory.`}
       </p>
       <PassphraseForm key={state.is} safe={safe} mode={state.is === "none" ? "create" : "open"} />
     </div>

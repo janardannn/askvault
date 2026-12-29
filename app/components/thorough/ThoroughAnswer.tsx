@@ -5,7 +5,7 @@ import type { UIMessage } from "ai";
 import { downloadText, safeName } from "@/app/lib/download";
 import { costOf } from "@/app/lib/cost";
 import { clock, fullTime, plural } from "@/app/lib/format";
-import { sourcesOfReport } from "@/app/lib/sources";
+import { numbersIn, sourcesOfReport } from "@/app/lib/sources";
 import { withoutCoverage } from "@/lib/analysis/compose";
 import type { Report } from "@/lib/analysis/types";
 import { labelFor } from "@/lib/catalog";
@@ -110,6 +110,7 @@ function ReportAnswer({ report, selected, onSources, onGone }: { report: Report;
   const here = useIsHere(report);
   const locate = useLocate(report);
   const sources = useMemo(() => sourcesOfReport(report, idx).length, [report, idx]);
+  const numbers = useMemo(() => numbersIn(report.markdown, idx), [report.markdown, idx]);
   const done = report.state === "done";
   const asked = new Date(report.createdAt).toISOString();
   return (
@@ -124,7 +125,7 @@ function ReportAnswer({ report, selected, onSources, onGone }: { report: Report;
       {report.markdown && (
         <LocateContext.Provider value={locate}>
           {!done && <p className="side-note">This is the last finished version. It is replaced when the new one is ready.</p>}
-          <Markdown className="report-text">{done ? withoutCoverage(report) : report.markdown}</Markdown>
+          <Markdown className="report-text" numbers={numbers}>{done ? withoutCoverage(report) : report.markdown}</Markdown>
         </LocateContext.Provider>
       )}
       {here === false && <p className="side-note">This report is about another vault, {report.vaultLabel}. Open that vault to follow its links or run it again.</p>}

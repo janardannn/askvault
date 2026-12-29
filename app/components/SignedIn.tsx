@@ -23,6 +23,7 @@ import { ErrorPage } from "./ErrorPage";
 import { ConnectDatabase } from "./gate/ConnectDatabase";
 import { GateBrand, GateFrame, messageOf } from "./gate/GateFrame";
 import { LoadFailed } from "./gate/LoadFailed";
+import { LockScreen } from "./gate/LockScreen";
 import { OldData } from "./gate/OldData";
 import { OpenNotes, WhichVault } from "./gate/OpenNotes";
 import { LeaveOut, SetUp } from "./gate/SetUp";
@@ -168,7 +169,7 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
     const inner = <Notes key={place} account={account} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
     content = place ? (
       <MemoryProvider remote={remote} person={me.person!.email}>
-        {inner}
+        <LockScreen onSignOut={onSignOut}>{inner}</LockScreen>
       </MemoryProvider>
     ) : (
       inner
@@ -366,6 +367,7 @@ function Notes({ account, open, onSignOut, hasDatabase }: { account: Account; op
             const { folder } = opened.workspace;
             return folder?.kind === "handle" && ensureReadPermission(folder.handle, { prompt: true });
           }}
+          onFolder={choose}
           onOpenNotes={() => {
             setError(null);
             setOpenAt(null); // Settings opened for that once already

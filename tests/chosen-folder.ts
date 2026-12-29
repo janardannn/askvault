@@ -4,18 +4,19 @@
 
 export const fail = (name: string) => Object.assign(new Error(name), { name });
 
-/** A file whose reads can be made to fail, as they do once it has changed on disk. */
+/** A file whose reads can be made to fail once it has changed on disk, or to give the new text under the old date, as Firefox does. */
 export function diskFile(path: string, text: string, lastModified = 1_700_000_000_000) {
   const file = new File([text], path.split("/").at(-1)!, { lastModified });
-  const state = { gone: null as string | null, reads: 0 };
+  const state = { gone: null as string | null, reads: 0, now: null as string | null };
   const guard = (read: () => Promise<any>) => async () => {
     if (state.gone) throw fail(state.gone);
     state.reads++;
     return read();
   };
   const slice = file.slice.bind(file);
+  const whole = slice();
   Object.assign(file, {
-    text: guard(file.text.bind(file)),
+    text: guard(async () => state.now ?? new TextDecoder().decode(await new Response(whole).arrayBuffer())),
     arrayBuffer: guard(file.arrayBuffer.bind(file)),
     slice: (...at: number[]) => Object.assign(slice(...at), { arrayBuffer: guard(async () => new ArrayBuffer(0)) }),
   });

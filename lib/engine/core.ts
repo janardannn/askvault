@@ -60,6 +60,8 @@ export class EngineCore {
   private failed: string[] = [];
   /** Notes of a chosen folder that turned out to have changed when someone wanted to read them. */
   private changed = new Set<string>();
+  /** What the notes of a chosen folder said, once it was read. See `isChosen`. */
+  private texts: Map<string, string> | null = null;
   private indexTrouble: Trouble | null = null;
   private embedTrouble: Trouble | null = null;
   /** The folders that were left out when every note was last read, or null before that. */
@@ -83,6 +85,7 @@ export class EngineCore {
   async setFolder(source: FolderSource): Promise<IndexStatus> {
     this.root = asHandle(source);
     this.changed.clear();
+    this.texts = null;
     return this.sync();
   }
 
@@ -151,12 +154,14 @@ export class EngineCore {
       this.report();
     }
     const without = JSON.stringify(this.config.excluded);
+    const { root } = this;
     try {
       this.failed = await syncIndex({
         db: this.db,
-        root: this.root,
+        root,
         excluded: () => this.config.excluded,
         rebuild,
+        ...(this.texts && !rebuild && { texts: this.texts }),
         check: () => this.mustBeOpen(),
         onProgress: (done, total) => {
           if (rebuild) this.readWithout = null;
@@ -165,6 +170,7 @@ export class EngineCore {
           this.report();
         },
       });
+      if (isChosen(root) && root === this.root) this.texts ??= new Map();
       this.indexTrouble = null;
       this.readWithout = without;
       this.indexChanged();

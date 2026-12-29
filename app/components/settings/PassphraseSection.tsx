@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { whatItReads } from "@/lib/memory/teacher";
 import { useSettings } from "@/lib/settings";
 import { useMemory, useSafeState } from "@/lib/use-memory";
 import { PassphraseForm } from "../gate/Passphrase";
@@ -12,7 +13,8 @@ import { failure, ResultLine, Row, type Result } from "./parts";
 export function PassphraseSection({ children }: { children?: React.ReactNode }) {
   const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
-  const { learn } = useSettings().memory;
+  const settings = useSettings();
+  const { learn } = settings.memory;
   const [changing, setChanging] = useState(false);
   const [result, setResult] = useState<Result>(null);
   if (!safe) return null;
@@ -32,7 +34,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
       <h3>Passphrase</h3>
       <p className="set-lead">
         It locks your memory and the saved copy of your notes, here in the browser. They are only saved locked, so nobody can read or recover them there without your passphrase. What a question needs of them goes along with it to the model.
-        {learn && " Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key. You can switch that off under Memory."}
+        {learn && ` ${whatItReads(settings)} You can switch that off under Memory.`}
       </p>
       {problem && (
         <p className="set-warning" role="alert">
@@ -50,7 +52,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
         <PassphraseForm key="open" safe={safe} mode="open" />
       ) : (
         <>
-          <Row title="Open in this browser" hint="Until you close or reload this tab, or for 7 days if you chose that.">
+          <Row title="Open in this browser" hint="For as long as you chose when you entered it. To choose another time, lock it and enter it again.">
             <button type="button" className="ghost-sm" onClick={() => void safe.close()}>
               <Icon name="lock" size={14} />
               Lock now

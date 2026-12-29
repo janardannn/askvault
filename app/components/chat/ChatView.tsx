@@ -14,6 +14,7 @@ import { filtersOf, lastQuestion, limitsOf, type MetaEvt, type StoredChat } from
 import { findModel } from "@/lib/catalog";
 import { cachedContextLength, getContextLength } from "@/lib/context";
 import { lookedFor, mostOf, sizeOf } from "@/lib/memory/recall";
+import { useChatAlong } from "@/lib/memory/use-along";
 import { sendCost } from "@/lib/send-cost";
 import type { EffortChoice } from "@/lib/effort";
 import type { Filters, MessageMeta } from "@/lib/engine/protocol";
@@ -119,10 +120,11 @@ export function ChatView(props: ChatViewProps) {
   const idx = useNoteIndex();
   const session = useChatSession({ ...props, workspace, vaultLabel: vault.label });
   const { messages, events, model, busy } = session;
+  useChatAlong({ remembers: props.remembers, messages, busy, model, idx });
   const { space, reuse } = useSettings().chat;
   const { memory } = useMemory();
   const isLocked = useSafeState().is === "closed";
-  const { use: uses } = useSettings().memory;
+  const { memory: { use: uses }, starts } = useSettings();
   const room = roomFor(cachedContextLength(model), space);
   const withReportsIn = (room: number) => reports && withReports(messages, (id) => reports.find((r) => r.id === id), { vaultId: workspace.vaultId, room });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,7 +228,7 @@ export function ChatView(props: ChatViewProps) {
   const { change, isStarted } = session;
   const webOn = useRef(false); // the switch in the box, also for questions that are asked with a button
   const keepWeb = useCallback((on: boolean) => void (webOn.current = on), []);
-  const webNow = () => (webOn.current ? { web: true } : {});
+  const webNow = () => ({ ...(webOn.current && { web: true }), ...(getSettings().starts.format && { format: getSettings().starts.format }) });
   const tools = useMemo(
     () => ({
       model,
@@ -341,7 +343,7 @@ export function ChatView(props: ChatViewProps) {
           chatId={id}
           note={props.note}
           unsent={drafts.get(id)}
-          web={empty ? undefined : (lastQuestion(messages)?.metadata as Partial<QuestionMeta> | undefined)?.web === true}
+          web={empty ? starts.web : (lastQuestion(messages)?.metadata as Partial<QuestionMeta> | undefined)?.web === true}
           onWeb={keepWeb}
           remembers={!uses ? null : memory ? props.remembers : isLocked ? "locked" : null}
           onRemembers={props.onRemembers}

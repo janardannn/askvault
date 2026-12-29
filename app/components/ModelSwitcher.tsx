@@ -22,6 +22,13 @@ export interface ChatChoice {
   onShare: () => void;
 }
 
+/** One more choice, above the models: to leave it to askvault. */
+export interface AutoChoice {
+  id: string;
+  label: string;
+  note: string;
+}
+
 const nameOf = (value: string) => (value === AUTO_FREE ? "the best free model" : labelFor(value));
 
 const TIERS: { tier: Tier; title: string; rule: string }[] = [
@@ -34,11 +41,16 @@ export function ModelSwitcher({
   value,
   onChange,
   chat,
+  auto: leave,
+  label = chat ? "Choose a model for this chat" : "Choose a model",
   block = false,
 }: {
   value: string;
   onChange: (model: string) => void;
   chat?: ChatChoice;
+  auto?: AutoChoice;
+  /** What the menu is for. */
+  label?: string;
   block?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -59,7 +71,8 @@ export function ModelSwitcher({
   const found = q
     ? models.filter((m) => `${m.label} ${m.id} ${m.provider}`.toLowerCase().includes(q)).slice(0, 40)
     : [];
-  const actual = resolveModel(value);
+  const left = value === leave?.id;
+  const actual = left ? leave!.label : resolveModel(value);
   const auto = value === AUTO_FREE;
 
   const item = (m: CatalogModel) => (
@@ -92,15 +105,23 @@ export function ModelSwitcher({
         aria-haspopup="dialog"
       >
         <span className="switcher-label">
-          {auto && best.current ? `Best free · ${labelFor(best.current)}` : labelFor(value)}
+          {left ? leave!.label : auto && best.current ? `Best free · ${labelFor(best.current)}` : labelFor(value)}
         </span>
         {chat?.own && <span className="switcher-own">this chat</span>}
         <Icon name="down" size={13} />
       </button>
 
       {open && (
-        <div className="switcher-menu" ref={menu} role="dialog" aria-label={chat ? "Choose a model for this chat" : "Choose a model"} tabIndex={-1}>
+        <div className="switcher-menu" ref={menu} role="dialog" aria-label={label} tabIndex={-1}>
           {chat && <ThisChat {...chat} value={value} onDone={() => setOpen(false)} />}
+          {leave && (
+            <button type="button" className={`switcher-item ${left ? "sel" : ""}`} aria-current={left || undefined} onClick={() => choose(leave.id)}>
+              <span className="si-text">
+                <span className="si-main">{leave.label}</span>
+                <span className="si-note">{leave.note}</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={`switcher-item switcher-auto ${auto ? "sel" : ""}`}

@@ -172,3 +172,10 @@
 
 .dialog.open-notes { width: min(480px, calc(100vw - 24px)); max-height: min(760px, calc(100dvh - 24px)); padding: 26px 24px; overflow-y: auto; }
 .open-notes .form .primary { width: 100%; }
+
+/* ---- asking for the passphrase before the app ---- */
+.lock-screen { position: fixed; inset: 0; z-index: 90; overflow: auto; background: var(--bg-0); }
+.behind-lock { display: contents; }
+.lock-head { margin-bottom: 22px; }
+.lock-head h1 { margin: 16px 0 6px; font-size: 24px; font-weight: 620; letter-spacing: -0.03em; }
+.lock-foot { display: flex; justify-content: space-between; gap: 16px; margin: 18px 0 14px; }

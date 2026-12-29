@@ -44,11 +44,11 @@ export function createAnalysis(
   const proceeding = new Set<string>(); // taken out again when the user pauses or deletes the report
   const calledOff = new Set<string>(); // paused since its next step was last looked at
   const awaited = new Set<string>(); // worked on in another tab or browser
-  const listeners = new Set<(report: Report) => void>();
+  const listeners = new Set<Parameters<Analysis["subscribe"]>[0]>();
   // what each plan listed, to tell which notes the user took out before starting
   const listed = new Map<string, string[]>();
 
-  const emit = (report: Report) => listeners.forEach((l) => l(report));
+  const emit = (report: Report) => listeners.forEach((l) => l(report, live.has(report.id)));
   const planKey = ({ question, scope }: Pick<RunPlan, "question" | "scope">) => JSON.stringify([question, scope]);
 
   // ---- running ----

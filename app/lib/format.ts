@@ -64,3 +64,10 @@ export function dayString(days = 0): string {
 
 export const fileName = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/i, "");
 export const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
+
+/** The time of day, with the day in front when that isn't today. */
+export function timeOrDay(ms: number, now = Date.now()): string {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
+}

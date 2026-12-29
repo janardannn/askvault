@@ -44,7 +44,7 @@ const SHOWN = 3;
 
 function SourceCard({ source }: { source: Source }) {
   const { openNote } = useActions();
-  const { path, sections, read, linked = [] } = source;
+  const { path, sections, read, number, linked = [] } = source;
   const first = sections[0];
   const [piece] = linked;
   if (piece && piece.kind !== "note")
@@ -66,7 +66,7 @@ function SourceCard({ source }: { source: Source }) {
         title={path}
         onClick={() => openNote(piece ? targetOf(piece) : { path, startLine: first?.startLine, endLine: first?.endLine, heading: first?.heading })}
       >
-        <Icon name="note" size={15} />
+        {number ? <span className="note-mark">{number}</span> : <Icon name="note" size={15} />}
         <span className="lib-text">
           <span className="lib-title">{[fileName(path), ...headings].join(", ")}</span>
           {folderOf(path) && <span className="lib-meta">{folderOf(path)}</span>}

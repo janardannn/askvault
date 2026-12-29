@@ -82,7 +82,7 @@ test("without a passphrase one is set, twice the same and long enough", async ()
 
 test("a wrong passphrase is said, and the right one opens", async () => {
   const safe = new Safe(remote, "ada", 100_000);
-  await safe.create("four words in row", false);
+  await safe.create("four words in row", 0);
   await safe.close();
   await show({ safe });
   expect(document.body.textContent).toContain("Your memory is locked");

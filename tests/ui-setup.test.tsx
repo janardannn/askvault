@@ -203,7 +203,7 @@ test("without notes it can be opened too, and choices are saved as they are made
 test("before a passphrase is set, it says that a small model reads the chats, with a switch for it", async () => {
   await setUp({ me: ready, folder });
   await until(() => openStep()!.includes("Your passphrase"));
-  expect(page()).toContain("Once a chat is quiet, a small model reads your questions and the answers to learn from them, with your key.");
+  expect(page()).toContain("With every answer, a small model reads your question, the answer and the notes that were opened for it, to learn from them, with your key.");
   expect(getSettings().memory.learn).toBe(true);
   await act(() => press("Learn from my chats"));
   expect(getSettings().memory.learn).toBe(false);

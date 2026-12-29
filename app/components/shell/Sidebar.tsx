@@ -15,7 +15,7 @@ import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Found } from "../chat/ToolSteps";
 import { MemoryTree } from "../memory/MemoryTree";
-import { Closed } from "../memory/MemoryView";
+import { Closed, HowItLearns, Trouble } from "../memory/MemoryView";
 import { readCount, ReportState } from "../thorough/ReportState";
 import { ConfirmButton, Empty, Loading } from "../ui/controls";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -111,10 +111,14 @@ function Remembered({ entry }: { entry: string | null }) {
         <Icon name="memory" size={15} />
         Show as a graph
       </button>
+      <Trouble />
       {Object.keys(graph.nodes).length ? (
         <MemoryTree graph={graph} chosen={entry} onChoose={openMemory} />
       ) : (
-        <Empty title="Nothing remembered yet">askvault learns from your chats once they are quiet. You can also write “remember that …” in any chat.</Empty>
+        <div className="empty">
+          <strong>Nothing remembered yet</strong>
+          <HowItLearns />
+        </div>
       )}
     </>
   );

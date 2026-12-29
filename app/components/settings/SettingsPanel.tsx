@@ -15,6 +15,7 @@ import { DatabaseSection } from "./DatabaseSection";
 import { KeySection } from "./KeySection";
 import { MemorySection } from "./MemorySection";
 import { ModelsSection } from "./ModelsSection";
+import { NewChatsSection } from "./NewChatsSection";
 import { PassphraseSection } from "./PassphraseSection";
 import { PromptsSection } from "./PromptsSection";
 import { SearchSection } from "./SearchSection";
@@ -71,6 +72,7 @@ export function SettingsPanel(props: SettingsProps) {
       <div className="settings-body" key={section}>
         {section === "account" && <AccountSection />}
         {section === "key" && <KeySection onKey={props.onKey} />}
+        {section === "starts" && <NewChatsSection {...props} />}
         {section === "models" && <ModelsSection {...props} />}
         {section === "vault" && <VaultSection />}
         {section === "search" && <SearchSection {...props} />}

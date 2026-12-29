@@ -8,13 +8,16 @@ import { buildExtraInstructions, useAgentConfig } from "@/lib/agent-config";
 import { resolveModel } from "@/lib/catalog";
 import { getChat, newChatId, setChatEffort, setChatMemory, setChatModel, type StoredChat } from "@/lib/chats";
 import type { EffortChoice } from "@/lib/effort";
+import type { FolderSource } from "@/lib/folder";
 import { chatFor, onlyIn, reportsIn } from "@/lib/thorough";
+import { isLeftOut } from "@/lib/vault-browser";
 import { embedBatch } from "@/lib/engine/embed";
 import { hasNotes } from "@/lib/engine/none";
 import { Meaning } from "@/lib/memory/meaning";
-import { teacherFor } from "@/lib/memory/teacher";
+import { learnsFromOpened, teacherFor } from "@/lib/memory/teacher";
+import { useAlong, useReportsAlong } from "@/lib/memory/use-along";
 import { useLearning } from "@/lib/memory/use-learning";
-import { engineConfig, getSettings, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
+import { engineConfig, excludedIn, getSettings, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { ActionsContext, type Actions, type Mode, type NoteTarget, type SettingsSection } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useCatalog } from "@/lib/use-catalog";
@@ -44,6 +47,7 @@ import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
 import { LeftOutNotice } from "./LeftOutNotice";
 import { LiveRegion } from "./LiveRegion";
+import { FolderLine } from "./FolderLine";
 import { NotesNotice } from "./NotesNotice";
 import { NotSentNotice } from "./NotSentNotice";
 import { ReportNotice } from "./ReportNotice";
@@ -78,6 +82,8 @@ export interface ShellProps {
   onAllow: () => Promise<boolean>;
   /** Asks which notes to open. */
   onOpenNotes: () => void;
+  /** Takes a folder that was chosen once more. */
+  onFolder?: (source: FolderSource) => Promise<void>;
   /** Settings to show right away. */
   openAt?: SettingsSection | null;
   /** From the notes that were open before, and for the ones that come after these. */
@@ -158,21 +164,33 @@ export function Shell(props: ShellProps) {
   // ---- the memory
   const held = useMemory();
   const { memory } = held;
-  const { memory: { learn }, helps } = useSettings();
+  const chosenSettings = useSettings();
+  const { memory: { learn, model: teacherChoice }, helps } = chosenSettings;
+  // an answer isn't there before its report is
+  const unanswered = useMemo(() => {
+    const running = new Set(reports?.flatMap((r) => (r.state === "running" ? [r.id] : [])));
+    const reading = running.size ? (chats ?? []).flatMap((c) => (reportsIn(c.messages).some((id) => running.has(id)) ? [c.id] : [])) : [];
+    return reading.length ? new Set([...busy, ...reading]) : busy;
+  }, [busy, chats, reports]);
   const [mine, setMine] = useState<ReadonlySet<string>>(new Set()); // answered in this tab
   useEffect(() => {
     if (busy.size) setMine((all) => ([...busy].every((id) => all.has(id)) ? all : new Set([...all, ...busy])));
   }, [busy]);
-  const learning = useLearning({ memory, on: learn, chats, mine, active, busy, teacher: teacherFor });
+  const isMine = useCallback((id: string) => setMine((all) => (all.has(id) ? all : new Set([...all, id]))), []);
+  const fromChats = useLearning({ memory, on: learn, chats, mine, active, busy: unanswered, teacher: teacherFor, choice: teacherChoice });
+  const { along, ...fromNotes } = useAlong({ memory, on: learnsFromOpened(chosenSettings), isLeftOut: (path) => isLeftOut(path, excludedIn(getSettings(), workspace.vaultId)) });
+  useReportsAlong(along, workspace.analysis, chats, reports, isMine);
+  const learning = fromChats.learning || fromNotes.learning;
+  const trouble = fromChats.trouble ?? (fromNotes.trouble && fromNotes.trouble.choice === teacherChoice ? fromNotes.trouble.text : null);
   useNaming({ on: helps.name, chats, mine, busy, onNamed: onSaved });
   const copyState = useCopy(workspace, vault);
   const meaning = useMemo(() => new Meaning(embedBatch, () => (memoryMeaningIsOn(getSettings(), workspace.vaultId) ? engineConfig(getSettings(), workspace.vaultId).embedding : null)), [workspace.vaultId]);
-  const remembering = useMemo(() => ({ ...held, learning, meaning }), [held, learning, meaning]);
+  const remembering = useMemo(() => ({ ...held, learning, trouble, along, meaning }), [held, learning, trouble, along, meaning]);
   const [entry, setEntry] = useState<string | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
 
   // ---- what is shown
-  const [chosen, setMode] = useState<Mode>(before?.draft?.mode ?? "ask");
+  const [chosen, setMode] = useState<Mode>(before?.draft?.mode ?? getSettings().starts.mode);
   const mode = hasNotes(workspace.engine) ? chosen : "ask"; // there is nothing to go through
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<NoteTarget | null>(null);
@@ -234,9 +252,9 @@ export function Shell(props: ShellProps) {
       if (left) startNew({ id: left[0], filters: left[1].filters, ...left[1].fresh! }); // with what was typed there
       else {
         if (!unused) startNew();
-        setDraft({ key: Date.now(), text: "", web: false });
+        setDraft({ key: Date.now(), text: "", web: getSettings().starts.web });
       }
-      setMode(left?.[1].mode ?? "ask");
+      setMode(left?.[1].mode ?? getSettings().starts.mode);
       show();
     };
     return {
@@ -428,6 +446,7 @@ export function Shell(props: ShellProps) {
                 onPanel={() => (panelShown ? closePanel() : wideReport ? showPanel() : wide ? changeLayout({ panelOpen: true }) : setDrawer("panel"))}
                 onMenu={() => setOverlay("menu")}
               />
+              {props.onFolder && <FolderLine onFolder={props.onFolder} />}
               <div className="columns">
                 {wide && sidebarOpen && (
                   <>

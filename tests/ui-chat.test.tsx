@@ -72,10 +72,10 @@ test("a source opens the note at the lines that were found", async () => {
 });
 
 test("a note named in an answer opens here, and Obsidian is a separate step", async () => {
-  searching("SQLite autumn", `See ${HARBOUR}:17 and Ideas/blog.md.`);
+  searching("SQLite autumn", `You chose it for its size (${HARBOUR}:17, Ideas/blog.md).`);
   await openApp();
   await ask("why sqlite?");
-  const link = await until(() => $(".md .note-link"));
+  const link = await until(() => $(".md .note-mark"));
   expect(link.getAttribute("href")).toBeNull();
   link.click();
   await until(() => $(".preview-where")?.textContent === "Line 17");
@@ -83,7 +83,7 @@ test("a note named in an answer opens here, and Obsidian is a separate step", as
     `obsidian://open?vault=${encodeURIComponent("Fjord notes")}&file=${encodeURIComponent(HARBOUR)}`,
   );
   // "log.md" is a note too, but it isn't the one inside "blog.md"
-  expect($$(".row-assistant .note-link").map((a) => a.textContent)).toEqual([`${HARBOUR}:17`, "Ideas/blog.md"]);
+  expect($$(".row-assistant .note-mark").map((a) => [a.textContent, a.getAttribute("aria-label")])).toEqual([["1", `Harbour app, ${HARBOUR}, line 17`], ["2", "blog, Ideas/blog.md"]]);
 });
 
 const old: StoredChat = {
@@ -159,7 +159,7 @@ test("a quote that isn't in what was read gets a warning that opens a list, and 
   summary.click();
   expect(warning.open).toBe(true);
   expect([...warning.querySelectorAll("li")].map((li) => li.textContent)).toEqual([`“${made}”`]);
-  expect(answers()[0].textContent).toBe(text);
+  expect(answers()[0].textContent).toBe(text.replace(`(${HARBOUR})`, "1")); // the path is a small mark, and nothing else changes
   await until(() => $("[aria-live=polite]")?.textContent === "Answer ready. 1 quote isn't in the notes this answer read");
 });
 

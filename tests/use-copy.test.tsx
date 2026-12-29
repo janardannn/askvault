@@ -87,7 +87,7 @@ async function open({ remote = server.remote, ...over }: Partial<Workspace> & { 
 /** A yes, the passphrase, and everything saved. */
 async function openAndSave() {
   startCopy(V);
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   await open();
   await until(() => state.is === "saved");
 }
@@ -108,7 +108,7 @@ test("nothing is sent before there was a yes, and then not before the passphrase
   await pause();
   expect(read).toEqual([]);
   expect(chunkSaves()).toBe(0);
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   await until(() => state.is === "saved");
   expect(state).toMatchObject({ notes: 3 });
   expect(states).toEqual(["off", "waiting", "saving", "saved"]);
@@ -117,7 +117,7 @@ test("nothing is sent before there was a yes, and then not before the passphrase
 test("locking it again stops a save that is going on", async () => {
   for (let i = 0; i < 100; i++) vault.write(`Log/${i}.md`, `Day ${i}`, i + 1);
   startCopy(V);
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   let go = () => {};
   hold = (path) => (path === "Log/50.md" ? new Promise((r) => (go = r)) : Promise.resolve());
   await open();
@@ -172,7 +172,7 @@ test("an open copy that nothing is left out of is never saved over itself", asyn
 
 test("checking the folder again while the copy is saved doesn't start it from the beginning", async () => {
   startCopy(V);
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   let go = () => {};
   hold = (path) => (path === "Work/Berths.md" ? new Promise((r) => (go = r)) : Promise.resolve());
   await open();
@@ -234,7 +234,7 @@ test("when it can't be saved it says why, and tries again by itself", async () =
   };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   startCopy(V);
-  await safe.open(PASSPHRASE, false);
+  await safe.open(PASSPHRASE, 0);
   await open({ remote });
   await until(() => state.is === "failed");
   expect(state).toEqual({ is: "failed", why: "Your database can't be reached." });
@@ -273,7 +273,7 @@ test("after somebody started over on another device, nothing is saved with the o
   const there = new Safe(server.remote, "ada", 100_000);
   await there.look();
   await there.startOver();
-  await there.create("the next passphrase", false);
+  await there.create("the next passphrase", 0);
   const so = chunkSaves();
   vault.write("Work/New.md", "Something new.", 99);
   view.sync();

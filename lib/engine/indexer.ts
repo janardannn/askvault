@@ -1,7 +1,7 @@
 /** Keep the index in step with the folder, touching only what changed. */
 
 import { canStillRead, isLeftOut, walkNotes } from "../vault-browser";
-import { countTokens, linkKey, parseNote } from "./parse";
+import { cleanText, countTokens, linkKey, parseNote } from "./parse";
 import { resetIndex, rows, setMeta, type Db } from "./schema";
 
 const READERS = 32;
@@ -12,6 +12,8 @@ export interface SyncOptions {
   root: FileSystemDirectoryHandle;
   /** Read again before every write, since the user can change it during a sync. */
   excluded: () => string[];
+  /** Set to compare what the notes say, where their dates can't be trusted. Remembers a hash of each. */
+  texts?: Map<string, string>;
   /** Start from an empty index, once the folder has proved readable. */
   rebuild?: boolean;
   onProgress?: (done: number, total: number) => void;
@@ -32,7 +34,7 @@ export async function syncIndex(opts: SyncOptions): Promise<string[]> {
   const check = opts.check ?? (() => {});
   const files = await walkNotes(root, opts.excluded());
   const failed: string[] = [];
-  const stats: { path: string; file: File }[] = [];
+  const stats: { path: string; file: File; modified?: number }[] = [];
   const attempt = async (path: string, read: () => Promise<void>) => {
     try {
       await read();
@@ -52,18 +54,33 @@ export async function syncIndex(opts: SyncOptions): Promise<string[]> {
   );
   const present = new Set(files.map((f) => f.path));
   const gone = [...known].filter(([path]) => !present.has(path)).map(([, [id]]) => id);
-  const changed = stats.filter(({ path, file }) => {
+  const isOld = ({ path, file }: (typeof stats)[number]) => {
     const old = known.get(path);
-    return !old || old[1] !== file.lastModified || old[2] !== file.size;
-  });
+    return !old || (!opts.texts && (old[1] !== file.lastModified || old[2] !== file.size));
+  };
+  const changed = stats.filter(isOld);
+  if (opts.texts) {
+    const { texts } = opts;
+    await pool(stats.filter((s) => !isOld(s)), READERS, (s) =>
+      attempt(s.path, async () => {
+        const text = cleanText(await s.file.text());
+        check();
+        const now = hashText(text);
+        const before = texts.get(s.path) ?? hashText(rows<[string]>(db, "select text from note where path = ?", [s.path])[0]?.[0] ?? "");
+        texts.set(s.path, now);
+        if (now !== before) changed.push({ ...s, modified: Date.now() }); // its own date is from before
+      }),
+    );
+    check();
+  }
 
   if (changed.length) opts.onProgress?.(0, changed.length);
   // removals go with the first batch, so a moved note is never listed twice
   let removals = gone;
   for (let i = 0; i < changed.length || removals.length; i += BATCH) {
     const batch: Read[] = [];
-    await pool(changed.slice(i, i + BATCH), READERS, ({ path, file }) =>
-      attempt(path, async () => void batch.push({ path, modified: file.lastModified, size: file.size, text: await file.text() })),
+    await pool(changed.slice(i, i + BATCH), READERS, ({ path, file, modified }) =>
+      attempt(path, async () => void batch.push({ path, modified: modified ?? file.lastModified, size: file.size, text: await file.text() })),
     );
     check();
     const wanted = batch.filter((n) => !isLeftOut(n.path, opts.excluded()));

@@ -1,12 +1,12 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
 import { clock, count, finely, fullTime, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
-import { soundPieces, sourcesOf, type Source } from "@/app/lib/sources";
+import { numbersOf, soundPieces, sourcesOf, type Source } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
 import { webPagesIn } from "@/app/lib/web-pages";
 import { attachedIn, isOnlyLinked, mayUseWeb } from "@/lib/attach/send";
@@ -237,6 +237,13 @@ const Question = memo(function Question({
   );
 });
 
+/** The map from before for as long as nothing in it changes, so that a new word doesn't draw the whole answer again. */
+function useSame(map: Map<string, number>): Map<string, number> {
+  const last = useRef(map);
+  if (last.current.size !== map.size || [...map].some(([path, n]) => last.current.get(path) !== n)) last.current = map;
+  return last.current;
+}
+
 type Block = { kind: "text"; text: string } | { kind: "tools"; parts: unknown[] };
 
 /** Tool calls that follow one another become one group. */
@@ -288,6 +295,7 @@ const Answer = memo(function Answer({
   const suggested = question && suggestionIn(message.parts);
   const askedBack = live ? null : askedBackIn(message.parts);
   const sources = useMemo(() => sourcesOf(message.parts, idx, attachedIn(asked)), [message, idx, asked]);
+  const numbers = useSame(numbersOf(sources));
   const pages = useMemo(() => (live ? [] : webPagesIn(message.parts)), [message, live]);
   const locate = useMemo(() => {
     const first = new Map(sources.map((s) => [s.path, s.sections[0]]));
@@ -305,7 +313,9 @@ const Answer = memo(function Answer({
         <LocateContext.Provider value={locate}>
           {blocks.map((b, i) =>
             b.kind === "text" ? (
-              <Markdown key={i}>{b.text}</Markdown>
+              <Markdown key={i} numbers={numbers}>
+                {b.text}
+              </Markdown>
             ) : (
               <ToolSteps key={i} parts={b.parts} live={live && i === blocks.length - 1} />
             ),

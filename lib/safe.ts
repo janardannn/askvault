@@ -2,7 +2,7 @@
 
 import { dropChunks } from "./chunks";
 import { changePassphrase, isLockedKey, makeLock, openLock, tooWeak, type LockedKey } from "./lock";
-import { dropKept, keepOpen, keptKey } from "./lock-store";
+import { dropKept, keepChoice, keepOpen, keptKey } from "./lock-store";
 import { ChangedElsewhere, LockedItems } from "./locked-items";
 import { Memory } from "./memory/memory";
 import type { Remote } from "./remote";
@@ -67,7 +67,8 @@ export class Safe {
     return false;
   }
 
-  async create(passphrase: string, keep: boolean): Promise<void> {
+  /** `minutes` is how long this browser keeps it open. 0 is until the page is closed. */
+  async create(passphrase: string, minutes: number): Promise<void> {
     const why = tooWeak(passphrase);
     if (why) throw new Error(why);
     const { saved, key } = await makeLock(passphrase, this.rounds);
@@ -79,16 +80,22 @@ export class Safe {
       throw new Error("A passphrase was set on another device in the meantime. Enter that one.");
     }
     this.saved = saved;
-    if (keep) await keepOpen(key, this.person, saved.salt);
+    await this.keep(key, saved.salt, minutes);
     this.set({ is: "open", key });
   }
 
+  private async keep(key: CryptoKey, salt: string, minutes: number) {
+    if (minutes > 0) await keepOpen(key, this.person, salt, minutes);
+    else await dropKept();
+    await keepChoice(minutes);
+  }
+
   /** Rejects with WrongPassphrase. */
-  async open(passphrase: string, keep: boolean): Promise<void> {
+  async open(passphrase: string, minutes: number): Promise<void> {
     await this.read(); // it may have been changed elsewhere
     if (!this.saved) return this.set({ is: "none" });
     const key = await openLock(passphrase, this.saved);
-    if (keep) await keepOpen(key, this.person, this.saved.salt);
+    await this.keep(key, this.saved.salt, minutes);
     this.set({ is: "open", key });
   }
 

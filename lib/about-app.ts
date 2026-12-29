@@ -11,6 +11,7 @@ import { AUTO_FREE, findModel, labelFor } from "./catalog";
 import { cachedContextLength } from "./context";
 import { EFFORT_NAMES, effortFor, type EffortChoice } from "./effort";
 import type { IndexStatus, MessageMeta } from "./engine/protocol";
+import { learnsFromOpened, teacherName } from "./memory/teacher";
 import { excludedIn, meaningIsOn, rerankIsOn, type Settings } from "./settings";
 import { thoroughIn, withReports, type FindReport } from "./thorough";
 import { contextUsage } from "./usage";
@@ -52,8 +53,9 @@ const CAN_DO = [
   "Only use what I linked: a switch that keeps the answer to the linked notes.",
   "See every linked piece, its size and a rough cost before sending.",
   "Saved prompts with /, built in, one's own, or notes from a folder of the vault. Blanks look like {{topic}}.",
-  "Search the web: the Web button on the message box, off until the user turns it on. Every search is shown with its words, and the pages it found are linked.",
-  "Choose how one answer is laid out: short, table, timeline, checklist or detailed.",
+  "Search the web: the Web button on the message box, off until the user turns it on, for one chat there or for all new chats (Settings, New chats). Every search is shown with its words, and the pages it found are linked.",
+  "Choose how an answer is laid out: short, table, timeline, checklist or detailed. For all chats under Settings, New chats.",
+  "Set once what every new chat starts with: web search, memory, Ask or Thorough, layout, model and effort (Settings, New chats).",
   "Edit an earlier question and send it again.",
   "Add pictures, PDFs and text files, by dropping, pasting or choosing them.",
   "Thorough: a switch on the message box. Shows which notes it would read and the cost, reads them in full once the user agrees, checks every quote, and writes a report as the answer in the chat.",
@@ -62,7 +64,7 @@ const CAN_DO = [
   "Leave out folders, which are then never read or sent (Settings, Notes). What the memory learned from them before stays until the user deletes it there.",
   "One model for all chats (Settings, Models), and another one for a single chat (the switcher at the top).",
   "Save chats, reports, prompts and settings in the user's own database, move them to another one, and export or import them as a file (Settings, Database).",
-  "A memory across chats, as a graph of themes that the user can see and correct. It needs a passphrase (Settings, Memory).",
+  "A memory across chats, as a graph of themes that the user can see and correct. It needs a passphrase (Settings, Memory), which is asked for when askvault opens. The user can choose which model learns for it (Settings, Models or Memory).",
   "A locked copy of the notes, to ask about them in a browser that doesn't have the folder. It needs a passphrase (Settings, Passphrase).",
   "Name new chats with a small model, suggest Thorough, and ask back when a question is unclear, each with a switch (Settings, Assistant).",
   "How long a model thinks, for models with levels: for all chats (Settings, Models), or for one chat (the button next to the switcher at the top).",
@@ -108,7 +110,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       what: "This chat, the parts of notes the tools return, whatever the user linked, and what fits the question in the memory, if there is one and it is on in this chat. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search.${settings.meaning.memory ? " If there is a memory, its entries as well, again each time askvault is opened." : ""} They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
-      ...(settings.memory.learn && { forTheMemory: "If there is a memory: once a chat is quiet, the user's questions and the answers in it go to a small model that learns from them (a switch under Settings, Memory). Notes only go there when the user chooses them for that." }),
+      ...(settings.memory.learn && { forTheMemory: `If there is a memory: with each answer, the user's question${learnsFromOpened(settings) ? ", the answer and the notes that were opened for it" : " and the answer"} go to ${teacherName(settings)}, which learns from them (switches under Settings, Memory, where the user can also choose the model). Other notes only go there when the user chooses their folder for that.` }),
       forWebSearch: web
         ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${searches} in one answer.`
         : "Off for this question, so nothing goes to a search company.",

@@ -164,3 +164,41 @@ test("a folder left out stays out, also of a list of files", async () => {
   expect(disk.get("Private/b.md")!.state.reads).toBe(0);
   await expect(engine.readNote("Private/b.md")).rejects.toThrow(/left out/);
 });
+
+test("in Firefox, a note that was edited is picked up without choosing the folder again, under its old date", async () => {
+  const { list, disk } = fileList({ "a.md": "alpha", "b.md": "beta", "Private/c.md": "gamma" });
+  const { engine, seen } = await engineOn(asHandle(fromInput(list)), { excluded: ["Private"], embedding: null });
+  const before = (await engine.readNote("a.md")).modifiedAt;
+  expect(before).toBe(new Date(1_700_000_000_000).toISOString());
+  await engine.sync();
+  const quiet = seen.length;
+  await engine.sync();
+  expect(seen.slice(quiet).every((s) => s.state === "idle")).toBe(true); // nothing changed, so nothing is shown
+
+  disk.get("a.md")!.state.now = "alpha, and now a lighthouse";
+  await engine.sync();
+  expect((await engine.search("lighthouse"))[0].path).toBe("a.md");
+  expect(await engine.status()).toMatchObject({ state: "idle", notes: 2 });
+  expect(await engine.status()).not.toHaveProperty("changed");
+  const { notes } = await engine.listNotes({ sort: "modified" });
+  expect(notes[0].path).toBe("a.md"); // the latest, though its file still has the old date
+  expect(disk.get("Private/c.md")!.state.reads).toBe(0);
+
+  disk.get("b.md")!.state.gone = "AbortError"; // deleted, or renamed
+  expect(await engine.sync()).toMatchObject({ notes: 2, changed: ["b.md"] });
+  expect((await engine.search("beta"))[0].path).toBe("b.md"); // until the folder is chosen again
+  expect(await engine.setFolder(fromInput(fileList({ "a.md": "alpha, and now a lighthouse", "B2.md": "beta" }).list))).toMatchObject({ notes: 2 });
+  expect(await engine.status()).not.toHaveProperty("changed");
+  expect((await engine.search("beta"))[0].path).toBe("B2.md");
+});
+
+test("an edit from before the first look is picked up as well, when the index is from an earlier visit", async () => {
+  const { list, disk } = fileList({ "a.md": "alpha" });
+  const root = asHandle(fromInput(list));
+  const { engine } = await engineOn(root);
+  disk.get("a.md")!.state.now = "a lighthouse";
+  await engine.sync();
+  expect((await engine.search("lighthouse")).map((h) => h.path)).toEqual(["a.md"]);
+  await engine.sync();
+  expect((await engine.readNote("a.md")).content).toBe("a lighthouse");
+});

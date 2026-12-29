@@ -112,5 +112,6 @@ export interface Analysis {
   rename(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;
   exportMarkdown(report: Report): string;
-  subscribe(cb: (report: Report) => void): () => void;
+  /** `isRunHere` says that this tab reads for it, not another one. */
+  subscribe(cb: (report: Report, isRunHere: boolean) => void): () => void;
 }

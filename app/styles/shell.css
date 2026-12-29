@@ -133,3 +133,28 @@
 .person { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; margin-left: 4px; border: 1px solid var(--accent-line); border-radius: 99px; background: var(--accent-quiet); color: var(--accent-soft); font-size: 13px; font-weight: 650; transition: border-color 0.2s, background 0.2s, transform 0.3s var(--spring); }
 .person:hover { border-color: var(--accent-soft); }
 .person:active { transform: scale(0.94); }
+
+/* ---- from when the notes are, in browsers that can't look again by themselves ---- */
+.folder-line {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-0));
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.folder-line > svg { flex-shrink: 0; color: var(--accent-soft); }
+.folder-line p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-line strong { color: var(--text); font-weight: 550; }
+.folder-line .ghost-sm { flex-shrink: 0; min-height: 26px; padding: 2px 10px; }
+.folder-line.changed { background: color-mix(in srgb, var(--warn) 13%, var(--bg-0)); }
+.folder-line.changed > svg { color: var(--warn); }
+@media (max-width: 760px) {
+  .folder-line { justify-content: space-between; }
+  .folder-line p span { display: none; }
+}

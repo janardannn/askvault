@@ -112,8 +112,19 @@ export function AboutContent() {
             <strong>A memory you can look at.</strong> With a passphrase, askvault learns
             from your chats what matters to you, and keeps it as a graph of themes with
             what belongs to them. You can correct and forget anything in it, see
-            what it learned when, and keep it out of a single chat. Once a chat is quiet, a
-            small model reads what is new in it to learn from.
+            what it learned when, and keep it out of a single chat. While you chat, a small
+            model, or the one you choose for it, reads your question, the answer and the notes
+            that were opened for it to learn from them. The rest of your vault isn’t read for that.
+          </li>
+          <li>
+            <strong>One question on the way in.</strong> If you have a passphrase, askvault
+            asks for it when it opens, and your memory is then on in all chats. You choose
+            for how many minutes, hours or days this browser remembers it.
+          </li>
+          <li>
+            <strong>Set up new chats once.</strong> Settings, New chats has what every new
+            chat starts with: web search, memory, the layout of answers, the model and more.
+            You can still change each of them in a single chat.
           </li>
           <li>
             <strong>It says when a closer look would help.</strong> When a question needs
@@ -178,6 +189,11 @@ export function AboutContent() {
       <section className="about-section">
         <h2>Answers you can check</h2>
         <ul className="about-points">
+          <li>
+            <strong>Every note is one click away.</strong> Where an answer names a note,
+            there is a small marker. Hold the mouse over it for the full path, and click it
+            to open the note at that line.
+          </li>
           <li>
             <strong>Quotes are checked.</strong> When an answer is finished, your
             browser compares its quotes with the notes the chat has read. If one

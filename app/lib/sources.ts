@@ -20,6 +20,8 @@ export interface SourceSection {
 export interface Source {
   path: string; // of the note. For anything else that was linked, a name of its own
   cited: boolean; // the answer names it
+  /** The one its markers in the answer have, by when it is named first. */
+  number?: number;
   read: boolean; // opened, not only found
   sections: SourceSection[];
   /** What the person linked: parts of this note, or the one piece that isn't a note. */
@@ -103,7 +105,7 @@ export function sourcesOf(parts: any[], idx: NoteIndex | null, attached: Attache
   for (const part of parts)
     if (part?.type === "text")
       for (const { path } of findMentions(part.text ?? "", idx)) if (!cited.includes(path)) cited.push(path);
-  for (const path of cited) at(path).cited = true;
+  cited.forEach((path, i) => Object.assign(at(path), { cited: true, number: i + 1 }));
 
   const rank = (s: Source) => (s.linked ? -1 : s.cited ? cited.indexOf(s.path) : cited.length + (s.read ? 0 : 1));
   return [...byPath.values()].sort((a, b) => rank(a) - rank(b));
@@ -111,14 +113,19 @@ export function sourcesOf(parts: any[], idx: NoteIndex | null, attached: Attache
 
 /** The same for a report: every note it has quotes from, the ones it names first. Grows while the notes are read. */
 export function sourcesOfReport({ notes, markdown }: Report, idx: NoteIndex | null): Source[] {
-  const named = new Set(findMentions(markdown, idx).map((m) => m.path));
+  const named = [...new Set(findMentions(markdown, idx).map((m) => m.path))];
   return notes
     .filter((n) => n.findings.length)
     .map(({ path, findings }) => ({
       path,
-      cited: named.has(path),
+      cited: named.includes(path),
+      ...(named.includes(path) && { number: named.indexOf(path) + 1 }),
       read: true,
       sections: findings.map(({ claim, quote, line }) => ({ heading: "", startLine: line, endLine: line, text: quote, via: [], claim })),
     }))
     .sort((a, b) => Number(b.cited) - Number(a.cited));
 }
+
+/** The numbers of the notes that are named in a text, for its markers. */
+export const numbersOf = (sources: Source[]): Map<string, number> => new Map(sources.flatMap((s) => (s.number ? [[s.path, s.number]] : [])));
+export const numbersIn = (text: string, idx: NoteIndex | null): Map<string, number> => new Map([...new Set(findMentions(text, idx).map((m) => m.path))].map((path, i) => [path, i + 1]));

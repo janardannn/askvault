@@ -1,5 +1,8 @@
 /** The person's settings, saved in their database. */
 
+import { formatOf } from "./attach/format";
+import type { AnswerFormat } from "./attach/types";
+import type { Mode } from "./use-actions";
 import { AUTO_FREE } from "./catalog";
 import { deskIfOpen } from "./desk";
 import { asChoice, type EffortChoice } from "./effort";
@@ -56,6 +59,14 @@ export interface Settings {
   chat: ChatOptions;
   /** How long models think in chats that have no choice of their own. */
   effort: EffortChoice;
+  /** What a new chat starts with, besides the model, the effort and the memory. */
+  starts: {
+    /** The assistant may search the web. */
+    web: boolean;
+    mode: Mode;
+    /** For every question that has no other one. Without it, the model chooses. */
+    format?: AnswerFormat;
+  };
   /** What the assistant may do by itself in a chat. */
   helps: {
     /** Suggest reading every relevant note. */
@@ -68,10 +79,14 @@ export interface Settings {
   memory: {
     /** What fits a question goes along with it. */
     use: boolean;
-    /** Learn from chats once they are quiet. */
+    /** Learn from chats. */
     learn: boolean;
     /** When that was last switched on. What was said before stays unread. */
     since: number;
+    /** The model that learns. Without one, askvault chooses a small one. */
+    model?: string;
+    /** False keeps it from learning from the notes that were opened for an answer. */
+    notes?: false;
   };
   /** Vaults whose notes are also saved in the database, locked with the passphrase, by id. */
   copies: string[];
@@ -89,6 +104,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
+  starts: { web: false, mode: "ask" },
   helps: { suggest: true, askBack: true, name: true },
   memory: { use: true, learn: true, since: 0 },
   copies: [],
@@ -114,7 +130,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 function parse(saved: unknown): Settings {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, starts, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -125,8 +141,9 @@ function parse(saved: unknown): Settings {
     rerank: agreement(DEFAULT_SETTINGS.rerank, rerank),
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
+    starts: { web: starts?.web === true, mode: starts?.mode === "thorough" ? "thorough" : "ask", ...(formatOf(starts?.format) && { format: starts!.format }) },
     helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
-    memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0 },
+    memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0, ...(typeof memory?.model === "string" && memory.model && { model: memory.model }), ...(memory?.notes === false && { notes: false }) },
     copies: texts(copies),
     ready: ready === true,
   };
@@ -155,6 +172,18 @@ export function learnFromChats(on: boolean): void {
   const since = Date.now();
   saveSettings(({ memory }) => ({ memory: { ...memory, learn: on, ...(on && !memory.learn && { since }) } }));
 }
+
+/** Null has askvault choose. */
+export function learnWith(model: string | null): void {
+  saveSettings(({ memory: { model: _, ...memory } }) => ({ memory: { ...memory, ...(model && { model }) } }));
+}
+
+/** Whether it also learns from the notes that are opened for an answer. */
+export function learnFromOpened(on: boolean): void {
+  saveSettings(({ memory: { notes: _, ...memory } }) => ({ memory: { ...memory, ...(!on && { notes: false }) } }));
+}
+
+export const startWith = (change: Partial<Settings["starts"]>): void => saveSettings(({ starts }) => ({ starts: { ...starts, ...change } }));
 
 const PATIENCE = 2_000;
 let heard: { from: unknown; at: number } = { from: null, at: 0 };

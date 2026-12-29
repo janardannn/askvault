@@ -333,7 +333,7 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
     rename: async (id, title) => void save({ ...reports.get(id)!, title }),
     remove: async (id) => void reports.delete(id),
     exportMarkdown: (r) => `# ${r.title}\n\n${r.markdown}`,
-    subscribe: changed.on,
+    subscribe: (cb) => changed.on((r) => cb(r, true)),
   };
   return { analysis, started, proceeded, paused, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
 }
