@@ -374,3 +374,33 @@ test("a yes to search by meaning from before the memory was named in it sends no
   await answered(2);
   expect(compared().join()).toContain("Sailing");
 });
+
+const rows = () => $$(".preview-dialog tbody tr").map((r) => r.textContent);
+async function preview(text: string) {
+  type(await until(() => $(".view:not([hidden]) .composer textarea")), text);
+  (await until(() => $(".view:not([hidden]) .send-size"))).click();
+  await until(() => $(".preview-dialog"));
+  const said = rows();
+  const total = $(".preview-dialog tfoot td")!.textContent;
+  await press("Close", $(".preview-dialog")!);
+  return { said, total };
+}
+
+test("“What will be sent” names the memory and counts it, unless none of it goes along", async () => {
+  await prepare({ learn: false });
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => control("Memory", $(".composer")!));
+  const { said, total } = await preview("Shall I go sailing?");
+  const row = said.find((r) => r!.startsWith("What fits from your memory"))!;
+  expect(row).toMatch(/^What fits from your memory\d+$/);
+  await press("Memory", $(".view:not([hidden]) .composer")!); // kept out of this chat
+  const without = await preview("Shall I go sailing?");
+  expect(without.said.join()).not.toContain("memory");
+  expect(total).not.toBe(without.total);
+  await press("Memory", $(".view:not([hidden]) .composer")!);
+  await act(async () => saveSettings({ meaning: meaning({ memory: true }) }));
+  expect((await preview("Shall I go sailing?")).said.join()).toContain("What fits from your memory, at most");
+  await ask("Shall I go sailing?");
+  await answered(1);
+  expect(lastOf(bodies.filter((b) => b.messages))).toContain("<memory");
+});

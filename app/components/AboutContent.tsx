@@ -58,7 +58,8 @@ export function AboutContent() {
             picks the company that runs the model you chose. The server adds your key
             and passes them on. It keeps none of it. A thorough analysis sends the notes
             you picked in full, after showing you the list and the price. What you link
-            or add to a question goes along with it. Search by meaning is off until you
+            or add to a question goes along with it, and so does what fits it in your
+            memory, if you have one. You see how much that is before you send it. Search by meaning is off until you
             agree to send every note once, and the entries of your memory each time you open
             askvault. A second model that puts matches in order is off until you agree as
             well.

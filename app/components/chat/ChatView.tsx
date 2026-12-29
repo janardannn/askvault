@@ -13,15 +13,16 @@ import type { Suggestion as Suggested } from "@/lib/chat-tools";
 import { filtersOf, lastQuestion, limitsOf, type MetaEvt, type StoredChat } from "@/lib/chats";
 import { findModel } from "@/lib/catalog";
 import { cachedContextLength, getContextLength } from "@/lib/context";
+import { lookedFor, mostOf, sizeOf } from "@/lib/memory/recall";
 import { sendCost } from "@/lib/send-cost";
 import type { EffortChoice } from "@/lib/effort";
 import type { Filters, MessageMeta } from "@/lib/engine/protocol";
-import { getSettings, useSettings } from "@/lib/settings";
+import { getSettings, memoryMeaningIsOn, useSettings } from "@/lib/settings";
 import { isWhole, onlyIn, reportsIn, thoroughIn, withReports } from "@/lib/thorough";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useChatSession, type ThoroughQuestion } from "@/lib/use-chat-session";
-import { useMemory, useSafeState } from "@/lib/use-memory";
+import { useGraph, useMemory, useSafeState } from "@/lib/use-memory";
 import { useThorough } from "@/lib/use-thorough";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -204,7 +205,7 @@ export function ChatView(props: ChatViewProps) {
   function estimateFor({ text, attached = [], web = false, replaces }: Outgoing) {
     const sees = !!findModel(model)?.sees;
     const linked = attached.reduce((sum, p) => (sees || p.kind !== "picture" ? sum + p.tokens : sum), 0);
-    const { total, cost } = sendCost({ model, text, linked, chat: chatSize(replaces), extra: props.extra, web, reuse });
+    const { total, cost } = sendCost({ model, text, linked, memory: memorySize(text.trim(), replaces), chat: chatSize(replaces), extra: props.extra, web, reuse });
     return { tokens: total, cost };
   }
   function send(question: Outgoing, limits = filters) {
@@ -269,6 +270,19 @@ export function ChatView(props: ChatViewProps) {
     },
     [read, messages, model, space],
   );
+  const graph = useGraph();
+  const byMeaning = memoryMeaningIsOn(useSettings(), workspace.vaultId);
+  const most = useMemo(() => (byMeaning ? mostOf(graph) : null), [byMeaning, graph]);
+  const isUsed = !!memory && uses && props.remembers;
+  const memorySize = useCallback(
+    (text: string, replaces?: string) => {
+      if (!isUsed) return null;
+      const at = replaces ? messages.findIndex((m) => m.id === replaces) : -1;
+      const before = (at < 0 ? messages : messages.slice(0, at)).filter((m) => m.role === "user").at(-1);
+      return most ?? sizeOf(graph, lookedFor(text, before?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n")));
+    },
+    [isUsed, messages, most, graph],
+  );
   const empty = messages.length === 0;
   const keepUnsent = useCallback(
     (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort, memory: props.remembers } }) }) : drafts.delete(id)),
@@ -321,6 +335,7 @@ export function ChatView(props: ChatViewProps) {
           active={!hidden}
           model={model}
           chatSize={chatSize}
+          memorySize={memorySize}
           extra={props.extra}
           draft={props.draft}
           chatId={id}

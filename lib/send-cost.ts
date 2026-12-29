@@ -3,6 +3,7 @@
 import { holderOf } from "./caching";
 import { findModel, pricesFor, type CatalogModel } from "./catalog";
 import { estimateTokens } from "./context";
+import type { MemorySize } from "./memory/recall";
 import type { Reuse } from "./settings";
 import type { ChatSize } from "./usage";
 import { WEB_PRICE } from "./web-search";
@@ -15,8 +16,11 @@ export const WEB_FIXED_TOKENS = 380;
 const ANSWER_TOKENS = 550;
 
 export interface SendCost {
-  question: number; // tokens, like the next four
+  question: number; // tokens, like the next five
   linked: number;
+  /** From the memory. `isMost` when it can also be less. */
+  memory: number;
+  isMost: boolean;
   chat: number; // of the chat so far, as much as is still sent
   fixed: number;
   total: number;
@@ -41,6 +45,8 @@ export interface ToSend {
   text: string;
   /** Tokens of the pieces that are linked. */
   linked: number;
+  /** What goes along from the memory, or null when it isn't used. */
+  memory: MemorySize | null;
   /** The chat so far, or null when there is none. */
   chat: ChatSize | null;
   /** The person's own instructions. */
@@ -60,12 +66,13 @@ function holdingRate(model: CatalogModel, reuse: Reuse): number {
   return Math.max(1, price / model.inCost);
 }
 
-export function sendCost({ model, text, linked, chat, extra, web, reuse }: ToSend): SendCost {
+export function sendCost({ model, text, linked, memory, chat, extra, web, reuse }: ToSend): SendCost {
   const question = estimateTokens(text.trim());
   const fixed = FIXED_TOKENS + (web ? WEB_FIXED_TOKENS : 0) + estimateTokens(extra.trim());
-  const sent = chat?.(question + linked) ?? { tokens: 0, trimmed: false };
-  const total = question + linked + sent.tokens + fixed;
-  const sizes = { question, linked, chat: sent.tokens, fixed, total, trimmed: sent.trimmed, search: web ? WEB_PRICE : 0 };
+  const recalled = memory?.tokens ?? 0;
+  const sent = chat?.(question + linked + recalled) ?? { tokens: 0, trimmed: false };
+  const total = question + linked + recalled + sent.tokens + fixed;
+  const sizes = { question, linked, memory: recalled, isMost: !!memory?.isMost, chat: sent.tokens, fixed, total, trimmed: sent.trimmed, search: web ? WEB_PRICE : 0 };
   const known = findModel(model);
   if (!known) return { ...sizes, cost: null, holds: false, again: null, answer: null, above: null };
 

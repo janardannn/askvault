@@ -6,7 +6,7 @@ import { count, finely, plural } from "@/app/lib/format";
 import { resolveModel } from "@/lib/catalog";
 import { hasNotes } from "@/lib/engine/none";
 import { asMarkdown } from "@/lib/memory/export";
-import { learnFromChats, memoryMeaning, saveSettings, useSettings } from "@/lib/settings";
+import { learnFromChats, memoryMeaningIsOn, saveSettings, useSettings } from "@/lib/settings";
 import { useActions } from "@/lib/use-actions";
 import { useCatalog } from "@/lib/use-catalog";
 import { useGraph, useMemory } from "@/lib/use-memory";
@@ -46,7 +46,7 @@ export function MemorySection({ chatPref }: { chatPref: string }) {
               Open
             </button>
           </Row>
-          <Row title="Use it in chats" hint={`What fits a question goes along with it to the model you chose, and the assistant can look for more. You can keep it out of a single chat below the message box.${memoryMeaning(all, vaultId) ? " Search by meaning is on, so its company gets the entries too." : ""}`}>
+          <Row title="Use it in chats" hint={`What fits a question goes along with it to the model you chose, and the assistant can look for more. You can keep it out of a single chat below the message box.${memoryMeaningIsOn(all, vaultId) ? " Search by meaning is on, so its company gets the entries too." : ""}`}>
             <Toggle on={settings.use} label="Use the memory in chats" onChange={(use) => saveSettings((now) => ({ memory: { ...now.memory, use } }))} />
           </Row>
           <Row title="Learn from chats" hint="Once a chat has been quiet for a minute, a small model reads what is new in it: your questions and the answers, never what was read in your notes. Everything it learns can be undone.">

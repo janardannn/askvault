@@ -8,6 +8,7 @@ import { keyOf, notesFor, tokenFor, tokensIn } from "@/lib/attach/links";
 import type { Scope } from "@/lib/analysis/types";
 import type { AnswerFormat, Attached, Linked, Outgoing } from "@/lib/attach/types";
 import { findModel, labelFor } from "@/lib/catalog";
+import type { MemorySize } from "@/lib/memory/recall";
 import { sendCost } from "@/lib/send-cost";
 import { useSettings } from "@/lib/settings";
 import type { Filters } from "@/lib/engine/protocol";
@@ -67,6 +68,7 @@ export function Composer({
   active,
   model,
   chatSize,
+  memorySize,
   extra,
   draft,
   chatId,
@@ -95,6 +97,8 @@ export function Composer({
   model: string;
   /** Measures the chat that goes along with the next question, or with one that takes the place of an earlier one. */
   chatSize: (replaces?: string) => ChatSize;
+  /** The same for what goes along from the memory. Null while it isn't used. */
+  memorySize: (text: string, replaces?: string) => MemorySize | null;
   /** The person's own instructions, which go along as well. */
   extra: string;
   draft: Draft | null;
@@ -155,8 +159,9 @@ export function Composer({
   // what it costs to send, known before it is sent. Not while an answer is written, when the chat still grows
   const isAsking = !thorough && !busy && (!!text.trim() || links.length > 0);
   const chat = useMemo(() => (isAsking ? chatSize(replaces) : null), [isAsking, chatSize, replaces]);
+  const remembered = useMemo(() => (isAsking ? memorySize(text.trim(), replaces) : null), [isAsking, memorySize, text, replaces]);
   const { reuse, searches } = useSettings().chat;
-  const cost = isAsking ? sendCost({ model, text, linked: linked.tokens, chat, extra, web, reuse }) : null;
+  const cost = isAsking ? sendCost({ model, text, linked: linked.tokens, memory: remembered, chat, extra, web, reuse }) : null;
 
   // ---- what is said under the box, and while sending
   const [problem, setProblem] = useState<string | null>(null);

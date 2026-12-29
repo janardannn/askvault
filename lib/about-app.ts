@@ -105,7 +105,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
     },
     whatIsSent: {
       to: "askvault's server, which adds the user's key and passes it on without keeping it, to OpenRouter, which passes it to a company that runs the model. OpenRouter picks that company.",
-      what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
+      what: "This chat, the parts of notes the tools return, whatever the user linked, and what fits the question in the memory, if there is one and it is on in this chat. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search.${settings.meaning.memory ? " If there is a memory, its entries as well, again each time askvault is opened." : ""} They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
       forWebSearch: web

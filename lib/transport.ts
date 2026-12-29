@@ -12,7 +12,7 @@ import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
 import { withNotes, withoutMarks, type Sources } from "./keep";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
-import { asBackground, recall, type Recalled } from "./memory/recall";
+import { asBackground, lookedFor, recall, type Recalled } from "./memory/recall";
 import { withoutForgotten } from "./memory/tools";
 import { catchUp } from "./settings";
 import { reportsIn, withReports } from "./thorough";
@@ -32,8 +32,6 @@ export interface VaultTransportOptions extends VaultAgentOptions {
   onError: (err: unknown) => string;
 }
 
-/** Shorter questions often mean the one before: "and what did it cost?" */
-const SHORT = 60;
 const wordsOf = (m: UIMessage) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 export function createVaultTransport(opts: VaultTransportOptions): ChatTransport<UIMessage> {
@@ -46,7 +44,7 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
     for (const [id, { ids, named }] of recalled) if ([...ids, ...named].some((n) => !nodes[n])) recalled.delete(id);
     const [question, before] = messages.filter((m) => m.role === "user").reverse();
     if (!question) return;
-    const words = wordsOf(question).length < SHORT && before ? `${wordsOf(question)}\n${wordsOf(before)}` : wordsOf(question);
+    const words = lookedFor(wordsOf(question), before && wordsOf(before));
     recalled.set(question.id, recall(memory.graph, words, { close: (await opts.getClose?.(words)) ?? [] }));
   };
   const withMemory = (m: UIMessage): UIMessage => {

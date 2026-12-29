@@ -3,7 +3,6 @@
 import { AUTO_FREE } from "./catalog";
 import { deskIfOpen } from "./desk";
 import { asChoice, type EffortChoice } from "./effort";
-import type { EmbedConfig } from "./engine/embed";
 import type { EngineConfig } from "./engine/protocol";
 import { byField, stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
@@ -234,10 +233,9 @@ export function choosePromptFolder(vaultId: string, folder: string | null): void
 const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId === vaultId && yes.providers.length > 0;
 
 export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
+/** For the memory as well, which the yes has to have spoken of. */
+export const memoryMeaningIsOn = (settings: Settings, vaultId: string): boolean => meaningIsOn(settings, vaultId) && !!settings.meaning.memory;
 export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
-
-/** Finds entries of the memory by meaning, with the same model. Null until the person has read that those are sent as well. */
-export const memoryMeaning = (settings: Settings, vaultId: string): EmbedConfig | null => (settings.meaning.memory ? engineConfig(settings, vaultId).embedding : null);
 
 export function engineConfig(settings: Settings, vaultId: string): EngineConfig {
   const { meaning, rerank, allowTraining } = settings;
