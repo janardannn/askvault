@@ -2,7 +2,8 @@
 
 import { isPdf } from "./attach/documents";
 import { isPicture } from "./attach/pictures";
-import { LOST_ACCESS } from "./engine/errors";
+import { CHOOSE_AGAIN, LOST_ACCESS } from "./engine/errors";
+import { isChosen } from "./folder";
 import { canStillRead, isLeftOut } from "./vault-browser";
 
 export interface VaultFile {
@@ -27,7 +28,7 @@ interface Found extends VaultFile {
 
 interface Look {
   files: Found[];
-  /** Folders Chrome couldn't read. One of them doesn't hide the files in all others. */
+  /** Folders the browser couldn't read. One of them doesn't hide the files in all others. */
   unread: string[];
 }
 
@@ -37,14 +38,16 @@ const MAX_AGE = 60_000;
 const keyOf = (path: string) => path.normalize("NFC").toLowerCase();
 const kindOf = (path: string) => (isPicture(path) ? "picture" : isPdf(path) ? "pdf" : null);
 
-export function createVaultFiles(root: FileSystemDirectoryHandle, getExcluded: () => string[]): VaultFiles {
+/** `getRoot` is asked on every walk, because the folder can be chosen again. Call `refresh` when it was. */
+export function createVaultFiles(getRoot: FileSystemDirectoryHandle | (() => FileSystemDirectoryHandle), getExcluded: () => string[]): VaultFiles {
+  const root = () => (typeof getRoot === "function" ? getRoot() : getRoot);
   let last: { look: Promise<Look>; excluded: string; doneAt: number } | null = null;
 
   /** One walk for everyone who asks while it is recent. A folder that is no longer left out needs a new one. */
   const walked = (): Promise<Look> => {
     const excluded = JSON.stringify(getExcluded());
     if (last && last.excluded === excluded && Date.now() - last.doneAt < MAX_AGE) return last.look;
-    const mine = { look: lookAround(root, getExcluded()), excluded, doneAt: Infinity };
+    const mine = { look: lookAround(root(), getExcluded()), excluded, doneAt: Infinity };
     last = mine;
     mine.look.then(
       () => void (mine.doneAt = Date.now()),
@@ -95,6 +98,7 @@ export function createVaultFiles(root: FileSystemDirectoryHandle, getExcluded: (
         if (name === "NotFoundError" || name === "TypeMismatchError") throw new Error(missing(asked));
         throw new Error(`"${asked}" couldn't be read. Check that it opens in another app, then try again.`);
       });
+      if (isChosen(root()) && !(await isReadable(file))) throw new Error(`"${asked}" has changed since you chose the folder. ${CHOOSE_AGAIN}`);
       if (isLeftOut(found.path, getExcluded())) throw new Error(leftOut(asked));
       return file;
     },
@@ -106,6 +110,11 @@ export function createVaultFiles(root: FileSystemDirectoryHandle, getExcluded: (
 }
 
 const CHECK_FOLDER = "Check that the folder opens on your computer, then try again.";
+const isReadable = (file: File) =>
+  file.slice(0, 1).arrayBuffer().then(
+    () => true,
+    () => false,
+  );
 const missing = (path: string) => `There is no file at "${path}". It may have been moved or deleted.`;
 const leftOut = (path: string) => `"${path}" is in a folder that is left out of askvault.`;
 const plain = ({ path, kind }: Found): VaultFile => ({ path, kind });

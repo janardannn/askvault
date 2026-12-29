@@ -15,6 +15,7 @@ export class EngineError extends Error {
 }
 
 export const BLOCKED = "askvault is already open in another tab. Use it there, or move it to this tab.";
+export const CHOOSE_AGAIN = "Choose the folder again to pick up changes.";
 export const LOST_ACCESS = "askvault can no longer read this folder. Allow access again, then retry.";
 
 /** What Chrome throws when a folder or file can't be read. */

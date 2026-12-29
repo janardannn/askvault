@@ -13,14 +13,18 @@ export const memoryDb = () => new sqlite3.oo1.DB(":memory:");
 export const ON: EngineConfig = { excluded: [], embedding: { apiKey: "test", model: "fake/embed", providers: ["fake"], allowTraining: false } };
 export const OFF: EngineConfig = { excluded: [], embedding: null };
 
-export async function engineFor(files: Record<string, string> | FakeFolder, config = OFF, db = memoryDb()) {
-  const vault = files instanceof FakeFolder ? files : new FakeFolder(files);
+export async function engineOn(root: FileSystemDirectoryHandle, config = OFF, db = memoryDb()) {
   const seen: IndexStatus[] = [];
-  const engine = new EngineCore({ db, root: vault.handle, onStatus: (s) => seen.push(s), wait: async () => {} });
+  const engine = new EngineCore({ db, root, onStatus: (s) => seen.push(s), wait: async () => {} });
   await engine.configure(config);
   await engine.sync();
   await engine.settled();
-  return { engine, vault, db, seen };
+  return { engine, db, seen };
+}
+
+export async function engineFor(files: Record<string, string> | FakeFolder, config = OFF, db = memoryDb()) {
+  const vault = files instanceof FakeFolder ? files : new FakeFolder(files);
+  return { ...(await engineOn(vault.handle, config, db)), vault };
 }
 
 // Words with the same meaning share a dimension, so rewording can be tested.
