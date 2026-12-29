@@ -10,8 +10,8 @@ import { inputShare } from "./send-cost";
 import { getContextLength } from "./context";
 import { effortFor } from "./effort";
 import type { MessageMeta } from "./engine/protocol";
-import { asBackground, recall } from "./memory/recall";
 import { hasAnswer, messageWithoutLeftOut, modernTools, withLastWords, withoutLeftOutElsewhere } from "./history";
+import { asBackground, recall } from "./memory/recall";
 import { reportsIn, withReports } from "./thorough";
 
 export interface VaultTransportOptions extends VaultAgentOptions {
@@ -21,20 +21,26 @@ export interface VaultTransportOptions extends VaultAgentOptions {
   getLeftOutAnywhere: () => string[];
   /** A report that answers a question in this chat. */
   getReport?: (id: string) => Promise<Report | null>;
+  /** Ids in the memory that are close to a question in meaning. */
+  getClose?: (question: string) => Promise<string[]>;
   /** Gets the original error, and returns the text to show. */
   onError: (err: unknown) => string;
 }
 
+/** Shorter questions often mean the one before: "and what did it cost?" */
+const SHORT = 60;
 const wordsOf = (m: UIMessage) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 export function createVaultTransport(opts: VaultTransportOptions): ChatTransport<UIMessage> {
   /** What went along from the memory, by question. Sent again in the same words, so that providers can reuse what they have read. */
   const recalled = new Map<string, { text: string; ids: string[] }>();
-  const remember = (question: UIMessage | undefined) => {
+  const remember = async (messages: UIMessage[]) => {
     const memory = opts.getMemory?.();
     if (!memory) return recalled.clear();
-    // about the last question too, or "and what did it cost?" would bring up nothing
-    if (question?.role === "user") recalled.set(question.id, recall(memory.graph, wordsOf(question)));
+    const [question, before] = messages.filter((m) => m.role === "user").reverse();
+    if (!question) return;
+    const words = wordsOf(question).length < SHORT && before ? `${wordsOf(question)}\n${wordsOf(before)}` : wordsOf(question);
+    recalled.set(question.id, recall(memory.graph, words, { close: (await opts.getClose?.(words)) ?? [] }));
   };
   const withMemory = (m: UIMessage): UIMessage => {
     const text = recalled.get(m.id)?.text;
@@ -48,9 +54,8 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
       await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
-      const question = messages.at(-1);
-      remember(question);
-      const ids = recalled.get(question?.id ?? "")?.ids;
+      await remember(messages);
+      const ids = recalled.get(messages.at(-1)?.id ?? "")?.ids;
       const about = { model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined, ...(ids?.length && { recalled: ids }) };
       const { onPart, addSpent } = stamp(about, limited);
       const turn = new DirectChatTransport({
