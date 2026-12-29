@@ -15,7 +15,7 @@ export function KeySection({ onKey }: { /** A new key is there. */ onKey: () => 
   const { me, onMe, keyProblem, leaveFor } = useAccount();
   const [busy, setBusy] = useState(false);
   const [replacing, setReplacing] = useState(!!keyProblem);
-  const [result, setResult] = useState<Result>(keyProblem ? { ok: false, text: keyProblem } : null);
+  const [result, setResult] = useState<Result>(null);
   const { key } = me;
 
   async function run(work: () => Promise<Result>) {
@@ -33,6 +33,11 @@ export function KeySection({ onKey }: { /** A new key is there. */ onKey: () => 
   return (
     <>
       <h3>OpenRouter key</h3>
+      {keyProblem && (
+        <p className="set-warning" role="alert">
+          {keyProblem}
+        </p>
+      )}
       {key ? (
         <>
           <Row
