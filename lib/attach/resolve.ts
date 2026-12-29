@@ -6,6 +6,7 @@ import { seenIn } from "@/app/lib/seen-text";
 import type { Report } from "../analysis/types";
 import type { StoredChat } from "../chats";
 import { fold } from "../engine/filters";
+import { allRead } from "../engine/first-reading";
 import { cleanText, countTokens, fitting } from "../engine/parse";
 import type { Engine, MessageMeta } from "../engine/protocol";
 import { fingerprintOf } from "../fingerprint";
@@ -121,6 +122,7 @@ async function wholesOf(link: Link, from: ReadFrom, signal?: AbortSignal): Promi
     case "tag":
     case "dates": {
       const filters = filtersFor(link)!;
+      await allRead(from.engine, signal);
       const { total } = await from.engine.listNotes({ ...filters, limit: 1 });
       if (!total && link.kind === "folder") throw new Error(`There are no notes in the folder "${link.folder}" any more. It may have been moved, renamed or left out.`);
       if (!total && link.kind === "tag") throw new Error(`No note has the tag #${link.tag} any more.`);

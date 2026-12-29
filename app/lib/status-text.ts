@@ -43,6 +43,12 @@ export function describeStatus(s: IndexStatus | null, instead: Instead = null): 
   }
 }
 
+/** While every note is being read once, which a step that looks something up waits for. Null at any other time. */
+export function waitingFor(s: IndexStatus | null): string | null {
+  if (!s || s.updatedAt !== null || s.state === "error") return null;
+  return `Waiting for your notes to be read${s.total ? `, ${count(s.done ?? 0)} of ${count(s.total)} so far` : ""}`;
+}
+
 /** Where the thing that's wrong can be put right. */
 export function settingsForStatus(s: IndexStatus | null): SettingsSection {
   if (s?.state !== "error") return "vault";

@@ -6,6 +6,7 @@
 
 import type { Attached, AttachedDocument, AttachedGroup, AttachedNote, AttachedPicture, AttachedRecord, Link, QuestionMeta } from "./attach/types";
 import { LOST_ACCESS } from "./engine/errors";
+import { withoutUnread } from "./engine/first-reading";
 import { NO_NOTES } from "./engine/none";
 import type { Filters, MessageMeta, NotePlace } from "./engine/protocol";
 import { fingerprintOf, isFingerprint } from "./fingerprint";
@@ -101,7 +102,11 @@ const isHarmless = (v: string) => v === NO_NOTES || v === LOST_ACCESS || HARMLES
 /** This one goes on with the headings of the note. */
 const NO_HEADING = new RegExp(`^${QUOTED} has no heading ${QUOTED}\\.`);
 
-const noteError: Copy = (v) => (typeof v !== "string" ? undefined : isHarmless(v) ? v : (NO_HEADING.exec(v)?.[0] ?? NOT_KEPT));
+const noteError: Copy = (v) => {
+  if (typeof v !== "string") return undefined;
+  const why = withoutUnread(v);
+  return isHarmless(why) ? why : (NO_HEADING.exec(why)?.[0] ?? NOT_KEPT);
+};
 
 /** Every tool the assistant has, or had in earlier versions. */
 export const TOOLS: Record<string, KeptTool> = {

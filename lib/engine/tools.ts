@@ -1,9 +1,10 @@
 /** The five read-only tools the assistant gets, and the limits it can't get around. */
 
-import { tool } from "ai";
+import { tool, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 import { EngineError } from "./errors";
 import { dayOf, fold, folderOf } from "./filters";
+import { Patience } from "./first-reading";
 import type { Engine, ExactResult, Filters, NoteList, NotePage, RelatedNote, SectionHit } from "./protocol";
 
 const EXACT_SHOWN = 40;
@@ -20,13 +21,14 @@ export const filterInputs = {
  * `matches` is how many sections a search returns unless the model asks for
  * another number. The notes from `getLinked` can be read whatever the limits say.
  */
-export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 8, getLinked: () => string[] = () => []) {
+export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 8, getLinked: () => string[] = () => [], patience = new Patience(engine)) {
   const most = matches * 2.5;
   /** Runs a tool inside the user's limits, or answers `none` when nothing can match both. */
-  const within = async <T>(asked: Filters, none: T, work: (filters: Filters) => Promise<T>): Promise<T> => {
-    const filters = narrow(getFilters(), asked);
-    return filters ? work(filters) : none;
-  };
+  const within = <T>(call: ToolExecutionOptions, asked: Filters, none: T, work: (filters: Filters) => Promise<T>): Promise<T> =>
+    patience.run(call, async () => {
+      const filters = narrow(getFilters(), asked); // as they are now, since they can change during a wait
+      return filters ? work(filters) : none;
+    });
   /** The note a path means, once it is known to be inside the user's limits. Nothing else is said about one that isn't. */
   const permitted = async (path: string): Promise<{ real: string; allowed: Set<string> | null }> => {
     const allowed = await allowedPaths(engine, getFilters(), getLinked());
@@ -45,17 +47,19 @@ export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 
         ...filterInputs,
         limit: z.number().optional().describe(`How many sections, at most ${most}. Default ${matches}.`),
       }),
-      execute: ({ query, limit, ...asked }): Promise<SectionHit[]> =>
-        within(asked, [], (filters) => engine.search(query, { filters, limit: clamp(limit, matches, most), rerank: true })),
+      execute: ({ query, limit, ...asked }, call): Promise<SectionHit[]> =>
+        within(call, asked, [], (filters) => engine.search(query, { filters, limit: clamp(limit, matches, most), rerank: true })),
+      toModelOutput: patience.tell,
     }),
     find_exact: tool({
       description: `Find every place some exact text appears, ignoring case. The totals are complete; the first ${EXACT_SHOWN} lines are listed. Use it to count, or to find every mention.`,
       inputSchema: z.object({ text: z.string().describe("The exact text, usually a name or a short phrase."), ...filterInputs }),
-      execute: ({ text, ...asked }): Promise<ExactResult> =>
-        within(asked, { matches: 0, notes: 0, hits: [] }, async (filters) => {
+      execute: ({ text, ...asked }, call): Promise<ExactResult> =>
+        within(call, asked, { matches: 0, notes: 0, hits: [] }, async (filters) => {
           const found = await engine.findExact(text, filters);
           return { ...found, hits: found.hits.slice(0, EXACT_SHOWN) };
         }),
+      toModelOutput: patience.tell,
     }),
     list_notes: tool({
       description:
@@ -69,10 +73,11 @@ export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 
         limit: z.number().optional().describe("At most 100. Default 30."),
         offset: z.number().optional().describe("How many to skip, to see the next ones."),
       }),
-      execute: ({ sort, limit, offset, ...asked }): Promise<NoteList> =>
-        within(asked, { total: 0, notes: [] }, (filters) =>
+      execute: ({ sort, limit, offset, ...asked }, call): Promise<NoteList> =>
+        within(call, asked, { total: 0, notes: [] }, (filters) =>
           engine.listNotes({ ...filters, sort, offset, limit: clamp(limit, 30, 100) }),
         ),
+      toModelOutput: patience.tell,
     }),
     read_note: tool({
       description: "Read a note, or one heading in it. Long notes come in pages; ask for the next page when you need it.",
@@ -81,16 +86,26 @@ export function vaultTools(engine: Engine, getFilters: () => Filters, matches = 
         heading: z.string().optional().describe("Read only this heading and what is below it."),
         page: z.number().optional().describe("Which page, starting at 1."),
       }),
-      execute: async ({ path, heading, page }): Promise<NotePage> => engine.readNote((await permitted(path)).real, { heading, page }),
+      execute: async ({ path, heading, page }, call): Promise<NotePage> => {
+        const read = async () => engine.readNote((await permitted(path)).real, { heading, page });
+        if (!(await patience.isOver())) {
+          // it comes from the folder itself, so with the right path there is nothing to wait for
+          const now = await read().catch(() => null);
+          if (now?.path === path) return now;
+        }
+        return patience.run(call, read);
+      },
     }),
     related_notes: tool({
       description: "Notes this one links to, notes that link to it, and similar notes.",
       inputSchema: z.object({ path: z.string().describe("The path exactly as another tool returned it.") }),
-      execute: async ({ path }): Promise<RelatedNote[]> => {
-        const { real, allowed } = await permitted(path);
-        if (!allowed) return engine.related(real, 15);
-        return (await engine.related(real, 50)).filter((n) => allowed.has(n.path)).slice(0, 15);
-      },
+      execute: ({ path }, call): Promise<RelatedNote[]> =>
+        patience.run(call, async () => {
+          const { real, allowed } = await permitted(path);
+          if (!allowed) return engine.related(real, 15);
+          return (await engine.related(real, 50)).filter((n) => allowed.has(n.path)).slice(0, 15);
+        }),
+      toModelOutput: patience.tell,
     }),
   };
 }
