@@ -14,6 +14,7 @@ test("steps in the memory read like the others", () => {
   expect(toolText(looked({ entries: [], total: 9 })).result).toBe("nothing found");
   expect(toolText(kept(["The boat"]))).toMatchObject({ did: "Changed the memory", result: "1 change" });
   expect(toolText(kept([])).did).toBe("Left the memory as it was");
+  expect(toolText({ ...kept([]), state: "output-error", output: undefined, errorText: "No." } as never).did).toBe("Couldn’t change the memory");
   expect(summarize([looked(found), kept(["The boat"])])).toBe("Looked in the memory, changed the memory");
 });
 

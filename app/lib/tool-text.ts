@@ -104,7 +104,7 @@ export function toolText(part: any): ToolText {
     }
     case "tool-remember": {
       const changed = list(output?.changed).length;
-      return { icon: "memory", doing: "Changing the memory", did: ok && !changed ? "Left the memory as it was" : "Changed the memory", result: changed ? plural(changed, "change") : undefined };
+      return { icon: "memory", doing: "Changing the memory", did: changed ? "Changed the memory" : ok ? "Left the memory as it was" : "Couldn’t change the memory", result: changed ? plural(changed, "change") : undefined };
     }
     default: {
       const name = part.type.replace(/^tool-/, "").replace(/_/g, " ");

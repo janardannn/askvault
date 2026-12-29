@@ -2,16 +2,17 @@
 /** The memory in the whole window: its tab, its settings, what goes along with a question, and learning. */
 
 import "fake-indexeddb/auto";
+import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
-import { keepOpen } from "@/lib/lock-store";
+import { dropKept, keepOpen } from "@/lib/lock-store";
 import { makeLock } from "@/lib/lock";
 import { LockedItems } from "@/lib/locked-items";
 import { Memory } from "@/lib/memory/memory";
 import { saveSettings } from "@/lib/settings";
 import { FakeRemote } from "./fake-remote";
 import { stubBrowser, until } from "./helpers";
-import { $, $$, ask, closeApp, control, eventually, openApp, press, resetApp } from "./ui-app";
+import { $, $$, ask, closeApp, control, eventually, openApp, press, resetApp, type } from "./ui-app";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const says = (text: string) =>
@@ -154,4 +155,20 @@ test("notes are read once the price was shown, folder by folder", async () => {
   await until(() => $(".learn-notes")?.textContent?.includes("1 new entry"));
   expect(JSON.stringify(bodies)).toContain("The harbour was quiet.");
   expect(JSON.stringify(bodies)).not.toContain("Secret plan");
+});
+
+test("a locked memory says so at the message box, and one press leads to the passphrase", async () => {
+  await prepare();
+  await dropKept();
+  saveSettings({ memory: { use: true, learn: false } });
+  await openApp({ remote });
+  const button = await until(() => control("Memory is locked", $(".composer")!));
+  await ask("Where does Marlin lie in winter?");
+  expect(JSON.stringify(bodies)).not.toContain("A 1978 sloop.");
+  await act(async () => button.click());
+  const field = await until(() => $<HTMLTextAreaElement>(".memory-view textarea"));
+  await type(field, "a fine passphrase");
+  await act(async () => field.form!.requestSubmit());
+  await until(() => $(".memory-view")!.textContent!.includes("2 entries"));
+  expect(control("Memory is locked", $(".composer")!)).toBeFalsy();
 });

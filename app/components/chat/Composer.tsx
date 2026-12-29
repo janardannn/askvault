@@ -109,7 +109,7 @@ export function Composer({
   /** Gets the switch as it is, for questions that don't come from the box. */
   onWeb?: (on: boolean) => void;
   /** Whether this chat uses the memory. Null while there is none to use. */
-  remembers?: boolean | null;
+  remembers?: boolean | "locked" | null;
   onRemembers?: (on: boolean) => void;
   onUnsent?: (now: Unsent | null) => void;
   onSending?: (now: Sending) => void;
@@ -124,7 +124,7 @@ export function Composer({
 }) {
   const { engine } = useWorkspace();
   const { facets } = useVault();
-  const { openSettings } = useActions();
+  const { openMemory, openSettings } = useActions();
   const { textOf } = usePrompts();
   const idx = useNoteIndex();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -553,7 +553,15 @@ export function Composer({
             <span>Web</span>
           </button>
         )}
-        {remembers !== null && !thorough && (
+        {remembers === "locked" && !thorough && (
+          <button type="button" className="tool-btn" title="Your memory is locked. Give your passphrase to use it in your chats" onClick={() => openMemory()}>
+            <Icon name="lock" size={15} />
+            <span>
+              Memory<span className="visually-hidden"> is locked</span>
+            </span>
+          </button>
+        )}
+        {typeof remembers === "boolean" && !thorough && (
           <button
             type="button"
             className={`tool-btn ${remembers ? "on" : ""}`}

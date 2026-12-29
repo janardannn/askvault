@@ -21,7 +21,7 @@ import { isWhole, onlyIn, reportsIn, thoroughIn, withReports } from "@/lib/thoro
 import { useActions, type Mode } from "@/lib/use-actions";
 import { announce } from "@/lib/use-announce";
 import { useChatSession, type ThoroughQuestion } from "@/lib/use-chat-session";
-import { useMemory } from "@/lib/use-memory";
+import { useMemory, useSafeState } from "@/lib/use-memory";
 import { useThorough } from "@/lib/use-thorough";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -120,6 +120,7 @@ export function ChatView(props: ChatViewProps) {
   const { messages, events, model, busy } = session;
   const { space, reuse } = useSettings().chat;
   const { memory } = useMemory();
+  const isLocked = useSafeState().is === "closed";
   const { use: uses } = useSettings().memory;
   const room = roomFor(cachedContextLength(model), space);
   const withReportsIn = (room: number) => reports && withReports(messages, (id) => reports.find((r) => r.id === id), { vaultId: workspace.vaultId, room });
@@ -327,7 +328,7 @@ export function ChatView(props: ChatViewProps) {
           unsent={drafts.get(id)}
           web={empty ? undefined : (lastQuestion(messages)?.metadata as Partial<QuestionMeta> | undefined)?.web === true}
           onWeb={keepWeb}
-          remembers={memory && uses ? props.remembers : null}
+          remembers={!uses ? null : memory ? props.remembers : isLocked ? "locked" : null}
           onRemembers={props.onRemembers}
           onUnsent={keepUnsent}
           onSending={setSending}

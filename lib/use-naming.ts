@@ -6,8 +6,14 @@ import { deriveTitle, setChatName, type StoredChat } from "./chats";
 import { namesFolder } from "./history";
 import { excludedAnywhere, getSettings } from "./settings";
 
-const textOf = (chat: StoredChat, role: "user" | "assistant") =>
-  (chat.messages.find((m) => m.role === role)?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ").trim();
+/** The first that has any: an answer can also be a question back, with nothing but choices. */
+const textOf = (chat: StoredChat, role: "user" | "assistant") => {
+  for (const m of chat.messages) {
+    const text = m.role === role ? m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ").trim() : "";
+    if (text) return text;
+  }
+  return "";
+};
 
 /** Gives chats that were answered in this tab a name, once each. The first words of the question stay when that doesn't work. */
 export function useNaming({ on, chats, mine, busy, name = nameChat, onNamed }: {

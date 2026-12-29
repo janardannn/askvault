@@ -47,7 +47,7 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
         <PassphraseForm key="open" safe={safe} mode="open" />
       ) : (
         <>
-          <Row title="Open in this browser" hint="Until you close this tab, or for 7 days if you chose that.">
+          <Row title="Open in this browser" hint="Until you close or reload this tab, or for 7 days if you chose that.">
             <button type="button" className="ghost-sm" onClick={() => void safe.close()}>
               <Icon name="lock" size={14} />
               Lock now
