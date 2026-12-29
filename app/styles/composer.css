@@ -58,7 +58,7 @@
   box-shadow: 0 8px 22px -10px var(--accent);
   transition: background 0.2s, box-shadow 0.3s, transform 0.25s var(--spring);
 }
-.send:hover:not(:disabled) { background: var(--cta-hover); box-shadow: 0 10px 28px -8px var(--accent); }
+.send:hover:not(:disabled) { background: var(--cta-hover); }
 .send:hover:not(:disabled) .icon-send { transform: translateY(-1.5px); }
 .send .icon { transition: transform 0.25s var(--spring); }
 .send:disabled { background: var(--bg-3); color: var(--faint); box-shadow: none; }
@@ -71,7 +71,7 @@
 .chip > .icon, .chip-open > .icon { color: var(--accent-soft); }
 .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button, .chip-remove { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; padding: 0; border: none; border-radius: 5px; background: none; color: var(--muted); }
-.chip button:hover, .chip-remove:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+.chip button:hover, .chip-remove:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
 .chips-clear { padding: 3px 7px; border: none; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; }
 .chips-clear:hover { color: var(--text); background: var(--hover); }
 
@@ -79,7 +79,6 @@
 .link-row { max-height: 96px; margin-bottom: 3px; overflow-y: auto; }
 .link-chip { padding-left: 4px; }
 .chip-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; padding: 0 5px; border: none; border-radius: 5px; background: none; }
-button.chip-open:hover { background: rgba(255, 255, 255, 0.08); }
 button.chip-open:hover .chip-text { text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
 .chip-size { flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chip-why { display: inline-flex; align-items: center; flex-shrink: 0; gap: 4px; color: var(--warn); font-size: 12px; }

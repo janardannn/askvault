@@ -16,7 +16,7 @@
 }
 .primary { padding: 12px 22px; font-size: 15px; }
 .primary-sm { padding: 7px 16px; font-size: 13px; min-height: 34px; }
-.primary:hover:not(:disabled), .primary-sm:hover:not(:disabled) { background: var(--cta-hover); box-shadow: 0 12px 34px -12px var(--accent); }
+.primary:hover:not(:disabled), .primary-sm:hover:not(:disabled) { background: var(--cta-hover); }
 .primary:active:not(:disabled), .primary-sm:active:not(:disabled), .ghost-sm:active:not(:disabled), .tool-btn:active, .pill:active, .icon-btn:active:not(:disabled), .send:active:not(:disabled) { transform: scale(0.965); }
 .primary:disabled, .primary-sm:disabled { background: var(--bg-3); color: var(--faint); box-shadow: none; }
 
@@ -37,11 +37,8 @@
 }
 .ghost { border-color: transparent; background: none; box-shadow: none; padding: 9px; }
 .ghost-sm, .tool-btn { padding: 6px 14px; min-height: 34px; }
-.ghost:hover:not(:disabled), .ghost-sm:hover:not(:disabled), .tool-btn:hover, .tool-btn[aria-expanded="true"] {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.065);
-  border-color: var(--border-strong);
-}
+.ghost:hover:not(:disabled), .ghost-sm:hover:not(:disabled), .tool-btn:hover, .tool-btn[aria-expanded="true"] { color: var(--text); border-color: var(--border-strong); }
+.tool-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.065); }
 .ghost-sm:disabled { color: var(--faint); opacity: 0.7; }
 .ghost.danger, .ghost-sm.danger, .icon-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 
@@ -58,7 +55,7 @@
   color: var(--muted);
   transition: color 0.18s, background 0.18s, transform 0.25s var(--spring);
 }
-.icon-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
+.icon-btn:hover { color: var(--text); background: var(--hover); }
 .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { color: var(--accent-soft); background: var(--accent-quiet); }
 .topbar .icon-btn[aria-expanded="true"] { background: none; color: var(--text); }
 .icon-btn.danger { width: auto; padding: 0 10px; font-size: 12px; }
@@ -91,7 +88,7 @@
   font-size: 13px;
   transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
-.pill:hover { color: var(--text); border-color: var(--border-strong); background: var(--hover); }
+.pill:hover { color: var(--text); border-color: var(--border-strong); }
 .pill[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: var(--accent-quiet); }
 
 .count { color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }

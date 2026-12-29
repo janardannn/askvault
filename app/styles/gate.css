@@ -38,19 +38,6 @@
 .lead strong, .fineprint strong { color: var(--text); font-weight: 600; }
 .error { color: var(--danger); font-size: 13px; }
 
-.spotlight { position: relative; }
-.spotlight::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  opacity: 0;
-  pointer-events: none;
-  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%);
-  transition: opacity 0.5s var(--ease-quint);
-}
-.spotlight:hover::after { opacity: 1; }
-
 /* ---- signing in and setting up ---- */
 .gate-wide { max-width: 640px; }
 .gate .primary { width: 100%; min-height: 46px; }
@@ -165,7 +152,7 @@
 /* ---- opening notes, and what else can be opened ---- */
 .other-ways { display: grid; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
 .other-ways .list-row { gap: 13px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--r-card); background: var(--well); text-align: left; }
-.other-ways .list-row:hover:not(:disabled) { border-color: var(--border-strong); background: var(--hover); }
+.other-ways .list-row:hover:not(:disabled) { border-color: var(--border-strong); background: var(--well); }
 .other-ways .list-row > .icon:first-child { color: var(--accent-soft); }
 .other-ways .list-main { white-space: normal; font-weight: 550; line-height: 1.4; }
 .other-ways .list-main small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }

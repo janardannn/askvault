@@ -131,5 +131,5 @@
 .standing .text-btn { flex-shrink: 0; }
 
 .person { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; margin-left: 4px; border: 1px solid var(--accent-line); border-radius: 99px; background: var(--accent-quiet); color: var(--accent-soft); font-size: 13px; font-weight: 650; transition: border-color 0.2s, background 0.2s, transform 0.3s var(--spring); }
-.person:hover { border-color: var(--accent-soft); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.person:hover { border-color: var(--accent-soft); }
 .person:active { transform: scale(0.94); }

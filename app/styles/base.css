@@ -4,7 +4,7 @@
   --bg-1: #0b0b10;
   --bg-2: #111118;
   --bg-3: #1b1b25;
-  --hover: rgba(255, 255, 255, 0.05);
+  --hover: rgba(255, 255, 255, 0.035); /* only for what has no edge of its own; the rest shows it there */
   --well: rgba(255, 255, 255, 0.025);
 
   --border-subtle: rgba(255, 255, 255, 0.06);
@@ -25,7 +25,7 @@
 
   /* the main button: light instead of loud */
   --cta: #e8e4ff;
-  --cta-hover: #f8f6ff;
+  --cta-hover: #d5cdfb; /* deeper, not brighter */
   --cta-text: #15112a;
 
   /* one colour for each kind of thing, the same everywhere */

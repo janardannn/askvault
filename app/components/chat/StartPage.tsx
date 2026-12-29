@@ -8,7 +8,6 @@ import type { StoredChat } from "@/lib/chats";
 import { meaningIsOn, useMeaningOffer, useSettings } from "@/lib/settings";
 import { useActions, type Mode } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
-import { useSpotlight } from "@/lib/use-spotlight";
 import { useInstead, useWorkspace } from "@/lib/use-workspace";
 import { Gem } from "../Gem";
 import { ReportState } from "../thorough/ReportState";
@@ -33,7 +32,6 @@ export function StartPage({
   const { openNote, openChat, openReport, draft, openSettings } = useActions();
   const without = useInstead() === "no notes";
   const thorough = mode === "thorough" && !without;
-  useSpotlight();
   const recent = [...(notes ?? [])].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, RECENT);
   const starters = thorough ? thoroughStarters(facets) : askStarters(facets, recent);
   const pick = (s: Starter) => (thorough ? draft(s.text, { mode: "thorough", filters: s.filters }) : onAsk(s.text));

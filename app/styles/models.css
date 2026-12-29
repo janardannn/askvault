@@ -1,6 +1,7 @@
 .switcher { position: relative; min-width: 0; }
 .switcher-trigger { display: flex; align-items: center; gap: 7px; max-width: 100%; min-height: 34px; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--r-btn); background: var(--well); box-shadow: var(--sheen); font-size: 13px; transition: border-color 0.18s, background 0.18s; }
-.switcher-trigger:hover, .switcher-trigger[aria-expanded="true"] { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.065); }
+.switcher-trigger:hover, .switcher-trigger[aria-expanded="true"] { border-color: var(--border-strong); }
+.switcher-trigger[aria-expanded="true"] { background: rgba(255, 255, 255, 0.065); }
 .switcher-trigger > .icon { color: var(--faint); }
 .switcher-label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .switcher-menu { right: 0; width: min(760px, calc(100vw - 32px)); max-height: min(620px, 78dvh); padding: 8px; overflow-y: auto; }

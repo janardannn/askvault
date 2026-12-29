@@ -32,7 +32,7 @@
   text-align: left;
 }
 .piece > .icon { color: var(--accent-soft); }
-button.piece:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+button.piece:hover { border-color: var(--accent); }
 .piece-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .piece-size, .piece-cut { flex-shrink: 0; color: var(--faint); white-space: nowrap; }
 .piece-cut { color: var(--warn); }
@@ -83,7 +83,7 @@ button.question-cost:hover { color: var(--text); text-decoration-color: currentC
 .web-pages ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .web-pages li { min-width: 0; max-width: 100%; }
 .web-pages a { display: flex; align-items: center; gap: 7px; min-height: 28px; max-width: 320px; padding: 2px 11px; border: 1px solid var(--border); border-radius: var(--r-small); background: var(--well); color: var(--text); text-decoration: none; }
-.web-pages a:hover { border-color: var(--border-strong); background: var(--hover); }
+.web-pages a:hover { border-color: var(--border-strong); }
 .web-page-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .web-page-site { flex-shrink: 0; max-width: 130px; overflow: hidden; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
 
@@ -153,7 +153,7 @@ button.step-line[aria-expanded="true"] > .icon:last-child { transform: rotate(18
 
 /* ---- a found section ---- */
 .found { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 8px 11px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--well); text-align: left; transition: border-color 0.18s, background 0.18s; }
-.found:hover { border-color: var(--accent-line); background: var(--hover); }
+.found:hover { border-color: var(--accent-line); }
 .found-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; font-size: 12px; }
 .found-path { color: var(--accent-soft); overflow-wrap: anywhere; }
 .found-where { color: var(--muted); overflow-wrap: anywhere; }
@@ -204,7 +204,7 @@ button.step-line[aria-expanded="true"] > .icon:last-child { transform: rotate(18
   text-align: left;
   transition: border-color 0.18s, background 0.18s, transform 0.25s var(--spring);
 }
-.choice:hover:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); transform: translateY(-1px); }
+.choice:hover:not(:disabled) { border-color: var(--accent); }
 .choice:active:not(:disabled) { transform: scale(0.97); }
 .choice:disabled { border-color: var(--border-subtle); background: none; color: var(--faint); }
 .choice.picked { border-color: var(--accent-line); color: var(--text); }
