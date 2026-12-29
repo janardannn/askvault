@@ -16,11 +16,19 @@ export interface Teacher {
 /** What one change did, in words such as "added “Berth in Oslo”". */
 export const didIn = (graph: Graph, id: string) => graph.learned.find((l) => l.id === id)?.did ?? [];
 
-async function teach(memory: Memory, material: string, from: Origin, { ask, model, signal }: Teacher) {
-  try {
-    const taught = await learnFrom(material, memory.graph, { ask, model, signal });
-    if (taught) memory.paid(taught.reply.cost);
+/** The material has something from a folder that is left out by now. */
+class LeftOut extends Error {}
+
+/** `hasLeftOut` is asked before every request, and again before anything is learned, since a folder can be left out at any time. */
+async function teach(memory: Memory, material: string, from: Origin, { ask, model, signal }: Teacher, hasLeftOut = () => false) {
+  const check = () => {
     signal.throwIfAborted();
+    if (hasLeftOut()) throw new LeftOut();
+  };
+  try {
+    const taught = await learnFrom(material, memory.graph, { ask: (request) => (check(), ask(request)), model, signal });
+    if (taught) memory.paid(taught.reply.cost);
+    check();
     return taught && { id: memory.steps(taught.steps, from) };
   } catch (err) {
     if (err instanceof Unfinished) memory.paid(err.reply.cost); // it broke off, but was paid for
@@ -28,12 +36,18 @@ async function teach(memory: Memory, material: string, from: Origin, { ask, mode
   }
 }
 
-/** Learns from what is new in a chat. Rejects when the model couldn't be asked, and the chat stays to be done. */
-export async function learnFromChat(memory: Memory, chat: StoredChat, teacher: Teacher): Promise<void> {
+/**
+ * Learns from what is new in a chat. Rejects when the model couldn't be asked, and the chat stays to be done.
+ * `hasLeftOut` is about all of the chat: a later answer can repeat what an earlier one read.
+ */
+export async function learnFromChat(memory: Memory, chat: StoredChat, teacher: Teacher, hasLeftOut: () => boolean): Promise<void> {
   const last = chat.messages.at(-1);
   if (!last) return;
   const material = materialIn(chat, memory.graph.seen[chat.id]);
-  if (material) await teach(memory, material.text, { kind: "chat", id: chat.id, title: chat.title, at: chat.updatedAt }, teacher);
+  if (material)
+    await teach(memory, material.text, { kind: "chat", id: chat.id, title: chat.title, at: chat.updatedAt }, teacher, hasLeftOut).catch((err) => {
+      if (!(err instanceof LeftOut)) throw err;
+    });
   // also after an answer that made no sense: asking again would cost the same and hardly go better
   memory.sawChat(chat.id, last.id, null);
 }

@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+/** What learning and the memory never send: folders that are left out, what was said while they were off, and what was deleted. */
+
+import "fake-indexeddb/auto";
+import { act } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Report } from "@/lib/analysis/types";
+import { putChat, type StoredChat } from "@/lib/chats";
+import { dropKept, keepOpen } from "@/lib/lock-store";
+import { makeLock } from "@/lib/lock";
+import { LockedItems } from "@/lib/locked-items";
+import { Memory } from "@/lib/memory/memory";
+import { putReport } from "@/lib/reports";
+import { getSettings, leaveOut, saveSettings } from "@/lib/settings";
+import { FakeRemote } from "./fake-remote";
+import { allSaved, serverInUse } from "./fake-server";
+import { stubBrowser, until } from "./helpers";
+import { $, $$, ask, closeApp, control, openApp, press, resetApp, toolCall, type } from "./ui-app";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const says = (text: string) =>
+  new Response(`data: ${JSON.stringify({ id: "x", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 9, completion_tokens: 9, total_tokens: 18, cost: 0.0002 } })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+const NOTHING = JSON.stringify({ steps: [] });
+const isLearning = (body: any) => /<said by=|<note name=/.test(JSON.stringify(body.messages));
+let bodies: any[];
+let answer: (body: any) => Response | Promise<Response>;
+let learns: (body: any) => Response | Promise<Response>;
+let remote: FakeRemote;
+const learned = () => bodies.filter(isLearning).map((b) => JSON.stringify(b.messages));
+const pause = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+
+const NOTES = { "Private/Health.md": { text: "# Health\n\nTablets for the heart.", date: "2026-01-02" }, "Work/Two.md": { text: "# Two\n\nPlan.", date: "2026-01-03" } };
+const long = (what: string) => ({ text: `# ${what}\n\n${`${what} secret words. `.repeat(1_400)}`, date: "2026-01-02" });
+const said = (role: string, id: string, text: string, more: object[] = [], metadata?: object) => ({ id, role, parts: [...more, { type: "text", text }], ...(metadata && { metadata }) });
+const quiet = (over: Omit<Partial<StoredChat>, "messages"> & { messages: any[] }): StoredChat => ({ id: "c1", title: "Talk", model: "nvidia/super:free", vaultLabel: "x", createdAt: 1, updatedAt: Date.now() - 20 * 60_000, ...over });
+
+/** A passphrase that is open in this browser, and a memory behind it. */
+async function prepare({ learn = true, open = true } = {}) {
+  remote = new FakeRemote();
+  const { saved, key } = await makeLock("a fine passphrase", 100_000);
+  await new LockedItems(remote, "lock").save("key", JSON.stringify(saved));
+  await keepOpen(key, "ada", saved.salt);
+  const memory = await Memory.open(remote, key, 0);
+  memory.steps([{ do: "add", id: "sea", kind: "theme", title: "Sailing" }], { kind: "self", id: "", title: "", at: 1 });
+  await memory.save();
+  memory.close();
+  if (!open) await dropKept();
+  saveSettings({ memory: { use: true, learn } });
+  return key;
+}
+const inFront = (s: string) => $$(`.view:not([hidden]) ${s}`);
+const answered = (n: number) => until(() => inFront(".msg-foot").length === n);
+const toMemorySettings = async () => {
+  await press("Settings");
+  await press("Memory", await until(() => $(".settings-nav")));
+};
+const closeSettings = () => press(/Close/, $("[role=dialog]") ?? document);
+
+beforeEach(async () => {
+  await resetApp();
+  bodies = [];
+  answer = () => says("Fine.");
+  learns = () => says(NOTHING);
+  const rest = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    if (!String(url?.url ?? url).includes("/chat/completions")) return rest(url, init);
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return isLearning(body) ? learns(body) : answer(body);
+  });
+});
+afterEach(async () => {
+  await closeApp();
+  stubBrowser();
+  vi.unstubAllGlobals();
+});
+
+// ---- chats that say something from a folder that is left out by now
+
+test("an answer from a folder that was left out since isn't learned from when the memory opens, nor tried again", async () => {
+  await prepare({ open: false });
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  answer = (b) => (b.messages.at(-1).role === "tool" ? says("You take tablets for your heart.") : toolCall("read_note", { path: "Private/Health.md" }));
+  await ask("What do I take?");
+  await answered(1);
+  await act(async () => leaveOut("v1", ["Private"]));
+  await press("New chat");
+  await act(async () => (await until(() => control("Memory is locked", $(".view:not([hidden]) .composer")!))).click());
+  const field = await until(() => $<HTMLTextAreaElement>(".memory-view textarea"));
+  await type(field, "a fine passphrase");
+  await act(async () => field.form!.requestSubmit());
+  await until(() => $(".memory-view")!.textContent!.includes("1 entr"));
+  await pause();
+  expect(learned()).toEqual([]);
+  await act(async () => leaveOut("v1", [])); // taken back: what was passed over stays so
+  await pause();
+  expect(learned()).toEqual([]);
+});
+
+const report = { id: "r1", title: "Heart", question: "What do I take?", scope: { kind: "relevant" }, model: "m", vaultId: "v1", vaultLabel: "x", state: "done", notes: [{ path: "Private/Health.md", findings: [{}] }], unsure: [], droppedQuotes: 0, markdown: "Tablets for the heart.", estimatedCost: 0, cost: 0, createdAt: 1, updatedAt: 2 } as unknown as Report;
+const thorough = { id: "a0", role: "assistant", parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, report: "r1" } }] };
+const linkTo = (kind: string, id: string) => ({ type: "data-attached", data: { kind, id, title: "Heart", tokens: 5, text: "You take tablets.", paths: [] } });
+
+test.each<[string, any[]]>([
+  ["a report in the chat", [said("user", "q0", "What do I take?"), thorough, said("user", "q", "And how many?"), said("assistant", "a", "Two tablets.")]],
+  ["a report it was linked to", [said("user", "q", "How many?", [linkTo("report", "r1")]), said("assistant", "a", "Two tablets.")]],
+  ["a chat it was linked to", [said("user", "q", "How many?", [linkTo("chat", "c0")]), said("assistant", "a", "Two tablets.")]],
+  ["a report that is gone, so that nobody knows", [thorough, said("user", "q", "And how many?"), said("assistant", "a", "Two tablets.")].map((m) => (m === thorough ? { ...m, parts: [{ type: "data-thorough", data: { scope: { kind: "relevant" }, report: "gone" } }] } : m))],
+])("the same when it only comes from %s", async (_, messages) => {
+  await prepare();
+  await putReport(report);
+  await putChat(quiet({ id: "c0", memory: false, messages: [said("user", "q", "What do I take?"), said("assistant", "a", "Tablets.", [{ type: "tool-read_note", toolCallId: "t", state: "output-available", input: { path: "Private/Health.md" }, output: { path: "Private/Health.md", content: "x", page: 1, pages: 1 } }])] }));
+  await putChat(quiet({ messages }));
+  leaveOut("v1", ["Private"]);
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await pause(500);
+  expect(learned()).toEqual([]);
+});
+
+test("the same chats are learned from while nothing is left out", async () => {
+  await prepare();
+  await putReport(report);
+  await putChat(quiet({ messages: [thorough, said("user", "q", "And how many?"), said("assistant", "a", "Two tablets.")] }));
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => learned().length === 1);
+});
+
+test("a folder that is left out while its chat is being read teaches nothing", async () => {
+  const key = await prepare();
+  let go = () => {};
+  learns = () => new Promise((r) => (go = () => r(says(JSON.stringify({ steps: [{ do: "add", id: "a", kind: "theme", title: "Heart tablets", text: "" }] })))));
+  await putChat(quiet({ messages: [said("user", "q", "What do I take?"), said("assistant", "a", "Tablets (Private/Health.md:3).")] }));
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await until(() => learned().length === 1);
+  leaveOut("v1", ["Private"]);
+  go();
+  await pause();
+  const memory = await Memory.open(remote, key);
+  expect(Object.values(memory.graph.nodes).map((n) => n.title)).toEqual(["Sailing"]);
+  expect(memory.graph.seen).toEqual({ c1: "a" });
+  expect(memory.graph.spent).toBeCloseTo(0.0002); // it was paid for all the same
+});
+
+test("a folder that was left out on another device counts as well", async () => {
+  await prepare();
+  await putChat(quiet({ updatedAt: Date.now() - 10 * 60_000 + 700, messages: [said("user", "q", "What do I take?"), said("assistant", "a", "Tablets (Private/Health.md:3).")] }));
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await allSaved();
+  serverInUse().put("setting", "settings", { ...getSettings(), excluded: { v1: ["Private"] } });
+  await pause(1_200);
+  expect(learned()).toEqual([]);
+});

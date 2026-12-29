@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { StoredChat } from "../chats";
+import { leftOutIn } from "../left-out";
+import { catchUp } from "../settings";
 import { useGraph } from "../use-memory";
 import { nextToLearn } from "./from-chat";
 import type { Memory } from "./memory";
@@ -52,8 +54,9 @@ export function useLearning({
       const control = (stop.current = new AbortController());
       setLearning(true);
       void inTurn(async () => {
-        await memory.refresh(); // another device may have been there first
-        await learnFromChat(memory, next.chat, teach.current(control.signal, next.chat.model));
+        // another device may have been there first, or have left out a folder
+        const [hasLeftOut] = await Promise.all([leftOutIn(next.chat), memory.refresh(), catchUp()]);
+        await learnFromChat(memory, next.chat, teach.current(control.signal, next.chat.model), hasLeftOut);
         failed.delete(next.chat.id);
       })
         .catch((err) => {

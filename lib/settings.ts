@@ -1,6 +1,7 @@
 /** The person's settings, saved in their database. */
 
 import { AUTO_FREE } from "./catalog";
+import { deskIfOpen } from "./desk";
 import { asChoice, type EffortChoice } from "./effort";
 import type { EngineConfig } from "./engine/protocol";
 import { byField, stored, useStored } from "./use-stored";
@@ -143,6 +144,21 @@ export const useSettings = () => useStored(settings);
 export function saveSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): void {
   const now = getSettings();
   settings.set({ ...now, ...(typeof change === "function" ? change(now) : change) });
+}
+
+const PATIENCE = 2_000;
+
+/**
+ * Takes in what was changed on other devices, for right before something is
+ * sent: a folder can have been left out there just now. It never takes long.
+ * Without an answer nothing can be sent either, since all of that goes through
+ * the same server.
+ */
+export async function catchUp(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((done) => (timer = setTimeout(done, PATIENCE)));
+  await Promise.race([deskIfOpen()?.refresh().catch(() => {}), late]);
+  clearTimeout(timer);
 }
 
 const NONE: string[] = [];

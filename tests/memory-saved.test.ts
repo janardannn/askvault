@@ -280,20 +280,20 @@ const adds = (title: string) => JSON.stringify({ steps: [{ do: "add", id: "a", k
 
 test("a chat is learned from once, with where it came from and what it cost", async () => {
   const memory = await Memory.open(remote, key);
-  await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")));
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Sailing")), () => false);
   const [node] = Object.values(memory.graph.nodes);
   expect(node).toMatchObject({ title: "Sailing", from: [{ kind: "chat", id: "c1", title: "Berths" }] });
   expect(memory.graph).toMatchObject({ seen: { c1: "2" }, spent: 0.002 });
   const asked: AskRequest[] = [];
-  await learnFromChat(memory, chatOf(talk), teacher(adds("Again"), asked));
+  await learnFromChat(memory, chatOf(talk), teacher(adds("Again"), asked), () => false);
   expect(asked).toHaveLength(0);
 });
 
 test("an answer that makes no sense isn't asked for again, but a failed call is", async () => {
   const memory = await Memory.open(remote, key);
-  await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")))).rejects.toThrow("no credit");
+  await expect(learnFromChat(memory, chatOf(talk), teacher(new Error("no credit")), () => false)).rejects.toThrow("no credit");
   expect(memory.graph.seen).toEqual({});
-  await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."));
+  await learnFromChat(memory, chatOf(talk), teacher("Sorry, I can't."), () => false);
   expect(memory.graph.seen).toEqual({ c1: "2" });
   memory.forgetChats(["c1"]);
   expect(memory.graph.seen).toEqual({});
