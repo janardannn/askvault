@@ -15,7 +15,7 @@
 - Branch `server`. `main` and the live site don't change. Nobody pushes.
 - Commits have no attribution lines.
 - Never read, list or search the person’s own documents. Never read `.env*` files. Tests use made-up notes only.
-- The text of a note never reaches the database: not in items, embeddings, logs or errors.
+- The text of a note never reaches the database in these four parts: not in items, embeddings, logs or errors. (Stage 5 adds chunks that only the person's passphrase opens. It isn't part of this plan.)
 - No key, database address, token or content in logs, errors or answers. Browser gets the last four characters of a key, and the kind and host of a database.
 - The person comes from the session cookie only, never from a body, query or header.
 - Nothing but `folder-store` (IndexedDB) and `use-layout` (localStorage) may write to browser storage.
@@ -275,7 +275,7 @@ A reading saves a sign of life every 30 seconds. One that is "running", isn't lo
 
 **Files:** `app/page.tsx`, `app/components/gate/{Gate,SignIn,ConnectDatabase,ConnectKey,ChooseFolder,SameVault,OldData}.tsx`, `app/components/shell/{Shell,NotSaved}.tsx`; tests `ui-gate.test.tsx`, `ui-root.test.tsx`.
 
-Steps: loading, not set up (names the missing values), sign in, database, key, folder, which vault, open. Each step can be reached again from settings. Sign in: what the server can see in three short lines, "This isn't my own computer", a link to `/about#privacy`. Database: one field (`<textarea autocomplete="off">`, so Chrome never offers to save it), what will be added, yes. Key: Connect OpenRouter first, paste second. Folder: the button for this browser, a drop area, "Continue without notes". In a browser without `showDirectoryPicker`, beside the button: "Your browser may call this an upload. Nothing is uploaded, askvault only reads the folder here." `NotSaved` shows while something isn't saved, with Try again and Download, and `beforeunload` asks then. Signed out while open: a dialog over the open chat, with "Continue with Google" in a new tab, and saving goes on afterwards.
+Steps: loading, not set up (names the missing values), sign in, database, key, folder, which vault, open. Each step can be reached again from settings. Sign in: what the server can see in three short lines, "This isn't my own computer", a link to `/about#privacy`. Database: one field (`<textarea autocomplete="off">`, so Chrome never offers to save it), what will be added, yes. Key: Connect OpenRouter first, paste second. Folder: the button for this browser, a drop area, "Continue without notes". While askvault is open without notes, a line above the message box stays: "The model can't read your notes here. Open askvault in Chrome on the computer that has them." In a browser without `showDirectoryPicker`, beside the button: "Your browser may call this an upload. Nothing is uploaded, askvault only reads the folder here." `NotSaved` shows while something isn't saved, with Try again and Download, and `beforeunload` asks then. Signed out while open: a dialog over the open chat, with "Continue with Google" in a new tab, and saving goes on afterwards.
 
 ### Task C2: Settings, phone, words
 

@@ -1,6 +1,6 @@
 # askvault 2: Google accounts, your own database, and notes that stay on your computer
 
-Status: approved by the owner on 29 December 2026. Rewritten the same day after two decisions: note files are never uploaded, and an encrypted copy of the chunks is a switch that comes after the local version.
+Status: approved by the owner on 29 December 2026. Rewritten the same day after the owner decided that note files are never uploaded, while chunks, embeddings and a memory graph go into the database, encrypted.
 
 ## What the owner decided
 
@@ -9,7 +9,9 @@ Status: approved by the owner on 29 December 2026. Rewritten the same day after 
 - Chats, reports, learnings, memories, embeddings, prompts and settings go into that database.
 - The API key gets a proper home on the server.
 - **Note files never leave the computer.** The model reads them through the browser, a part at a time, as today.
-- Chunks may be kept in the database only if they are encrypted with a passphrase of the person's own. Off at first, built right after the local version.
+- **Chunks are kept in the database, encrypted with a passphrase of the person's own.** Built right after the local version.
+- **A memory graph** is kept there too: central themes with branches, connected like notes in Obsidian. Encrypted, and built after the chunks.
+- In a browser that can't read the folder, chats go on, and askvault says clearly that the model can't see the notes as they are now.
 - Chrome comes first. Firefox and Zen work if that costs nothing in Chrome.
 - A fresh start: nothing saved by today's version is carried over.
 
@@ -27,25 +29,26 @@ Status: approved by the owner on 29 December 2026. Rewritten the same day after 
 | Note text inside saved chats | Saved in full | Left out. Read again from your folder when you open the chat |
 | Thorough | Needs the tab open | The same |
 | Browsers | Chrome on a computer | Chrome and Edge remember the folder. In Firefox, Zen and Safari you choose it each time |
-| Phone, or without the folder | Nothing | Read and go on with chats. Notes can't be searched |
+| Phone, or without the folder | Nothing | Read and go on with chats, with a clear notice. With the passphrase, the model can search the saved chunks, but not the latest edits |
+| Memory | None | A graph of themes and branches, in your database, encrypted |
 
 ## Goals
 
 1. Your database holds everything askvault makes, and askvault opens the same on any computer.
 2. No key, database address, chat or note stays in the browser's storage.
-3. No note is stored anywhere but in your folder.
+3. No note file is stored anywhere but in your folder. Chunks are stored only in a form that nobody can read without your passphrase.
 4. One code for every supported database.
 
 **Not goals:** writing to the vault, moving old data over, sharing chats, a desktop app, answering while the tab is closed.
 
-**It has failed if** one person can see another's data, the text of a note is found in a database or a log, a left-out folder reaches a model, or a chat is lost without a word.
+**It has failed if** one person can see another's data, readable text of a note is found in a database or a log, a left-out folder reaches a model, or a chat is lost without a word.
 
 ## Approaches
 
 | Option | Trade-off | |
 |---|---|---|
-| Notes and search in the browser, everything else on the server | Notes stay private. No notes on a phone, and Thorough needs the tab | **Chosen by the owner** |
-| Encrypted copy of all notes on the server | Works everywhere. All notes leave the computer, and the server could read them | Refused by the owner |
+| Notes and search in the browser, everything else on the server, chunks locked with a passphrase | Notes stay private. Thorough needs the tab, and a forgotten passphrase means making the chunks again | **Chosen by the owner** |
+| Copy of all notes that the server can open | Works everywhere, also with the laptop closed. The server could read all notes | Refused by the owner |
 | No server | Nobody else handles your data. Reaches only Neon and Turso, and the key stays in the browser | Set aside by the owner |
 
 ## What was tested first
@@ -110,7 +113,7 @@ Status: approved by the owner on 29 December 2026. Rewritten the same day after 
 - Firefox, Zen and Safari can't keep one. You choose the folder each time, or drop it on the window. Their button may say "Upload". askvault says beside it that nothing is uploaded.
 - On another computer askvault recognises a vault by its name and a sample of its paths, kept as fingerprints. When unsure it asks, and leaves out whatever any other vault leaves out until you have answered.
 - If your settings can't be loaded, no folder is opened, because the left-out folders wouldn't be known.
-- "Continue without notes" opens your chats. The assistant is told that it can't see the notes.
+- "Continue without notes" opens your chats. **A line above the message box stays there as long as that is so:** "The model can't read your notes here. Open askvault in Chrome on the computer that has them." The assistant is told the same, so it doesn't guess.
 
 ### 7. Models
 
@@ -123,15 +126,23 @@ Status: approved by the owner on 29 December 2026. Rewritten the same day after 
 
 The sign-in cookie, which scripts can't read, the link to the folder, and panel sizes. The test for this searches the files of a whole Chrome profile for marked words after a session.
 
-### 9. Encrypted chunks, off at first (stage 5)
+### 9. Chunks, locked with your passphrase (stage 5)
 
-- A passphrase of your own, apart from Google, which never gives askvault a password.
-- The browser makes a key from it, encrypts chunks and sends them. Neither the database nor the server can read the saved copy.
-- With it, a phone or Firefox can search notes without the folder.
-- A forgotten passphrase can't be recovered. The copy is then made again from the folder.
+- A passphrase of your own, apart from Google, which never gives askvault a password. It is asked for once per browser session and never sent.
+- The browser makes a key from it, encrypts each chunk, and sends the result. Neither the database nor the server can read what is saved.
+- Left-out folders are never part of it. Leaving a folder out later deletes its chunks.
+- On a phone or in Firefox without the folder, the browser fetches the chunks, opens them with the passphrase, and searches them in memory. A notice gives the date of the last update.
+- A forgotten passphrase can't be recovered. The chunks are then made again from the folder.
 - What an answer needs still passes through the server readable, as in part 7.
+- Together the chunks hold the full text of the notes. So the first time, askvault says that, and sends nothing before a yes.
 
-### 10. Today's data
+### 10. Memory (stage 6)
+
+- A graph: a few central themes about you and your work, with branches, and links between branches that belong together. Every model gets the parts that fit the question.
+- Each point says which chat or note it came from. You can see, change and delete all of it.
+- Encrypted like chunks. It gets a short design of its own first.
+
+### 11. Today's data
 
 On the first visit askvault says what the old version left in this browser and offers Export and Delete. It never deletes by itself.
 
@@ -143,7 +154,8 @@ On a separate branch. **The live site stays as it is until stage 4 is done, chec
 2. **Browser:** chats, reports, settings and embeddings saved through the server, chats without note text, the index in memory.
 3. **Screens:** sign-in, connecting, settings, all browsers, phone.
 4. **Checks:** real databases, Chrome, security review, About and README. Then live.
-5. **Encrypted chunks,** then **memory,** each with a short design of its own.
+5. **Chunks,** locked with the passphrase.
+6. **Memory graph,** after a short design of its own.
 
 ## What the owner has to set up
 
