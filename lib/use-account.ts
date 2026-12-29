@@ -8,6 +8,8 @@ export interface Account {
   me: Me;
   /** Something about the account was changed here. */
   onMe: (me: Me) => void;
+  /** What went wrong at OpenRouter on the way back from there, until the key changes. */
+  keyProblem: string | null;
   /*
    * The next three save what is still on its way first, and ask about what can't be saved.
    * They resolve with false when the person stays. When `first`, which runs after that,

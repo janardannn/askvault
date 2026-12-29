@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
 import { go } from "@/lib/account";
-import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
+import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
 import { deskIfOpen } from "@/lib/desk";
 import { folderName } from "@/lib/folder";
 import { forgetFolders, keepFolder, keptFolders } from "@/lib/folder-store";
@@ -268,6 +268,65 @@ test("without notes the chats are there, and it always says that the model can't
   await until(() => $(".app"));
   expect(calls()[0].folder).toBeNull();
   expect((await until(() => $(".standing"))).textContent).toContain("The model can’t read your notes here");
+});
+
+/** Opens other notes from where askvault says that there are none, and waits until they are there. */
+async function toOtherNotes() {
+  const before = calls().length;
+  await press("Open notes", await until(() => $(".view:not([hidden]) .standing")));
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await press("Use all of it");
+  await until(() => calls().length > before && !$(".open-notes") && $(".app .starter"));
+}
+
+test("coming back from OpenRouter without a key is said where the key is, until there is one, and Settings open for it only once", async () => {
+  history.replaceState(null, "", "/?problem=connect");
+  show();
+  await press(/^Go on without notes/);
+  const said = "OpenRouter wasn’t connected. Try again, or paste a key.";
+  expect((await until(() => $(".settings-body [role=alert]"))).textContent).toBe(said);
+  expect(control("Connect OpenRouter")).toBeTruthy(); // to try again right there
+  $(".settings .dialog-close")!.click(); // "Close" is also what puts the way to another key away
+  await until(() => !$(".settings"));
+
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => (await opts.askLeftOut!(), openFake(opts).workspace));
+  await toOtherNotes();
+  await new Promise((r) => setTimeout(r, 60));
+  expect($(".settings")).toBeNull();
+
+  await press("Settings");
+  await press("Key", await until(() => $(".settings-nav")));
+  expect((await until(() => $(".settings-body [role=alert]"))).textContent).toBe(said);
+  const { me } = serverInUse();
+  answers({ "PUT /api/me/key": () => Response.json({ ...me, key: { last4: "new2", connected: false, expiresAt: null } }) });
+  type(await until(() => $<HTMLTextAreaElement>(".settings-body .secret-box textarea")), "sk-or-new2");
+  await press("Save key");
+  await until(() => $(".set-result.ok"));
+  await press("Models", $(".settings-nav")!);
+  await press("Key", $(".settings-nav")!);
+  await until(() => page().includes("Key ending in new2"));
+  expect(page()).not.toContain(said);
+});
+
+test("Settings that open for search by meaning after set-up don't open again with other notes", async () => {
+  await setUpWithFolder();
+  await press("Skip for now");
+  (await until(() => control("Search by meaning"))).click();
+  await press("Open askvault");
+  await until(() => $(".settings"));
+  await press("Close");
+  await until(() => !$(".settings"));
+  opened[0].workspace.engine.setFolder = async () => {
+    throw new OtherVault("made up");
+  };
+  folder = named("Other notes");
+  await press("Settings");
+  await press("Notes", await until(() => $(".settings-nav")));
+  await press("Open others");
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => opened.length === 2 && !$(".open-notes") && $(".app .starter"));
+  await new Promise((r) => setTimeout(r, 60));
+  expect($(".settings")).toBeNull();
 });
 
 // ---- what isn't sent yet, when notes are opened -----------------------------------------

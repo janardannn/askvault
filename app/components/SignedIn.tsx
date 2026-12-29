@@ -45,11 +45,12 @@ async function saveRest(): Promise<number> {
 }
 
 /** Everything after signing in: loading what is saved, setting up, choosing the notes, and the app. */
-export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => void; keyProblem: string | null }) {
+export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me) => void; keyProblem: string | null }) {
   const place = me.database && `${me.database.kind} ${me.database.host}`;
   const [state, setState] = useState<"loading" | "loaded" | { failed: string; code: ServerProblem["code"] }>("loading");
   const [tries, setTries] = useState(0);
   const [entering, setEntering] = useState(false); // the address of a database, after the saved one failed
+  const [keyProblem, setKeyProblem] = useState(came);
   const open = useRef<Workspace | null>(null);
 
   /** Nothing is read or sent before the settings are here: they say which folders to leave out. */
@@ -101,7 +102,11 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
   const account = useMemo<Account>(
     () => ({
       me,
-      onMe,
+      onMe: (next) => {
+        if (next.key?.last4 !== me.key?.last4) setKeyProblem(null);
+        onMe(next);
+      },
+      keyProblem,
       leaveFor: (url) => leave(() => go.to(url)),
       startAgain: (first) => leave(go.again, first),
       signOut: (first) =>
@@ -117,7 +122,7 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
         void Promise.allSettled([dropKept(), forgetFolders()]).then(go.again);
       },
     }),
-    [me, onMe, leave],
+    [me, onMe, keyProblem, leave],
   );
   const onSignOut = () => void account.signOut().catch(go.again);
 
@@ -160,7 +165,7 @@ export function SignedIn({ me, onMe, keyProblem }: { me: Me; onMe: (me: Me) => v
       </GateFrame>
     );
   else {
-    const inner = <Notes key={place} account={account} keyProblem={keyProblem} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
+    const inner = <Notes key={place} account={account} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
     content = place ? (
       <MemoryProvider remote={remote} person={me.person!.email}>
         {inner}
@@ -196,8 +201,8 @@ interface ToLeaveOut {
 /** The person chose the wrong folder, so there is nothing to say about it. */
 class WentBack extends Error {}
 
-function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account: Account; keyProblem: string | null; open: React.RefObject<Workspace | null>; onSignOut: () => void; hasDatabase: boolean }) {
-  const { me, onMe } = account;
+function Notes({ account, open, onSignOut, hasDatabase }: { account: Account; open: React.RefObject<Workspace | null>; onSignOut: () => void; hasDatabase: boolean }) {
+  const { me, onMe, keyProblem } = account;
   const [settingUp, setSettingUp] = useState(() => !hasDatabase || !getSettings().ready);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [openAt, setOpenAt] = useState<SettingsSection | null>(keyProblem ? "key" : null);
@@ -363,6 +368,7 @@ function Notes({ account, keyProblem, open, onSignOut, hasDatabase }: { account:
           }}
           onOpenNotes={() => {
             setError(null);
+            setOpenAt(null); // Settings opened for that once already
             setChoosing(true);
             void desk().list<KnownVault>("vault").then(setKnown, nothing);
           }}
