@@ -60,6 +60,9 @@ test("everything that leaves the browser is named, and nothing that doesn't", ()
   const both = { ...settings, meaning: { ...settings.meaning, memory: true as const } };
   expect(aboutChat(source({ settings: both })).whatIsSent.forSearchByMeaning).toContain("If there is a memory, its entries as well");
   expect(sent.forBestMatchesFirst).toContain(settings.rerank.model);
+  expect(sent.what).toContain("in the memory");
+  expect(sent.forTheMemory).toContain("a small model");
+  expect(aboutChat(source({ settings: { ...settings, memory: { ...settings.memory, learn: false } } })).whatIsSent).not.toHaveProperty("forTheMemory");
 });
 
 test("it says who chose the model", () => {

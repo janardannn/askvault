@@ -94,7 +94,8 @@ without keeping them, and encrypts what is saved.
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | The words of each web search, which the assistant writes and which can come from your notes | A small model and [Exa](https://exa.ai), a search company, through OpenRouter | Only for questions you ask with Web turned on |
 | The first question of a chat and the start of its answer | A small model, through OpenRouter | Once per chat, to name it, unless you turn that off |
-| Your questions and the answers in a chat that has gone quiet | A small model, through OpenRouter | Only if you have a memory that learns from chats |
+| Your questions and the answers in a chat that has gone quiet | A small model, through OpenRouter | Only if you have a memory that learns from chats, and never when something in the chat is from a folder you left out since |
+| The text of notes you choose for the memory to learn from | A small model, through OpenRouter | When you press Learn from them |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
 | Chats with the pictures you added, reports, prompts, settings, and the numbers for search by meaning | Your own database, encrypted by the server | As you go |
 | Your memory, and your notes as chunks | Your own database, locked with your passphrase in the browser before they are sent | Only if you set a passphrase |
