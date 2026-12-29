@@ -3,28 +3,28 @@ import "fake-indexeddb/auto";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
-import { createWorkspace } from "@/lib/create-workspace";
+import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
+import { folderName } from "@/lib/folder";
 import { saveSecrets } from "@/lib/secrets";
-import { loadKeyBlob, loadVaultHandle, saveModel } from "@/lib/store";
+import { forgetFolders, keepFolder } from "@/lib/folder-store";
+import { loadKeyBlob, saveModel } from "@/lib/store";
 import { createFakeWorkspace } from "./fake-workspace";
 import { FakeFolder } from "./fake-vault";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { $, control, MODELS, press, resetApp, type } from "./ui-app";
 
 vi.mock("@/lib/create-workspace", () => ({ createWorkspace: vi.fn() }));
-// folder handles can only be stored by a real browser
-vi.mock("@/lib/store", async (original) => ({
-  ...(await original<typeof import("@/lib/store")>()),
-  saveVaultHandle: vi.fn(async () => {}),
-  loadVaultHandle: vi.fn(async () => null),
-  rememberVault: vi.fn(async (h: FileSystemDirectoryHandle) => `id of ${h.name}`),
-}));
 
 let root: Root;
 let folder: FileSystemDirectoryHandle;
 const picker = vi.fn(async () => folder);
 let opened: ReturnType<typeof createFakeWorkspace>[] = [];
 
+function openFake({ folder }: WorkspaceOptions) {
+  const fake = createFakeWorkspace({ vaultId: `id of ${folderName(folder!)}` });
+  opened.push(fake);
+  return fake;
+}
 const named = (name: string) => new FakeFolder({}, name).handle;
 
 beforeEach(async () => {
@@ -34,12 +34,10 @@ beforeEach(async () => {
   folder = named("Fjord notes");
   picker.mockClear();
   Object.assign(window, { showDirectoryPicker: picker });
-  vi.mocked(loadVaultHandle).mockResolvedValue(folder);
-  vi.mocked(createWorkspace).mockReset().mockImplementation(async ({ vaultId }) => {
-    const fake = createFakeWorkspace({ vaultId });
-    opened.push(fake);
-    return fake.workspace;
-  });
+  vi.stubGlobal("structuredClone", (v: unknown) => v); // a real browser can store folder handles, but these can't be copied
+  await forgetFolders();
+  await keepFolder("before", folder);
+  vi.mocked(createWorkspace).mockReset().mockImplementation(async (opts) => openFake(opts).workspace);
 });
 afterEach(() => {
   root.unmount();
@@ -62,7 +60,7 @@ test("setting up asks for the folder read-only, then opens it", async () => {
   await press("Choose vault folder and continue");
   await until(() => $(".app .starter"));
   expect(picker).toHaveBeenCalledWith(expect.objectContaining({ mode: "read" }));
-  expect(vi.mocked(createWorkspace).mock.calls[0][0]).toMatchObject({ vaultId: "id of Fjord notes", vaultLabel: "Fjord notes" });
+  expect(vi.mocked(createWorkspace).mock.calls[0][0].folder).toEqual({ kind: "handle", handle: folder });
 });
 
 test("a wrong passphrase opens nothing", async () => {
@@ -85,7 +83,6 @@ test("locking lets go of the vault, and so does changing it", async () => {
   await press("Change folder");
   await until(() => opened.length === 2 && $(".app .starter"));
   expect(opened[0].engine.named("close")).toHaveLength(1);
-  expect(opened[0].storage.named("close")).toHaveLength(1);
   expect(opened[1].workspace.vaultId).toBe("id of Other notes");
 
   await press("Lock");
@@ -117,7 +114,7 @@ test("removing everything in another tab closes the vault here", async () => {
   localStorage.clear(); // what the other tab does
   window.dispatchEvent(new StorageEvent("storage", { key: "askvault.keyBlob" }));
   await until(() => $("input[autocomplete=new-password]"));
-  await until(() => opened[0].storage.named("close").length === 1);
+  await until(() => opened[0].engine.named("close").length === 1);
 });
 
 test("a vault that can't be opened is explained, and can be chosen again", async () => {
@@ -143,9 +140,8 @@ test("a model chosen in another tab is used here too", async () => {
 test("if the whole window can't be drawn, the vault stays open for another try", async () => {
   await saveSecrets({ openrouter: "sk-or-test" }, "my pass");
   let broken = true;
-  vi.mocked(createWorkspace).mockImplementation(async ({ vaultId }) => {
-    const fake = createFakeWorkspace({ vaultId });
-    opened.push(fake);
+  vi.mocked(createWorkspace).mockImplementation(async (opts) => {
+    const fake = openFake(opts);
     const { onStatus } = fake.workspace.engine;
     fake.workspace.engine.onStatus = (cb) => {
       if (broken) throw new Error("Something broke");

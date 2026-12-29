@@ -85,13 +85,6 @@
 .command-item[aria-selected="true"] > .icon { color: var(--accent-soft); }
 .command-foot { display: flex; gap: 18px; padding: 9px 18px; border-top: 1px solid var(--border); color: var(--faint); font-size: 12px; }
 
-/* ---- open in another tab ---- */
-.blocked { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 20px; background: rgba(8, 8, 13, 0.86); }
-.blocked-card { display: flex; flex-direction: column; align-items: center; max-width: 440px; padding: 34px 32px 28px; text-align: center; }
-.blocked-card h2 { margin: 16px 0 8px; font-size: 20px; font-weight: 620; letter-spacing: -0.02em; }
-.blocked-card p { color: var(--muted); }
-.blocked-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 22px; }
-
 /* ---- side panels on a narrow window ---- */
 .drawer-backdrop { display: block; padding: 0; }
 .drawer {

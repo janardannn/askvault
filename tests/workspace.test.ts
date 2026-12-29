@@ -1,19 +1,20 @@
-/** The real parts of an open vault, put together as the app does it. Only Chrome itself is played. */
+/** The real parts of an open vault, put together as the app does it. Only the browser and the server are played. */
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { getChat, listChats, saveTurn } from "@/lib/chats";
+import { getChat, saveTurn } from "@/lib/chats";
 import { createWorkspace } from "@/lib/create-workspace";
-import type { Store } from "@/lib/engine/host";
 import type { IndexStatus } from "@/lib/engine/protocol";
+import { fromInput, type FolderSource } from "@/lib/folder";
 import { closeWorkspace } from "@/lib/use-workspace";
+import type { KnownVault } from "@/lib/vaults";
 import type { Workspace } from "@/lib/workspace";
-import { fakeLocks, OFF, sharedFile } from "./engine-fakes";
+import { fileList } from "./chosen-folder";
+import { fakeLocks, OFF, ON, sentTexts, stubEmbeddings } from "./engine-fakes";
 import { FakeFolder } from "./fake-vault";
+import { stubVectors } from "./fake-vectors";
 import { device } from "./storage-fakes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const browser = vi.hoisted(() => ({ store: (_vaultId: string): Store => null! }));
-vi.mock("@/lib/engine/opfs", () => ({ opfsStore: (vaultId: string) => browser.store(vaultId) }));
 
 /** Runs lib/engine/worker.ts in this process. Messages are copied on the way, as in Chrome. */
 class InProcess {
@@ -38,7 +39,7 @@ class InProcess {
     })();
   }
   postMessage(data: any) {
-    const copy = "open" in data ? data : structuredClone(data); // the made-up folder can't be copied
+    const copy = "open" in data || data.method === "setFolder" ? data : structuredClone(data); // Node can't copy files or the made-up folder
     void this.scope.then((s) => this.live && s.onmessage({ data: copy }));
   }
   terminate() {
@@ -46,17 +47,17 @@ class InProcess {
   }
 }
 
+const NOTES = { "Work/plan.md": "# Launch\nWe launch the harbour app in spring.", "Private/diary.md": "I dreamt of the harbour." };
 let vault: FakeFolder;
 let locks: ReturnType<typeof fakeLocks>;
-let index: ReturnType<typeof sharedFile>;
+let known: KnownVault[] = [];
 let open: Workspace[] = [];
 
 beforeEach(() => {
   device()();
-  vault = new FakeFolder({ "Work/plan.md": "# Launch\nWe launch the harbour app in spring.", "Private/diary.md": "I dreamt of the harbour." }, "Garden");
+  known = [];
+  vault = new FakeFolder({ ...NOTES }, "Garden");
   locks = fakeLocks();
-  index = sharedFile();
-  browser.store = () => index.store();
   vi.stubGlobal("navigator", { locks, onLine: true });
   vi.stubGlobal("Worker", InProcess);
   vi.stubGlobal("fetch", () => {
@@ -68,9 +69,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function openVault() {
+const inChrome = (): FolderSource => ({ kind: "handle", handle: vault.handle });
+const asList = (files: Record<string, string> = NOTES, name = "Garden") => fromInput(fileList(files, name).list);
+
+async function openVault(folder: FolderSource = inChrome()) {
   const ws = await createWorkspace({
-    handle: vault.handle, vaultId: "v1", vaultLabel: "Garden", getSecrets: () => ({ openrouter: "key-for-tests" }), getModel: () => "a/b",
+    folder, known, getModel: () => "a/b",
+    saveVault: (v) => void (known = [v, ...known.filter((k) => k.id !== v.id)]),
+    askWhich: async (maybe) => maybe[0],
   });
   open.push(ws);
   return ws;
@@ -78,8 +84,14 @@ async function openVault() {
 const say = (id: string, text: string) =>
   saveTurn({ id, model: "a/b", vaultLabel: "Garden", messages: [{ id: "m1", role: "user", parts: [{ type: "text", text }] }] });
 
-test("a vault opens, is searched, keeps a chat, copies it to a folder, and closes", async () => {
-  const ws = await openVault();
+/** Search by meaning goes on being prepared after the notes were read. */
+async function prepared({ engine }: Workspace) {
+  await engine.sync();
+  await vi.waitFor(async () => expect(await engine.status()).toMatchObject({ state: "idle", notes: 2, embedded: 2 }));
+}
+
+test.each([["a folder that Chrome keeps", inChrome], ["a list of files", asList]])("a vault opens from %s, is searched, keeps a chat and closes", async (_, source) => {
+  const ws = await openVault(source());
   const seen: IndexStatus[] = [];
   ws.engine.onStatus((s) => seen.push(s));
   await ws.engine.configure({ ...OFF, excluded: ["Private"] });
@@ -88,67 +100,76 @@ test("a vault opens, is searched, keeps a chat, copies it to a folder, and close
   expect((await ws.engine.search("harbour")).map((h) => h.path)).toEqual(["Work/plan.md"]);
   expect((await ws.engine.readNote("Work/plan.md")).content).toContain("in spring");
   expect(await ws.analysis.list()).toEqual([]);
-
-  const data = new FakeFolder({}, "Data", true);
   const id = crypto.randomUUID();
   await say(id, "When do we launch?");
-  await ws.storage.connectFolder(data.handle);
-  expect(JSON.parse(data.files.get(`chats/${id}.json`)!.text)).toEqual(JSON.parse(JSON.stringify(await getChat(id))));
-  await say(id, "And who tests it?");
-  await ws.storage.syncNow();
-  expect(data.files.get(`chats/${id}.json`)!.text).toContain("And who tests it?");
-  expect(ws.storage.status()).toMatchObject({ folder: { name: "Data", state: "ready" }, database: null });
+  expect(await getChat(id)).toMatchObject({ title: "When do we launch?" });
 
   await closeWorkspace(ws);
-  expect(index.file.openBy).toBeNull();
-  await vi.waitFor(() => expect(locks.held.size).toBe(0));
   await expect(ws.engine.search("harbour")).rejects.toThrow(/closed/);
-  await say(crypto.randomUUID(), "Said after closing");
-  await ws.storage.syncNow();
-  expect(data.files.size).toBe(1);
-  expect(vault.files.size).toBe(2);
+  expect(locks.held.size).toBe(0);
+  expect(vault.files.size).toBe(2); // and nothing was written to it
+});
+
+test("the search index leaves nothing behind in the browser", async () => {
+  const written: string[] = [];
+  const { setItem } = localStorage;
+  localStorage.setItem = (k: string, v: string) => (written.push(k), setItem.call(localStorage, k, v));
+  const getDirectory = vi.fn();
+  vi.stubGlobal("navigator", { locks, onLine: true, storage: { getDirectory } });
+  const ws = await openVault(asList());
+  await ws.engine.configure(OFF);
+  await ws.engine.sync();
+  await closeWorkspace(ws);
+  expect(written.filter((k) => !k.startsWith("askvault.settings"))).toEqual([]);
+  expect(getDirectory).not.toHaveBeenCalled();
+  const databases = (await indexedDB.databases()).map((d) => d.name);
+  expect(databases.filter((name) => name !== "askvault" && name !== "askvault-folder")).toEqual([]);
 });
 
 test("closing at any moment while things are going on ends quietly", async () => {
   for (let i = 0; i < 400; i++) vault.write(`Many/${i}.md`, `note ${i} about the harbour`);
   for (const wait of [0, 1, 5, 20]) {
     const ws = await openVault();
-    const data = new FakeFolder({}, "Data", true);
-    await say(crypto.randomUUID(), "hello");
-    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour"), ws.storage.connectFolder(data.handle)];
+    const busy = [ws.engine.configure(OFF), ws.engine.sync(), ws.engine.search("harbour"), say(crypto.randomUUID(), "hello")];
     const results = Promise.allSettled(busy);
     await new Promise((r) => setTimeout(r, wait));
     await closeWorkspace(ws);
     for (const r of await results) if (r.status === "rejected") expect(r.reason.message).toMatch(/closed/);
-    await vi.waitFor(() => expect(locks.held.size).toBe(0));
-    expect(index.file.openBy).toBeNull();
+    expect(locks.held.size).toBe(0);
   }
-  // and nothing was broken by it
   const ws = await openVault();
+  await ws.engine.configure(OFF);
   expect(await ws.engine.sync()).toMatchObject({ state: "idle", notes: 402 });
 });
 
-test("the same vault in a second tab: one searches, both keep chats, and the notes can be moved over", async () => {
-  const first = await openVault();
-  await first.engine.configure(OFF);
-  await first.engine.sync();
-  const second = await openVault();
-  await second.engine.configure(OFF);
-  expect(await second.engine.status()).toMatchObject({ state: "blocked" });
-  await expect(second.engine.search("harbour")).rejects.toThrow(/another tab/);
-  await expect(second.analysis.plan("What is planned?", { kind: "filters", filters: {} })).rejects.toThrow(/another tab/);
-  await say(crypto.randomUUID(), "Said in the second tab");
-  expect(await listChats()).toHaveLength(1);
-
-  const told: IndexStatus[] = [];
-  first.engine.onStatus((s) => told.push(s));
-  expect(await second.engine.takeOver()).toMatchObject({ state: "idle", notes: 2 });
-  await vi.waitFor(() => expect(told.at(-1)).toMatchObject({ state: "blocked" }));
-  await expect(first.engine.search("harbour")).rejects.toThrow(/another tab/);
+test("two tabs search the same vault, and what one has paid for the other doesn't pay again, nor another computer", async () => {
+  const calls = stubEmbeddings();
+  const server = stubVectors();
+  const [first, second] = [await openVault(), await openVault()];
+  expect(second.vaultId).toBe(first.vaultId);
+  await Promise.all([first, second].map((ws) => ws.engine.configure(ON)));
+  await Promise.all([first, second].map(prepared));
+  expect(sentTexts(calls)).toHaveLength(2);
+  for (const ws of [first, second]) expect(await ws.engine.search("harbour", { mode: "keyword" })).toHaveLength(2);
+  await closeWorkspace(first);
   await closeWorkspace(second);
-  await vi.waitFor(() => expect(locks.held.size).toBe(0));
-  expect(await first.engine.sync()).toMatchObject({ state: "idle", notes: 2 });
-  expect(await first.engine.search("harbour")).toHaveLength(2);
+  expect(server.count("PUT")).toBeGreaterThan(0);
+
+  device()(); // nothing in this browser yet
+  const elsewhere = await openVault(asList());
+  expect(elsewhere.vaultId).toBe(first.vaultId);
+  await elsewhere.engine.configure(ON);
+  await prepared(elsewhere);
+  expect(sentTexts(calls)).toHaveLength(2);
+});
+
+test("a folder that was chosen again brings in what has changed", async () => {
+  const ws = await openVault(asList());
+  await ws.engine.configure(OFF);
+  await ws.engine.sync();
+  await ws.engine.setFolder(asList({ ...NOTES, "Work/ideas.md": "A lighthouse tour." }));
+  expect((await ws.engine.search("lighthouse")).map((h) => h.path)).toEqual(["Work/ideas.md"]);
+  expect((await ws.engine.readNote("Work/ideas.md")).content).toContain("tour");
 });
 
 test("a search engine that can't start is an error when opening, not an endless wait", async () => {

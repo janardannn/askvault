@@ -204,17 +204,11 @@ test.each([{ pref: "maker/other" }, { effort: "high" }])("a chat that is open fo
     messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "berths?" }] }, { id: "a1", role: "assistant", parts: [{ type: "text", text: "Four." }] }],
   };
   await putChat(base);
-  const incoming: (() => void)[] = [];
-  await open({
-    prepare: ({ workspace: { storage } }) => {
-      const listen = storage.onIncoming.bind(storage);
-      storage.onIncoming = (changed: () => void) => (incoming.push(changed), listen(changed));
-    },
-  });
+  const { storage } = await open();
   await press(/^Berths/, $(".sidebar")!);
   await until(() => answers() === 1);
   await putChat({ ...base, ...chosen, editedAt: 9 } as StoredChat);
-  incoming.forEach((changed) => changed());
+  storage.incoming();
   await until(() => ("pref" in chosen ? $(".switcher-own") : $(".topbar .effort .switcher-trigger")?.textContent?.startsWith("High")));
   write("and now?");
   key("Enter", {}, box());

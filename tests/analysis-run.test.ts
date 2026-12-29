@@ -6,6 +6,7 @@ import { getReport } from "@/lib/reports";
 import {
   careful, decisions, everything, findings, freshStart, go, httpError, noteIn, notesEngine, open, pathIn, readCount, reply, run,
   scriptedModel, settled, waits, when, type chromeLocks,
+  GONE,
 } from "./analysis-fakes";
 
 const never = () => new Promise<never>(() => {});
@@ -277,15 +278,15 @@ test("a chat model picked later doesn't change what a paused run costs", async (
 test("losing the folder or the engine pauses the run rather than failing the rest", async () => {
   const fake = notesEngine(decisions(20));
   const model = scriptedModel((req, n) => {
-    if (n === 5) fake.state = "blocked";
+    if (n === 5) fake.gone = true;
     return careful(req);
   });
   const analysis = open(fake, model.ask);
   const report = await run(analysis);
   expect(report.state).toBe("paused");
-  expect(report.error).toBe("askvault was opened in another tab, so this stopped.");
+  expect(report.error).toBe(GONE);
   expect(report.notes.some((n) => n.status === "failed")).toBe(false);
-  fake.state = "idle";
+  fake.gone = false;
   await go(analysis, report.id, "resume");
   expect(readCount(await settled(analysis, report.id))).toBe(20);
 });
@@ -316,12 +317,12 @@ test("a rerun that loses the folder says so and leaves the report as it was", as
   const { readNote } = fake.engine;
   let reads = 0;
   fake.engine.readNote = async (...args) => {
-    if (++reads > 5) fake.state = "blocked";
+    if (++reads > 5) fake.gone = true;
     return readNote(...args);
   };
-  await expect(go(analysis, first.id, "rerun")).rejects.toThrow(/another tab/);
+  await expect(go(analysis, first.id, "rerun")).rejects.toThrow(/no longer has access/);
   expect(await getReport(first.id)).toEqual(first);
-  fake.state = "idle";
+  fake.gone = false;
   fake.engine.readNote = readNote;
   fake.write("Log/009.md", "Decision: a late change of plan\n");
   await go(analysis, first.id, "rerun");

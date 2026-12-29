@@ -96,19 +96,19 @@ test("a key OpenRouter rejects never replaces a working one", async () => {
   expect((await unlockSecrets("my pass")).openrouter).toBe("sk-or-old1");
 });
 
-test("a new passphrase is passed on to the database, and a wrong one isn't", async () => {
+test("the passphrase only changes with the current one", async () => {
   await saveSecrets({ openrouter: "k" }, "first pass");
-  const { storage } = await show("Key");
+  await show("Key");
   fill("Current passphrase", "wrong pass");
   fill("New passphrase", "second pass");
   await press("Change passphrase");
   expect((await until(() => $(".set-result.bad"))).textContent).toContain("Nothing was changed");
-  expect(storage.named("passphraseChanged")).toHaveLength(0);
+  expect((await unlockSecrets("first pass")).openrouter).toBe("k");
 
   fill("Current passphrase", "first pass");
   await press("Change passphrase");
   await until(() => $(".set-result.ok"));
-  expect(storage.named("passphraseChanged").map((c) => c.args)).toEqual([["second pass"]]);
+  expect((await unlockSecrets("second pass")).openrouter).toBe("k");
 });
 
 const SMALL = "openai/text-embedding-3-small";
@@ -253,7 +253,7 @@ test("the reading model gets nothing until a clear yes that names the companies 
   await press("Yes, send matches to Azure or Cohere", body);
   expect(getSettings().rerank).toEqual(judge({ model: FAST, providers: ["azure", "cohere"] }));
   await until(() => configs(engine).at(-1)!.rerank);
-  expect(configs(engine).at(-1)).toMatchObject({ embedding: null, rerank: { apiKey: "sk-or-test", model: FAST, providers: ["azure", "cohere"], allowTraining: false } });
+  expect(configs(engine).at(-1)).toMatchObject({ embedding: null, rerank: { model: FAST, providers: ["azure", "cohere"], allowTraining: false } });
   await until(() => !$(".consent"));
   expect(body.textContent).toContain(rerankModel(FAST)!.label);
   expect(body.textContent).toMatch(/only to Azure or Cohere/);
@@ -355,7 +355,7 @@ test("each yes counts for its own vault and companies, and taking one back leave
 test("settings saved before this existed, or damaged since, mean off", () => {
   const saved = (rerank?: unknown) => {
     localStorage.setItem("askvault.settings.v1", JSON.stringify({ meaning: agreed(), ...(rerank === undefined ? {} : { rerank }) }));
-    return engineConfig(getSettings(), "k", "this-vault");
+    return engineConfig(getSettings(), "this-vault");
   };
   expect(saved()).toMatchObject({ embedding: { model: BGE } });
   expect(saved().rerank).toBeUndefined();
@@ -363,7 +363,7 @@ test("settings saved before this existed, or damaged since, mean off", () => {
   expect(DEFAULT_SETTINGS.rerank).toMatchObject({ enabled: false, vaultId: null, providers: [], model: LITE });
   for (const odd of [null, true, "yes", [], { enabled: true }, judge({ providers: [] }), judge({ enabled: false }), judge({ vaultId: null }), { ...judge(), providers: "voyageai" }])
     expect(saved(odd).rerank, JSON.stringify(odd)).toBeUndefined();
-  expect(saved(judge()).rerank).toEqual({ apiKey: "k", model: LITE, providers: ["voyageai"], allowTraining: false });
+  expect(saved(judge()).rerank).toEqual({ model: LITE, providers: ["voyageai"], allowTraining: false });
 });
 
 test("the models on offer charge by the token, cheapest first", () => {
@@ -427,15 +427,16 @@ test("choices made in another tab are followed here, and saving doesn't undo the
   expect(getSettings()).toMatchObject({ allowTraining: true, excluded: { "this-vault": ["Health", "Work"] }, meaning: { enabled: false } });
 });
 
-test("taking over from another tab starts with what was chosen there", async () => {
+test("before the notes are looked at again, what was chosen in another tab counts", async () => {
   stubOpenRouter(MODELS, () => sse("ok"));
-  const { engine } = await openApp({ blocked: true, vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
-  await until(() => $("[role=alertdialog]"));
+  const { engine } = await openApp({ vaultId: "this-vault", prepare: () => saveSettings({ meaning: agreed() }) });
+  await until(() => engine.named("sync").length);
+  const before = engine.calls.length;
   otherTab({ excluded: { "this-vault": ["Health"] }, meaning: agreed({ enabled: false }) }, { told: false });
-  await press("Use askvault here");
-  await until(() => engine.named("takeOver").length);
+  window.dispatchEvent(new Event("focus"));
+  await until(() => engine.calls.slice(before).some((c) => c.name === "sync"));
   const names = engine.calls.map((c) => c.name);
-  const last = names.lastIndexOf("configure", names.indexOf("takeOver"));
+  const last = names.lastIndexOf("configure", names.indexOf("sync", before));
   expect(engine.calls[last].args[0]).toEqual({ excluded: ["Health"], embedding: null });
 });
 
@@ -448,39 +449,6 @@ test("a file with damaged chats brings in the good ones and says what it left ou
   input.dispatchEvent(new Event("change", { bubbles: true }));
   await until(() => body.textContent!.includes("Imported 1 chat. 2 were damaged and left out."));
   expect((await listChats()).map((c) => c.id)).toEqual(["good1"]);
-});
-
-test("a database is only saved after exactly those details have been tested", async () => {
-  const onSecrets = vi.fn();
-  const { storage } = await show("Storage", { props: { onSecrets } });
-  fill("Address", "libsql://notes-me.turso.io");
-  fill("Token", "wrong");
-  fill("Your passphrase", "my pass");
-  expect(control("Connect")).toBeUndefined(); // still disabled
-  await press("Test connection");
-  expect((await until(() => $(".set-result.bad"))).textContent).toContain("refused");
-  fill("Token", "right");
-  await press("Test connection");
-  await until(() => $(".set-result.ok"));
-  await press("Connect");
-  await until(() => onSecrets.mock.calls.length);
-  expect(storage.named("connectDatabase")[0].args).toEqual([{ url: "libsql://notes-me.turso.io", token: "right" }, "my pass"]);
-
-  await press("Disconnect");
-  await until(() => $(".option"));
-  await press(/^Delete it/);
-  fill("Your passphrase", "my pass");
-  await press("Disconnect and delete the online copy");
-  await until(() => storage.named("disconnectDatabase").length);
-  expect(storage.named("disconnectDatabase")[0].args).toEqual(["my pass", { deleteRemote: true }]);
-});
-
-test("a folder that lost permission after a restart can be reconnected", async () => {
-  const { storage, body } = await show("Storage");
-  storage.setStatus({ folder: { name: "Backups", state: "needs-permission", lastSync: null } });
-  await press("Reconnect", body);
-  await until(() => storage.named("reopenFolder").length === 1);
-  expect(body.textContent).toContain("Files in the folder are not encrypted");
 });
 
 test("removing everything asks twice", async () => {

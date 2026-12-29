@@ -141,20 +141,7 @@ function writing() {
 }
 const held = async (id: string) => thoroughIn((await getChat(id))!.messages[1])?.report;
 
-test("a reading started in another tab shows here as soon as this one is used again", async () => {
-  const { analysis, engine } = await openApp(steady);
-  await plan();
-  engine.setStatus({ state: "blocked" });
-  await until(() => $(".blocked"));
-  const chat = await startElsewhere(analysis);
-  await press("Use askvault here", $(".blocked")!);
-  await until(() => card()?.querySelector(".run"));
-  expect(control("Start reading")).toBeUndefined();
-  expect(analysis.started).toHaveLength(0);
-  expect(await held(chat.id)).toBe("theirs");
-});
-
-test("and when the window is looked at again", async () => {
+test("a reading started in another tab shows here as soon as the window is looked at again", async () => {
   const { analysis } = await openApp(steady);
   await plan();
   await startElsewhere(analysis);

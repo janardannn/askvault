@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { deleteChat, getChat, importChats, listChats, putChat, renameChat, saveTurn, setChatPinned, setThorough, type StoredChat } from "@/lib/chats";
 import { editedAt, listDeletions, onLocalChange, openDb, readState, writeState } from "@/lib/db";
 import { deleteReport, getReport, listReports, putReport } from "@/lib/reports";
-import { loadVaultHandle } from "@/lib/store";
 import { thoroughIn } from "@/lib/thorough";
 import type { Report } from "@/lib/analysis/types";
 
@@ -45,11 +44,10 @@ async function previousVersion() {
   db.close();
 }
 
-test("upgrading keeps every chat and the vault folder", async () => {
+test("upgrading keeps every chat", async () => {
   await previousVersion();
   expect((await listChats()).map((c) => c.id)).toEqual(["old2", "old1"]);
   expect((await getChat("old1"))?.pinned).toBe(true);
-  expect(await loadVaultHandle()).toMatchObject({ name: "Garden" });
   const db = await openDb();
   expect([...db.objectStoreNames].sort()).toEqual(["chats", "deletions", "handles", "reports", "state"]);
   db.close();

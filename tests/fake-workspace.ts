@@ -2,7 +2,6 @@
 
 import type { Analysis, NextRun, NoteResult, Report, RunPlan, Scope } from "@/lib/analysis/types";
 import type { Engine, EngineConfig, Filters, IndexStatus, NoteMeta, RelatedNote, SectionHit } from "@/lib/engine/protocol";
-import type { Storage, StorageStatus } from "@/lib/storage/types";
 import type { VaultFile, VaultFiles } from "@/lib/vault-files";
 import type { Workspace } from "@/lib/workspace";
 import { FAKE_NOTES, type FakeNote } from "./fake-notes";
@@ -59,7 +58,6 @@ export interface FakeOptions {
   vaultId?: string;
   /** Ids of this browser's other vaults. */
   otherVaults?: string[];
-  blocked?: boolean;
   failed?: string[];
   /** Notes a plan reports as impossible to open. */
   unsure?: string[];
@@ -109,7 +107,6 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     status$.emit(status);
     return status;
   };
-  if (opts.blocked) status = { ...status, state: "blocked" };
   const settle = () => {
     const all = sections();
     return set({
@@ -125,7 +122,7 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     },
     async sync() {
       log("sync");
-      return status.state === "blocked" ? status : settle();
+      return settle();
     },
     async rebuild() {
       log("rebuild");
@@ -133,8 +130,8 @@ export function createFakeEngine(opts: FakeOptions = {}) {
     },
     status: async () => status,
     onStatus: status$.on,
-    async takeOver() {
-      log("takeOver");
+    async setFolder(source) {
+      log("setFolder", source);
       return settle();
     },
     async relevant(question, o = {}) {
@@ -336,53 +333,8 @@ export function createFakeAnalysis(engine: Engine, opts: FakeOptions = {}) {
   return { analysis, started, proceeded, paused, put: (r: Report) => (reports.set(r.id, r), changed.emit(r)) };
 }
 
-export function createFakeStorage() {
-  const status$ = emitter<StorageStatus>();
-  const incoming$ = emitter<void>();
-  const calls: { name: string; args: unknown[] }[] = [];
-  const log = (name: string, ...args: unknown[]) => void calls.push({ name, args });
-  let status: StorageStatus = { folder: null, database: null };
-  const set = (patch: Partial<StorageStatus>) => {
-    status = { ...status, ...patch };
-    status$.emit(status);
-  };
-  const storage: Storage = {
-    status: () => status,
-    subscribe: status$.on,
-    async connectFolder(handle) {
-      log("connectFolder", handle);
-      set({ folder: { name: handle.name, state: "ready", lastSync: Date.now() } });
-    },
-    async reopenFolder() {
-      log("reopenFolder");
-      set({ folder: { ...status.folder!, state: "ready", lastSync: Date.now() } });
-      return true;
-    },
-    async disconnectFolder() {
-      log("disconnectFolder");
-      set({ folder: null });
-    },
-    async testDatabase(cfg) {
-      log("testDatabase", cfg);
-      return cfg.token === "wrong" ? { ok: false, message: "The database refused this token." } : { ok: true, message: "Connected. The database is empty and ready." };
-    },
-    async connectDatabase(cfg, passphrase) {
-      log("connectDatabase", cfg, passphrase);
-      set({ database: { name: new URL(cfg.url.replace("libsql:", "https:")).host, state: "ready", lastSync: Date.now() } });
-      return { openrouter: "sk-or-test", database: cfg };
-    },
-    async disconnectDatabase(passphrase, o) {
-      log("disconnectDatabase", passphrase, o);
-      set({ database: null });
-      return { openrouter: "sk-or-test" };
-    },
-    passphraseChanged: async (p) => log("passphraseChanged", p),
-    syncNow: async () => log("syncNow"),
-    onIncoming: incoming$.on,
-    close: () => log("close"),
-  };
-  return { storage, calls, setStatus: set, incoming: () => incoming$.emit(), named: (name: string) => calls.filter((c) => c.name === name) };
-}
+/** Another tab or another device changed a chat or a report. The lists are read again when the window is looked at. */
+const incoming = () => void document.dispatchEvent(new Event("visibilitychange"));
 
 /** Pictures and PDFs by path. Their contents are whatever a test puts in. */
 export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFiles {
@@ -401,7 +353,6 @@ export function createFakeFiles(files: Record<string, BlobPart> = {}): VaultFile
 export function createFakeWorkspace(opts: FakeOptions = {}) {
   const engine = createFakeEngine(opts);
   const analysis = createFakeAnalysis(engine.engine, opts);
-  const storage = createFakeStorage();
-  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, storage: storage.storage, files: createFakeFiles(opts.files) };
-  return { workspace, engine, analysis, storage };
+  const workspace: Workspace = { vaultId: opts.vaultId ?? "fake", engine: engine.engine, analysis: analysis.analysis, files: createFakeFiles(opts.files), folder: null };
+  return { workspace, engine, analysis, storage: { incoming } };
 }

@@ -44,7 +44,7 @@ const real = (fake: ReturnType<typeof createFakeWorkspace>) => {
     return readNote(...a);
   };
   fake.workspace.analysis = createAnalysis(
-    { engine: fake.engine.engine, vaultId: "fake", vaultLabel: "Fjord notes", getApiKey: () => "k", getModel: () => "maker/steady", allowTraining: () => false, getLeftOut: () => excludedIn(getSettings(), "fake") },
+    { engine: fake.engine.engine, vaultId: "fake", vaultLabel: "Fjord notes", getModel: () => "maker/steady", allowTraining: () => false, getLeftOut: () => excludedIn(getSettings(), "fake") },
     { ask: async (r) => (asked.push(r), await hold, careful(r)), wait: async () => {} },
   );
 };
