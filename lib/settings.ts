@@ -52,6 +52,15 @@ export interface Settings {
   chat: ChatOptions;
   /** How long models think in chats that have no choice of their own. */
   effort: EffortChoice;
+  /** What the assistant may do by itself in a chat. */
+  helps: {
+    /** Suggest reading every relevant note. */
+    suggest: boolean;
+    /** Ask back when a question is unclear. */
+    askBack: boolean;
+    /** Have a small model name the chat. */
+    name: boolean;
+  };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -64,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rerank: { enabled: false, model: "mongodb/rerank-3-lite", vaultId: null, providers: [] },
   chat: { reuse: "short", steps: 16, matches: 8, searches: 5, space: 0, length: 0 },
   effort: "usual",
+  helps: { suggest: true, askBack: true, name: true },
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -85,7 +95,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 const settings = stored<Settings>("askvault.settings.v1", (saved) => {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, helps } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -96,6 +106,7 @@ const settings = stored<Settings>("askvault.settings.v1", (saved) => {
     rerank: agreement(DEFAULT_SETTINGS.rerank, rerank),
     chat: chatOptions(chat),
     effort: asChoice(effort) ?? DEFAULT_SETTINGS.effort,
+    helps: { suggest: helps?.suggest !== false, askBack: helps?.askBack !== false, name: helps?.name !== false },
   };
 });
 

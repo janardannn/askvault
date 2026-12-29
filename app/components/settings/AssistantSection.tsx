@@ -9,9 +9,11 @@ import {
   type AgentConfig,
   type AgentPreset,
 } from "@/lib/agent-config";
-import { useSettings } from "@/lib/settings";
+import { saveSettings, useSettings } from "@/lib/settings";
 import { fmtTokens, type CtxUsage } from "@/lib/usage";
 import { fillTone } from "../ContextRing";
+import { Toggle } from "../ui/controls";
+import { Row } from "./parts";
 
 /** Builds on what is saved now, which a sync or another tab may just have changed. */
 function change(next: (now: AgentConfig) => Partial<AgentConfig>) {
@@ -54,7 +56,9 @@ export function OwnInstructions({ rows = 4 }: { rows?: number }) {
 
 /** How full the current chat is, and how the assistant should behave. */
 export function AssistantSection({ usage }: { usage: CtxUsage }) {
-  const { space } = useSettings().chat;
+  const { helps, chat } = useSettings();
+  const { space } = chat;
+  const help = (change: Partial<typeof helps>) => saveSettings((now) => ({ helps: { ...now.helps, ...change } }));
   const { pct, used, budget, window: win } = usage;
 
   return (
@@ -74,6 +78,19 @@ export function AssistantSection({ usage }: { usage: CtxUsage }) {
           The model can hold {fmtTokens(win)} tokens{space > 0 && `, and you chose to send at most ${fmtTokens(space)}`}. When the space fills up, the
           oldest messages are left out of what it sees. Your chat on screen stays whole.
         </p>
+      </section>
+
+      <section className="agent-section">
+        <h4>What it may do by itself</h4>
+        <Row title="Suggest reading all relevant notes" hint="When a question needs more than a search can show. You see which notes and the cost first.">
+          <Toggle on={helps.suggest} label="Suggest reading all relevant notes" onChange={(suggest) => help({ suggest })} />
+        </Row>
+        <Row title="Ask back when a question is unclear" hint="One short question with answers to pick, at most once.">
+          <Toggle on={helps.askBack} label="Ask back when a question is unclear" onChange={(askBack) => help({ askBack })} />
+        </Row>
+        <Row title="Name chats" hint="A small, cheap model reads your first question and the start of its answer. With a free model, that one does it. A name you type always stays.">
+          <Toggle on={helps.name} label="Name chats" onChange={(name) => help({ name })} />
+        </Row>
       </section>
 
       <section className="agent-section">

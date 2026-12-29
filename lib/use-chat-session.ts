@@ -148,6 +148,7 @@ export function useChatSession(opts: SessionOptions) {
         allowTraining: () => getSettings().allowTraining,
         getOptions: () => getSettings().chat,
         getEffort: () => sentWith.current,
+        getHelps: () => getSettings().helps,
         onTry: setTryNumber,
         getAbout: async () => {
           const { pref, own, effort } = live.current;

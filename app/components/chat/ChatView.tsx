@@ -9,6 +9,7 @@ import type { Report } from "@/lib/analysis/types";
 import { linksOf } from "@/lib/attach/links";
 import { attachedIn, roomFor } from "@/lib/attach/send";
 import type { Outgoing, QuestionMeta } from "@/lib/attach/types";
+import type { Suggestion as Suggested } from "@/lib/chat-tools";
 import { filtersOf, lastQuestion, limitsOf, type MetaEvt, type StoredChat } from "@/lib/chats";
 import { findModel } from "@/lib/catalog";
 import { cachedContextLength, getContextLength } from "@/lib/context";
@@ -243,6 +244,17 @@ export function ChatView(props: ChatViewProps) {
     [draft],
   );
 
+  /** The assistant's own offer. Its question holds what the chat was about, so it can stand alone. */
+  const takeUp = useCallback(
+    ({ question: text, filters }: Suggested, asked: UIMessage) => {
+      const links = linksOf(soundPieces(attachedIn(asked)));
+      if (links.length) draft(text, { mode: "thorough", filters, links });
+      else latest.current.askThorough({ text, scope: { kind: "relevant", filters }, filters });
+    },
+    [draft],
+  );
+  const reply = useCallback((text: string) => latest.current.send({ text, ...webNow() }), []);
+
   const chatSize = useCallback(
     (replaces?: string) => {
       const all = read ?? messages;
@@ -279,6 +291,8 @@ export function ChatView(props: ChatViewProps) {
               onSources={showSources}
               onRetry={session.retry}
               onThorough={goThrough}
+              onSuggested={takeUp}
+              onReply={reply}
               tools={tools}
             />
           )}

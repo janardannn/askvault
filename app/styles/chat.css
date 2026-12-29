@@ -168,3 +168,43 @@ button.step-line[aria-expanded="true"] > .icon:last-child { transform: rotate(18
   .msg-body { padding-inline: 14px; border-top-left-radius: 18px; }
   .step-detail { margin-left: 8px; }
 }
+
+/* ---- what the assistant offers and asks ---- */
+.ask-card {
+  display: flex;
+  gap: 14px;
+  margin-top: 16px;
+  padding: 14px 16px 16px 14px;
+  border: 1px solid color-mix(in srgb, var(--tone) 26%, var(--border));
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--tone) 5%, transparent);
+  animation: lift 0.45s var(--ease-expo) both;
+}
+.ask-card-text { display: grid; gap: 4px; min-width: 0; justify-items: start; }
+.ask-card-text strong { font-weight: 600; }
+.ask-card-text p { color: var(--muted); }
+.ask-card-text .ask-card-where { color: var(--faint); font-size: 12.5px; }
+.ask-card-text .primary-sm { margin-top: 9px; }
+
+.ask-back { display: grid; gap: 12px; margin-top: 12px; animation: lift 0.45s var(--ease-expo) both; }
+.ask-back:first-child { margin-top: 0; }
+.ask-back-question { font-size: 16px; font-weight: 550; letter-spacing: -0.012em; }
+.ask-back-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: 99px;
+  background: var(--accent-quiet);
+  box-shadow: var(--sheen);
+  text-align: left;
+  transition: border-color 0.18s, background 0.18s, transform 0.25s var(--spring);
+}
+.choice:hover:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); transform: translateY(-1px); }
+.choice:active:not(:disabled) { transform: scale(0.97); }
+.choice:disabled { border-color: var(--border-subtle); background: none; color: var(--faint); }
+.choice.picked { border-color: var(--accent-line); color: var(--text); }
+.choice-own { border-color: var(--border); background: none; color: var(--muted); }

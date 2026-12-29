@@ -81,7 +81,7 @@ const asked = (text: string, pieces: unknown[] = [], metadata: object = {}): UIM
   ({ id: "q1", role: "user", metadata: { createdAt: "2026-12-01T10:00:00Z", ...metadata }, parts: [...pieces.map((data) => ({ type: "data-attached", data })), { type: "text", text }] }) as UIMessage;
 const answer = { id: "a1", role: "assistant", parts: [{ type: "text", text: "In spring." }] } as UIMessage;
 const drawn = (messages: UIMessage[], busy = false) => (
-  <Messages messages={messages} read={messages} events={[]} busy={busy} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} tools={{ model: "m", onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
+  <Messages messages={messages} read={messages} events={[]} busy={busy} selected={null} onSources={() => {}} onRetry={() => {}} onThorough={() => {}} onSuggested={() => {}} onReply={() => {}} tools={{ model: "m", onChange: () => {}, isStarted: async () => false, onQuick: () => {} }} />
 );
 const chatWith = (...messages: UIMessage[]) => drawn(messages);
 const pieces = () => $$(".pieces > li").map((li) => li.textContent);
