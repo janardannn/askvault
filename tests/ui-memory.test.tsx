@@ -144,3 +144,27 @@ test("deleting asks first, and says how much goes along", async () => {
   await press("Delete it and 2 below?");
   expect(Object.keys(memory.graph.nodes)).toEqual(["work"]);
 });
+
+test("after the last theme is deleted, what was learned can still be reached and undone", async () => {
+  memory.steps([{ do: "delete", id: "work" }], null);
+  await show({ memory });
+  await press("List");
+  await press("Sailing");
+  await press("Delete Sailing");
+  await press("Delete it and 2 below?");
+  expect(memory.graph.nodes).toEqual({});
+  expect($(".memory-empty")!.textContent).toContain("What was deleted can be undone under Learned.");
+  await press("Learned");
+  expect($(".learned")!.textContent).toContain("DeletedBerth in Oslo");
+  await press("Undo");
+  expect(Object.keys(memory.graph.nodes).sort()).toEqual(["berth", "boat", "sea"]);
+});
+
+test("a memory that was never used, or was forgotten, has no list of what was learned", async () => {
+  await show({ memory });
+  await press("Learned");
+  await act(async () => memory.forgetAll());
+  expect(named("Learned")).toBeUndefined();
+  expect($(".memory-empty")!.textContent).toContain("Nothing yet");
+  expect($(".memory-empty")!.textContent).not.toContain("Learned");
+});

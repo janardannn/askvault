@@ -30,6 +30,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
     return new Set([...hits].flatMap((id) => pathOf(graph, id).map((n) => n.id)));
   }, [graph, q]);
   const size = Object.keys(graph.nodes).length;
+  const hasLearned = graph.learned.length > 0;
   const node = chosen ? graph.nodes[chosen] : undefined;
 
   return (
@@ -46,7 +47,7 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
             {learning && ", learning now"}
           </span>
         </div>
-        {memory && size > 0 && (
+        {memory && (size > 0 || hasLearned) && (
           <Segmented
             label="Shown as"
             value={as}
@@ -71,12 +72,15 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </button>
             </p>
           )}
-          {size === 0 ? (
+          {as === "learned" && (size > 0 || hasLearned) ? (
+            <LearnedList onChoose={(id) => (setAs("graph"), onChoose(id))} />
+          ) : size === 0 ? (
             <div className="memory-empty">
               <span className="tile tone-memory">
                 <Icon name="memory" size={26} />
               </span>
-              <h3>Nothing yet</h3>
+              <h3>{hasLearned ? "Nothing left" : "Nothing yet"}</h3>
+              {hasLearned && <p>What was deleted can be undone under Learned.</p>}
               <p>
                 askvault learns from your chats: what matters to you, what you decided, how you like your answers. Say “remember that …” in any chat, add something yourself, or let it read the notes you choose.
               </p>
@@ -94,8 +98,6 @@ export function MemoryView({ chosen, onChoose, onClose, onLearnNotes }: { chosen
               </div>
               {adding && <AddTheme onDone={() => setAdding(false)} />}
             </div>
-          ) : as === "learned" ? (
-            <LearnedList onChoose={(id) => (setAs("graph"), onChoose(id))} />
           ) : (
             <>
               <div className="memory-tools">
