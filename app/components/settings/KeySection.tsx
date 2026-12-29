@@ -12,9 +12,9 @@ const SOON = 14 * 86_400_000;
 
 /** The key that pays for the models. Only its last characters ever come back from the server. */
 export function KeySection({ onKey }: { /** A new key is there. */ onKey: () => void }) {
-  const { me, onMe, leaveFor } = useAccount();
+  const { me, onMe, keyProblem, leaveFor } = useAccount();
   const [busy, setBusy] = useState(false);
-  const [replacing, setReplacing] = useState(false);
+  const [replacing, setReplacing] = useState(!!keyProblem);
   const [result, setResult] = useState<Result>(null);
   const { key } = me;
 
@@ -33,6 +33,11 @@ export function KeySection({ onKey }: { /** A new key is there. */ onKey: () => 
   return (
     <>
       <h3>OpenRouter key</h3>
+      {keyProblem && (
+        <p className="set-warning" role="alert">
+          {keyProblem}
+        </p>
+      )}
       {key ? (
         <>
           <Row

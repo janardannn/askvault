@@ -4,12 +4,13 @@ import { useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import { findChats, findNotes, findReports, useInNotes } from "@/app/lib/find";
 import { ago, folderOf, shortDate } from "@/app/lib/format";
 import type { Link } from "@/lib/attach/types";
+import { useAccount } from "@/lib/use-account";
 import { useActions } from "@/lib/use-actions";
 import { useLayer } from "@/lib/use-layer";
 import type { Library } from "@/lib/use-library";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
-import { SECTIONS } from "../settings/sections";
+import { sectionsFor } from "../settings/sections";
 import { Icon, type IconName } from "../ui/Icon";
 import { useAdd } from "./use-add";
 
@@ -30,6 +31,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
   const { engine } = useWorkspace();
   const { notes } = useVault();
   const actions = useActions();
+  const { owner } = useAccount().me;
   const add = useAdd();
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query.trim());
@@ -42,7 +44,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
   const groups = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     const matching = (c: Command) => terms.every((t) => `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(t));
-    const settings = SECTIONS.map((s): Command => ({
+    const settings = sectionsFor(owner).map((s): Command => ({
       label: `Settings: ${s.label}`,
       icon: s.icon,
       hint: s.about,
@@ -77,7 +79,7 @@ export function CommandMenu({ library, commands, onClose }: { library: Library; 
     return ordered
       .filter((g) => g.items.length)
       .map((g) => ({ title: g.title, items: g.items.map((c): Item => ({ ...c, id: `${list}-${n++}` })) }));
-  }, [q, notes, library.chats, library.reports, inside, commands, actions, list]);
+  }, [q, notes, library.chats, library.reports, inside, commands, actions, owner, list]);
 
   const items = groups.flatMap((g) => g.items);
   const at = Math.min(active, Math.max(0, items.length - 1));

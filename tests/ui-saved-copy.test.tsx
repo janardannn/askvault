@@ -9,6 +9,7 @@ import { forgetFolders } from "@/lib/folder-store";
 import { dropKept } from "@/lib/lock-store";
 import { makeLock, type LockedKey } from "@/lib/lock";
 import { LockedItems } from "@/lib/locked-items";
+import { ServerProblem } from "@/lib/remote";
 import { keepCopy } from "@/lib/saved-copy";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
 import { allNotes } from "@/lib/use-vault";
@@ -107,6 +108,32 @@ test("asking works from the copy: what the model looks up comes out of it", asyn
   expect(found).toContain("The zebra boat sails in spring.");
   expect(found).toContain("Work/Harbour plan.md");
   expect(notice()).toContain("Using your saved notes"); // it stays
+});
+
+test("when the passphrase check can't be loaded there is a way back, and another try", async () => {
+  const { remote } = serverInUse();
+  const { read } = remote;
+  let fail = () => {};
+  const waiting = new Promise<void>((done) => (fail = done));
+  remote.read = async (items) => {
+    if (!items.some((i) => i.kind === "lock")) return read(items);
+    await waiting;
+    throw new ServerProblem("database", "Your database can't be reached right now.", 503);
+  };
+  show();
+  await press(/^Use the saved copy/);
+  await until(() => page().includes("Looking for your passphrase"));
+  await press("Back"); // also while it is still looking
+  await press(/^Use the saved copy/);
+  fail();
+  expect((await until(() => $("[role=alert]"))).textContent).toContain("can't be reached");
+  await press("Back");
+  await until(() => page().includes("Welcome back"));
+  await press(/^Use the saved copy/);
+  remote.read = read;
+  await press("Try again");
+  await givePassphrase();
+  await until(() => $(".app .starter"));
 });
 
 test("a wrong passphrase is said plainly, and another try is possible", async () => {

@@ -105,10 +105,27 @@ export function OpenNotes({ known, last, busy, error, onFolder, onLast, onCopy, 
 }
 
 function UnlockCopy({ onOpen, children }: { onOpen: (key: CryptoKey) => void; children: React.ReactNode }) {
-  const { safe, problem } = useMemory();
+  const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
-  if (problem) return <ErrorText text={problem} />;
-  if (!safe || state.is === "unknown") return <Loading label="Looking for your passphrase" />;
+  if (problem)
+    return (
+      <div className="form">
+        <ErrorText text={problem} />
+        <div className="setup-row">
+          {children}
+          <button type="button" className="primary" onClick={tryAgain}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  if (!safe || state.is === "unknown")
+    return (
+      <div className="form">
+        <Loading label="Looking for your passphrase" />
+        {children}
+      </div>
+    );
   if (state.is === "none")
     return (
       <div className="form">

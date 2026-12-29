@@ -37,7 +37,7 @@ export interface SetUpProps {
   /** Why it couldn't be opened. */
   error?: string | null;
   /** Leaves the page, for OpenRouter. */
-  go?: (url: string) => void;
+  go?: (url: string) => unknown;
 }
 
 const STEPS = ["database", "key", "notes", "lock", "answers"] as const;
@@ -261,15 +261,17 @@ function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder |
   );
 }
 
-/** Asked before a single note is read, so nothing private is read by accident. */
-function LeaveOut({ folder, onDone, onAgain }: { folder: ChosenFolder; onDone: (folders: string[]) => void; onAgain: (source: FolderSource) => Promise<void> }) {
-  const [picked, setPicked] = useState(folder.leftOut);
+/** Asked before a single note is read, so nothing private is read by accident. There is a way out: another folder right here, or back. */
+export function LeaveOut({ folder, onDone, ...out }: { folder: ChosenFolder; onDone: (folders: string[]) => void } & ({ onAgain: (source: FolderSource) => Promise<void> } | { onBack: () => void })) {
+  const [ticked, setPicked] = useState<string[] | null>(null); // null until something is changed in this folder
+  const picked = ticked ?? folder.leftOut;
   const [again, setAgain] = useState(false);
-  if (again)
+  if (again && "onAgain" in out)
     return (
       <ChooseFolder
         onFolder={async (source) => {
-          await onAgain(source);
+          await out.onAgain(source);
+          setPicked(null);
           setAgain(false);
         }}
       >
@@ -293,8 +295,8 @@ function LeaveOut({ folder, onDone, onAgain }: { folder: ChosenFolder; onDone: (
         </p>
       )}
       <div className="setup-row">
-        <button type="button" className="ghost" onClick={() => setAgain(true)}>
-          Another folder
+        <button type="button" className="ghost" onClick={() => ("onBack" in out ? out.onBack() : setAgain(true))}>
+          {"onBack" in out ? "Back" : "Another folder"}
         </button>
         <button type="button" className="primary" onClick={() => onDone(picked)}>
           {picked.length ? `Leave out ${plural(picked.length, "folder")}` : "Use all of it"}

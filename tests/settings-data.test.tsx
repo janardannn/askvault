@@ -171,8 +171,11 @@ test("the address, which has a password in it, is kept nowhere in the browser", 
 
 // ---- letting go of it -----------------------------------------------------------------
 
+/** Plays `startAgain`, which saves what is left before `first` runs. That it does is tested in ui-leaving.test.tsx. */
+const saving = (again = () => {}) => vi.fn(async (first?: () => Promise<unknown>) => (await first?.(), again(), true));
+
 test("disconnecting asks twice, and starts again without a database", async () => {
-  const startAgain = vi.fn();
+  const startAgain = saving();
   await show("Database", { account: { startAgain } });
   const asked = answers({ "DELETE /api/me/database": () => Response.json({ ...ADA, database: null }) });
   expect(body().textContent).toContain("Everything stays in your database.");
@@ -184,39 +187,14 @@ test("disconnecting asks twice, and starts again without a database", async () =
   expect(asked).toEqual([{ what: "DELETE /api/me/database", body: null }]);
 });
 
-test("what was still being saved gets into the database before it is disconnected", async () => {
-  const { server } = await startDesk(undefined, (ms) => new Promise((r) => setTimeout(r, ms)));
-  const startAgain = vi.fn();
-  await show("Database", { account: { startAgain } });
-  let had: string[] | null = null;
-  answers({ "DELETE /api/me/database": () => ((had = server.ids("chat")), Response.json({ ...ADA, database: null })) });
-  server.slow = 150;
-  void putChat(chat({ id: "just-now" })).catch(() => {});
-  await press("Disconnect", body());
-  await press("Disconnect it?", body());
-  await until(() => startAgain.mock.calls.length);
-  expect(had).toEqual(["just-now"]);
-});
-
-test("a database that is gone for good can still be disconnected", async () => {
-  const startAgain = vi.fn();
-  await show("Database", { account: { startAgain } });
-  answers({ "DELETE /api/me/database": () => Response.json({ ...ADA, database: null }) });
-  serverInUse().problem = "database";
-  void putChat(chat()).catch(() => {});
-  await press("Disconnect", body());
-  await press("Disconnect it?", body());
-  await until(() => startAgain.mock.calls.length);
-});
-
 test("when disconnecting doesn't work it says so, and stays connected", async () => {
-  const startAgain = vi.fn();
-  await show("Database", { account: { startAgain } });
+  const again = vi.fn();
+  await show("Database", { account: { startAgain: saving(again) } });
   answers({ "DELETE /api/me/database": () => refused("Made up: not now.") });
   await press("Disconnect", body());
   await press("Disconnect it?", body());
   await until(() => result() === "Made up: not now.");
-  expect(startAgain).not.toHaveBeenCalled();
+  expect(again).not.toHaveBeenCalled();
   // and what is written next is still saved
   await putChat(chat({ id: "after" }));
   await allSaved();

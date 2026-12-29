@@ -5,6 +5,7 @@ import { findChats, findNotes, findReports, useInNotes } from "@/app/lib/find";
 import { ago, count } from "@/app/lib/format";
 import type { Report } from "@/lib/analysis/types";
 import type { StoredChat } from "@/lib/chats";
+import { hasNotes } from "@/lib/engine/none";
 import type { Filters } from "@/lib/engine/protocol";
 import { reportsIn } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
@@ -225,16 +226,26 @@ function Chats(props: SidebarProps) {
 }
 
 function Reports(props: SidebarProps) {
-  const { goThorough } = useActions();
+  const { goThorough, openNotes } = useActions();
+  const { engine } = useWorkspace();
   const { reports } = props.library;
   if (!reports) return <Loading label="Loading reports" />;
   if (!reports.length)
     return (
       <Empty title="No reports yet">
         In Thorough, every note you choose is read in full, and the answer is a report with checked quotes.{" "}
-        <button type="button" className="text-btn" onClick={goThorough}>
-          Ask in Thorough
-        </button>
+        {hasNotes(engine) ? (
+          <button type="button" className="text-btn" onClick={goThorough}>
+            Ask in Thorough
+          </button>
+        ) : (
+          <>
+            <button type="button" className="text-btn" onClick={openNotes}>
+              Open your notes
+            </button>{" "}
+            to use it.
+          </>
+        )}
       </Empty>
     );
   return (

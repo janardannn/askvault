@@ -59,6 +59,7 @@ test("a renamed vault starts with the folders that were left out of it, before a
     await press(CHOOSE);
   };
   await open();
+  await press("Use all of it");
   await until(() => $(".app .starter"));
   leaveOut(id, ["Health"]);
   saveSettings({ meaning: { enabled: true, model: "baai/bge-m3", vaultId: id, providers: ["deepinfra"] } });
@@ -73,6 +74,7 @@ test("a renamed vault starts with the folders that were left out of it, before a
   configs.length = 0;
   await open();
   await press(/^No, it is another vault/); // or somebody who isn't sure
+  await press("Leave out 1 folder"); // ticked already
   await until(() => configs.length && $(".app .starter"));
   expect(configs.every((c) => c.excluded.join() === "Health" && c.embedding === null)).toBe(true);
   expect(meaningIsOn(getSettings(), id)).toBe(false);

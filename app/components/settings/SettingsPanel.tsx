@@ -18,7 +18,7 @@ import { ModelsSection } from "./ModelsSection";
 import { PassphraseSection } from "./PassphraseSection";
 import { PromptsSection } from "./PromptsSection";
 import { SearchSection } from "./SearchSection";
-import { SECTIONS } from "./sections";
+import { sectionsFor } from "./sections";
 import { UnsavedContext } from "./unsaved";
 import { UsageSection } from "./UsageSection";
 import { VaultSection } from "./VaultSection";
@@ -57,7 +57,7 @@ export function SettingsPanel(props: SettingsProps) {
     <Dialog label="Settings" className="settings" onClose={onClose}>
       <nav className="settings-nav" aria-label="Settings sections">
         <h2>Settings</h2>
-        {SECTIONS.filter((s) => s.id !== "usage" || owner).map((s) => (
+        {sectionsFor(owner).map((s) => (
           <button key={s.id} type="button" aria-current={s.id === section ? "page" : undefined} onClick={() => (s.id === section ? undefined : leave(() => openSettings(s.id)))}>
             <Icon name={s.icon} size={15} />
             {s.label}

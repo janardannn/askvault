@@ -11,7 +11,7 @@ const SAY = {
   rights: "This database user may not do that. askvault needs one that can add a table and write to it.",
   busy: "Your database has too many connections open. Try again in a minute.",
   full: "Your database takes nothing new. It may be full, or set to read only.",
-  gone: "askvault's table is missing in your database. Connect the database again in Settings.",
+  gone: "askvault's table is missing in your database. Connect the database again.",
   other: "Your database answered with an error.",
 } as const;
 

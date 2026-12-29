@@ -55,7 +55,7 @@
 .gate-wide { max-width: 640px; }
 .gate .primary { width: 100%; min-height: 46px; }
 .gate .set-warning { margin: 0; }
-.gate > .gate-card > .lead + .set-warning { margin-top: 16px; }
+.gate .setup-head + .lead + .set-warning { margin-top: 16px; }
 .form-field .segmented { width: fit-content; }
 
 .tile {

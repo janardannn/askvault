@@ -8,7 +8,7 @@ import { asHandle, folderName, type FolderSource } from "./folder";
 import { keepFolder, vaultIn } from "./folder-store";
 import type { SavedCopy } from "./saved-copy";
 import { excludedIn, followOthers, getSettings, leaveOut } from "./settings";
-import { mayHaveFolder, walkNotes } from "./vault-browser";
+import { isLeftOut, mayHaveFolder, walkNotes } from "./vault-browser";
 import { createVaultFiles, type VaultFiles } from "./vault-files";
 import { decide, describeVault, leftOutElsewhere, recognise, type KnownVault } from "./vaults";
 import type { Workspace } from "./workspace";
@@ -34,6 +34,11 @@ export interface WorkspaceOptions {
   askWhich?: (maybe: KnownVault[]) => Promise<KnownVault | null>;
   /** Chosen just now, before anything was read. Missing keeps what was chosen before. */
   leftOut?: string[];
+  /**
+   * Asked for a vault that the person never opened, unless `leftOut` says it already.
+   * Null leaves out what follows from their other vaults. Rejecting it opens nothing.
+   */
+  askLeftOut?: () => Promise<string[] | null>;
   getModel: () => string;
 }
 
@@ -83,7 +88,7 @@ async function openedCopy({ vaultId, source, at, missing }: SavedCopy, opts: Wor
 }
 
 /** Finds out which vault this is, and saves that before anything in it is read. */
-async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, { known, askWhich, saveVault, leftOut }: WorkspaceOptions): Promise<KnownVault> {
+async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, { known, askWhich, saveVault, leftOut, askLeftOut }: WorkspaceOptions): Promise<KnownVault> {
   const name = folderName(folder);
   const paths = await pathsIn(root);
   const linked = folder.kind === "handle" ? await vaultIn(folder.handle).catch(() => null) : null;
@@ -95,10 +100,15 @@ async function identify(folder: FolderSource, root: FileSystemDirectoryHandle, {
   const old = "id" in decision ? decision.id : null;
   const here = { id: old, name, paths, isCertain: "id" in decision && decision.isCertain, inDoubt: "ask" in decision, has: (f: string) => mayHaveFolder(root, f) };
   const id = old ?? crypto.randomUUID();
+  const before = known.find((v) => v.id === id);
+  const chosen = leftOut ?? (paths && !before ? await askLeftOut?.() : null);
   // before the vault is saved, or closing the tab in between would lose the list
   followOthers(id, await leftOutElsewhere(here, known, getSettings()));
-  if (leftOut) leaveOut(id, leftOut);
-  const before = known.find((v) => v.id === id);
+  if (chosen) {
+    // a folder that isn't here yet, or has no notes so far, wasn't there to be ticked
+    const unseen = excludedIn(getSettings(), id).filter((f) => !isLeftOut(f, chosen) && !paths?.some((path) => isLeftOut(path, [f])));
+    leaveOut(id, [...chosen, ...unseen]);
+  }
   const vault = paths
     ? describeVault(id, name, paths, excludedIn(getSettings(), id))
     : { notes: 0, sample: [], ...before, id, name, openedAt: Date.now() };

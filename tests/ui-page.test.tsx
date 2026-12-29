@@ -5,16 +5,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Page from "@/app/page";
 import { go } from "@/lib/account";
-import { createWorkspace, type WorkspaceOptions } from "@/lib/create-workspace";
+import { createWorkspace, OtherVault, type WorkspaceOptions } from "@/lib/create-workspace";
 import { deskIfOpen } from "@/lib/desk";
+import { noNotes } from "@/lib/engine/none";
 import { folderName } from "@/lib/folder";
-import { forgetFolders, keepFolder, lastFolder } from "@/lib/folder-store";
+import { forgetFolders, keepFolder, keptFolders } from "@/lib/folder-store";
+import { ServerProblem } from "@/lib/remote";
 import { DEFAULT_SETTINGS, getSettings, leaveOut } from "@/lib/settings";
 import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
 import { createFakeWorkspace } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, control, MODELS, press, resetApp } from "./ui-app";
+import { $, $$, ask, control, MODELS, press, resetApp, type } from "./ui-app";
 
 vi.mock("@/lib/remote", async (original) => ({
   ...(await original<typeof import("@/lib/remote")>()),
@@ -64,6 +66,23 @@ function show() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(<Page />);
 }
+/** Answers for the account's own addresses, by method and path. Everything else as before. */
+function answers(given: Record<string, () => Response | Promise<Response>>) {
+  const rest = globalThis.fetch;
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string | Request, init: RequestInit = {}) => {
+    const what = `${init.method ?? "GET"} ${typeof url === "string" ? url : url.url}`;
+    if (!(what in given)) return rest(url, init);
+    asked.push(what);
+    return given[what]();
+  });
+  return asked;
+}
+/** The person has opened the folder in this browser before. */
+async function openedBefore() {
+  await keepFolder("id of Fjord notes", folder);
+  serverInUse().put("vault", "id of Fjord notes", { id: "id of Fjord notes", name: "Fjord notes", notes: 2, sample: [], openedAt: 1 });
+}
 async function openByHand() {
   show();
   await press(/^Choose (the|your|a) ?.*folder/);
@@ -105,12 +124,41 @@ test("the folder is asked for read-only, and the next time it opens by itself", 
   expect(calls()[0].folder).toEqual({ kind: "handle", handle: folder });
 
   root.unmount();
-  await keepFolder("id of Fjord notes", folder); // createWorkspace does it, which is played here
-  expect((await lastFolder())?.handle).toBe(folder);
+  await openedBefore(); // createWorkspace does it, which is played here
   picker.mockClear();
   show();
   await until(() => $(".app .starter"));
   expect(picker).not.toHaveBeenCalled();
+});
+
+test("a folder that somebody else opened in this browser is neither opened nor named", async () => {
+  await keepFolder("id of Ada's vault", folder);
+  serverInUse().me = { ...serverInUse().me, person: { name: "Bo", email: "bo@example.test", work: false } };
+  serverInUse().put("vault", "id of Bo's vault", { id: "id of Bo's vault", name: "Bo's notes", notes: 2, sample: [], openedAt: 1 });
+  show();
+  await until(() => page().includes("Welcome back"));
+  expect(control(/^Open /)).toBeUndefined();
+  expect(page()).not.toContain("Fjord notes");
+  expect(createWorkspace).not.toHaveBeenCalled();
+});
+
+test("one's own folder opens also when somebody else opened another one since", async () => {
+  await openedBefore();
+  await keepFolder("id of Bo's vault", named("Bo's notes"));
+  show();
+  await until(() => $(".app .starter"));
+  expect(folderName(calls()[0].folder!)).toBe("Fjord notes");
+});
+
+test("deleting the account also forgets the folders", async () => {
+  await openByHand();
+  await keepFolder("id of Fjord notes", folder);
+  answers({ "DELETE /api/me": () => Response.json({}) });
+  await press("Account");
+  await press("Delete my account", await until(() => $(".settings-body")));
+  await press("Yes, delete my account");
+  await until(() => vi.mocked(go.again).mock.calls.length);
+  expect(await keptFolders()).toEqual([]);
 });
 
 test("somebody new sets things up first, and the folders to leave out are known before a note is read", async () => {
@@ -130,6 +178,91 @@ test("somebody new sets things up first, and the folders to leave out are known 
   expect(serverInUse().data("setting", "settings").ready).toBe(true);
 });
 
+/** Set-up with the folder chosen and all of it used, up to the passphrase. */
+async function setUpWithFolder() {
+  serverInUse().put("setting", "settings", DEFAULT_SETTINGS);
+  show();
+  await until(() => page().includes("Set up your askvault"));
+  await press(/^Choose (the|your|a) ?.*folder/);
+  await press("Use all of it");
+}
+
+test("another folder in set-up starts with its own ticks, and keeping the first one keeps the ones made there", async () => {
+  serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, excluded: { "another vault": ["Cooking"] } });
+  show();
+  await until(() => page().includes("Set up your askvault"));
+  await press(/^Choose (the|your|a) ?.*folder/);
+  const tick = (name: string) => $$("label").find((l) => l.textContent!.includes(name))?.querySelector("input");
+  (await until(() => tick("Health")))!.click();
+  await press("Another folder");
+  await press("Keep Fjord notes");
+  await until(() => control("Leave out 1 folder") && tick("Health")!.checked);
+
+  folder = new FakeFolder({ "Cooking/a.md": "x", "Travel/b.md": "x" }, "Fjord notes").handle; // it can have the same name
+  await press("Another folder");
+  await press(/^Choose (the|your|a) ?.*folder/);
+  await until(() => tick("Cooking"));
+  expect([tick("Cooking")!.checked, tick("Travel")!.checked]).toEqual([true, false]);
+  await press("Leave out 1 folder");
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => calls().length === 1);
+  expect(calls()[0].leftOut).toEqual(["Cooking"]);
+});
+
+test("when askvault can't be opened after setting up, the reason is said right there and nothing has to be done again", async () => {
+  vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  expect((await until(() => $(".setup-part.open [role=alert]"))).textContent).toContain("The search engine stopped working.");
+  expect($(".setup-part.open strong")!.textContent).toContain("How it should answer");
+  expect($$(".setup-title").map((t) => t.textContent)[3]).toContain("Skipped for now");
+  await press("Open askvault");
+  await until(() => $(".app .starter"));
+});
+
+test("a copy of the notes that was declined in set-up stays declined after a failed try", async () => {
+  vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
+  await setUpWithFolder();
+  (await until(() => control("Save a locked copy of my notes"))).click();
+  for (const field of await until(() => ($$(".setup-part.open textarea.secret").length === 2 ? $$(".setup-part.open textarea.secret") : null))) type(field, "four made up words");
+  await press("Set passphrase");
+  await press("Open askvault");
+  await until(() => $(".setup-part.open [role=alert]"));
+  await press("Open askvault");
+  await until(() => $(".app .starter"));
+  await allSaved();
+  expect(serverInUse().data("setting", "settings").copies ?? []).toEqual([]);
+}, 20_000);
+
+test("while askvault is opening after set-up, the button says so and can't be pressed again", async () => {
+  let ready = () => {};
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => (await new Promise<void>((done) => (ready = done)), openFake(opts).workspace));
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => $$(".setup-part.open button").some((b) => b.textContent === "Opening askvault" && (b as HTMLButtonElement).disabled));
+  await until(() => calls().length === 1);
+  ready();
+  await until(() => $(".app .starter"));
+});
+
+test("which vault it is can be asked in set-up without starting that over", async () => {
+  const vault = { id: "old", name: "Fjord notes", notes: 2, sample: [], openedAt: 1 };
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => {
+    await opts.askWhich!([vault]);
+    throw new Error("The search engine stopped working.");
+  });
+  await setUpWithFolder();
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => page().includes("Is Fjord notes one of these?"));
+  expect(control("Open askvault")).toBeUndefined();
+  await press("No, it is another vault");
+  expect((await until(() => $(".setup-part.open [role=alert]"))).textContent).toContain("stopped working");
+});
+
 test("without notes the chats are there, and it always says that the model can't read any", async () => {
   show();
   await press(/^Go on without notes/);
@@ -138,9 +271,123 @@ test("without notes the chats are there, and it always says that the model can't
   expect((await until(() => $(".standing"))).textContent).toContain("The model can’t read your notes here");
 });
 
+test("the empty list of reports leads to Thorough, and without notes, which that needs, to opening them", async () => {
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => ({ ...openFake(opts).workspace, engine: noNotes }));
+  show();
+  await press(/^Go on without notes/);
+  await press(/^Reports/, await until(() => $(".sidebar")));
+  await until(() => $(".sidebar")!.textContent!.includes("No reports yet"));
+  expect(control("Ask in Thorough", $(".sidebar")!)).toBeUndefined();
+  await press("Open your notes", $(".sidebar")!);
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => opened.length === 2 && !$(".open-notes") && $(".app .starter"));
+  await press(/^Reports/, $(".sidebar")!);
+  await until(() => control("Ask in Thorough", $(".sidebar")!));
+});
+
+/** Opens other notes from where askvault says that there are none, and waits until they are there. */
+async function toOtherNotes() {
+  const before = calls().length;
+  await press("Open notes", await until(() => $(".view:not([hidden]) .standing")));
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await press("Use all of it");
+  await until(() => calls().length > before && !$(".open-notes") && $(".app .starter"));
+}
+
+test("coming back from OpenRouter without a key is said where the key is, until there is one, and Settings open for it only once", async () => {
+  history.replaceState(null, "", "/?problem=connect");
+  show();
+  await press(/^Go on without notes/);
+  const said = "OpenRouter wasn’t connected. Try again, or paste a key.";
+  expect((await until(() => $(".settings-body [role=alert]"))).textContent).toBe(said);
+  expect(control("Connect OpenRouter")).toBeTruthy(); // to try again right there
+  $(".settings .dialog-close")!.click(); // "Close" is also what puts the way to another key away
+  await until(() => !$(".settings"));
+
+  vi.mocked(createWorkspace).mockImplementationOnce(async (opts) => (await opts.askLeftOut!(), openFake(opts).workspace));
+  await toOtherNotes();
+  await new Promise((r) => setTimeout(r, 60));
+  expect($(".settings")).toBeNull();
+
+  await press("Settings");
+  await press("Key", await until(() => $(".settings-nav")));
+  expect((await until(() => $(".settings-body [role=alert]"))).textContent).toBe(said);
+  const { me } = serverInUse();
+  answers({ "PUT /api/me/key": () => Response.json({ ...me, key: { last4: "new2", connected: false, expiresAt: null } }) });
+  type(await until(() => $<HTMLTextAreaElement>(".settings-body .secret-box textarea")), "sk-or-new2");
+  await press("Save key");
+  await until(() => $(".set-result.ok"));
+  await press("Models", $(".settings-nav")!);
+  await press("Key", $(".settings-nav")!);
+  await until(() => page().includes("Key ending in new2"));
+  expect(page()).not.toContain(said);
+});
+
+test("Settings that open for search by meaning after set-up don't open again with other notes", async () => {
+  await setUpWithFolder();
+  await press("Skip for now");
+  (await until(() => control("Search by meaning"))).click();
+  await press("Open askvault");
+  await until(() => $(".settings"));
+  await press("Close");
+  await until(() => !$(".settings"));
+  opened[0].workspace.engine.setFolder = async () => {
+    throw new OtherVault("made up");
+  };
+  folder = named("Other notes");
+  await press("Settings");
+  await press("Notes", await until(() => $(".settings-nav")));
+  await press("Open others");
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => opened.length === 2 && !$(".open-notes") && $(".app .starter"));
+  await new Promise((r) => setTimeout(r, 60));
+  expect($(".settings")).toBeNull();
+});
+
+// ---- what isn't sent yet, when notes are opened -----------------------------------------
+
+const box = () => $<HTMLTextAreaElement>(".view:not([hidden]) .composer textarea")!;
+async function openNotesInstead() {
+  const before = calls().length;
+  await press("Open notes", await until(() => $(".view:not([hidden]) .standing")));
+  await press(/^Choose (the|your|a) ?.*folder/, await until(() => $(".open-notes")));
+  await until(() => calls().length > before && !$(".open-notes") && box());
+}
+const berths = { id: "berths", title: "Berths", model: "nvidia/super:free", vaultLabel: "Fjord notes", createdAt: 1, updatedAt: 1, messages: [{ id: "b1", role: "user", parts: [{ type: "text", text: "Berths?" }] }, { id: "b2", role: "assistant", parts: [{ type: "text", text: "Four are free." }] }] };
+
+test("a first question that is being typed is still there after opening notes, in the same chat", async () => {
+  show();
+  await press(/^Go on without notes/);
+  await until(() => $(".app .starter"));
+  type(box(), "What did I plan for the garden?");
+  await openNotesInstead();
+  await until(() => box().value === "What did I plan for the garden?");
+  // it is one chat, not a copy of it
+  await ask("What did I plan for the garden?");
+  await until(() => $(".row-assistant"));
+  await press("New chat", $(".sidebar")!);
+  await until(() => $(".app .starter") && box().value === "");
+});
+
+test("a chat that was open is open again after opening notes, with what was typed in it and in others", async () => {
+  serverInUse().put("chat", "berths", berths);
+  show();
+  await press(/^Go on without notes/);
+  await until(() => $(".app .starter"));
+  type(box(), "Something for later");
+  await press(/^Berths/, $(".sidebar")!);
+  await until(() => $(".view:not([hidden])")?.textContent!.includes("Four are free."));
+  type(box(), "And which ones?");
+  await openNotesInstead();
+  await until(() => $(".view:not([hidden])")?.textContent!.includes("Four are free."));
+  await until(() => box().value === "And which ones?");
+  await press("New chat", $(".sidebar")!);
+  await until(() => box().value === "Something for later");
+});
+
 test("while the settings can't be loaded no folder is opened, and nothing looks as if nothing were left out", async () => {
   const server = serverInUse();
-  await keepFolder("id of Fjord notes", folder);
+  await openedBefore();
   server.put("setting", "settings", { ...DEFAULT_SETTINGS, ready: true, excluded: { "id of Fjord notes": ["Health"] } });
   const { items } = server.remote;
   server.remote.items = async () => {
@@ -159,9 +406,46 @@ test("while the settings can't be loaded no folder is opened, and nothing looks 
   expect(new Set(configured)).toEqual(new Set(["Health"]));
 });
 
+test.each([
+  ["the same database with a new password", "db.example.test"],
+  ["another database", "new.example.test"],
+])("a saved database that stopped working locks nobody out: %s can be connected right there", async (_, host) => {
+  const server = serverInUse();
+  const { items } = server.remote;
+  server.remote.items = async () => {
+    throw new ServerProblem("database", "Your database didn't accept the user name or the password.", 503);
+  };
+  show();
+  expect((await until(() => $("[role=alert]"))).textContent).toContain("didn't accept");
+  expect(control(/^Sign out/)).toBeTruthy();
+  await press("Enter a database address");
+  expect(page()).toContain("With the same database, everything that is still in it is back.");
+  const asked = answers({
+    "POST /api/me/database/check": () => Response.json({ ok: true, kind: "postgresql", host, holds: "yours", statements: [], certified: true }),
+    "PUT /api/me/database": () => {
+      server.remote.items = items;
+      return Response.json({ ...server.me, database: { kind: "postgresql", host } });
+    },
+  });
+  type(await until(() => $(".secret-box textarea")), `postgresql://ada:made-up@${host}/main`);
+  await press("Check it");
+  await press("Connect");
+  await until(() => page().includes("Welcome back"));
+  expect(asked).toEqual(["POST /api/me/database/check", "PUT /api/me/database"]);
+});
+
+test("a problem that has nothing to do with the database doesn't ask for another one", async () => {
+  serverInUse().remote.items = async () => {
+    throw new ServerProblem("offline", "The askvault server can't be reached.");
+  };
+  show();
+  await until(() => $("[role=alert]"));
+  expect(control("Enter a database address")).toBeUndefined();
+});
+
 test("damaged settings open no folder either, and are left as they are", async () => {
   const server = serverInUse();
-  await keepFolder("id of Fjord notes", folder);
+  await openedBefore();
   server.damaged.add("setting/settings");
   show();
   await until(() => $("[role=alert]"));

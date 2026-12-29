@@ -9,7 +9,7 @@ import { attachedSchema } from "@/lib/attach/schema";
 import { linksOf } from "@/lib/attach/links";
 import { readLinks } from "@/lib/attach/resolve";
 import type { Attached } from "@/lib/attach/types";
-import { makeBackup, readBackup } from "@/lib/backup";
+import { makeBackup, makeRescue, readBackup } from "@/lib/backup";
 import { deleteChat, getChat, getPicture, putChat, renameChat, saveTurn } from "@/lib/chats";
 import type { Engine } from "@/lib/engine/protocol";
 import { NOT_KEPT, withNotes, withoutMarks, withoutNotes, type Sources } from "@/lib/keep";
@@ -285,6 +285,24 @@ test("an export leaves nothing out without a word", async () => {
   await startDesk(server);
   server.offline = true;
   await expect(makeBackup()).rejects.toThrow();
+});
+
+test("while the database is away, a file still has all that is in this tab, and says how many pictures it lacks", async () => {
+  const beach = (url: string): Attached => ({ kind: "picture", title: "beach.png", tokens: 9, url, width: 4, height: 3 });
+  const about = (url: string) => [question([{ type: "text", text: "Where is this?" }, attached(beach(url))])];
+  await saveTurn({ id: "chat-old", messages: about(OUTSIDE), model: "a/b", vaultLabel: "V" });
+  await allSaved();
+  const server = serverInUse();
+  await startDesk(server); // a tab that hasn't shown the old picture
+  await getChat("chat-old");
+  server.problem = "database";
+  const fresh = `data:image/png;base64,${btoa("a new photo")}`;
+  await saveTurn({ id: "chat-new", messages: about(fresh), model: "a/b", vaultLabel: "V" });
+  const { file, missing } = await makeRescue();
+  expect(file.chats.map((c) => c.id).sort()).toEqual(["chat-new", "chat-old"]);
+  expect(JSON.stringify(file)).toContain(fresh);
+  expect(JSON.stringify(file)).not.toContain(OUTSIDE);
+  expect(missing).toBe(1);
 });
 
 test("a question can be edited after its notes changed", async () => {

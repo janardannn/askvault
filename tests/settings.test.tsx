@@ -10,7 +10,7 @@ import { allSaved, comesFromElsewhere, serverInUse } from "./fake-server";
 import type { createFakeWorkspace, FakeOptions } from "./fake-workspace";
 import { sse, stubOpenRouter, until } from "./helpers";
 import { RERANK_MODELS, rerankModel, searchPrice } from "@/app/lib/rerank-models";
-import { ADA, $, $$, closeApp, control, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
+import { ADA, $, $$, closeApp, control, key, listCompanies, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 beforeEach(resetApp);
 afterEach(closeApp);
@@ -103,7 +103,7 @@ test("deleting the account asks twice, says what goes, and only empties the data
 });
 
 test("signing out everywhere ends the other sessions first", async () => {
-  const signOut = vi.fn(async () => {});
+  const signOut = vi.fn(async (first?: () => Promise<unknown>) => (await first?.(), true)); // which saves before it does that
   await show("Account", { account: { signOut } });
   const asked = stubAccount({ "DELETE /api/me/sessions": null });
   await press("Sign out everywhere");
@@ -118,6 +118,20 @@ test("only whoever runs askvault sees how many people use it", async () => {
   await closeApp();
   await show("Account", { account: { me: { ...ADA, owner: true } } });
   expect(control("People", $(".settings-nav")!)).toBeTruthy();
+});
+
+test("the command menu offers People to whoever runs askvault, and to nobody else", async () => {
+  const offered = async (account?: Partial<Account>) => {
+    await openApp({ account });
+    key("k", { metaKey: true }, window);
+    type(await until(() => $<HTMLInputElement>(".command input")), "settings");
+    await until(() => $$("[role=option]").every((o) => o.textContent!.startsWith("Settings")));
+    const labels = $$("[role=option]").map((o) => o.textContent!);
+    await closeApp();
+    return labels.filter((l) => l.startsWith("Settings: People")).length;
+  };
+  expect(await offered()).toBe(0);
+  expect(await offered({ me: { ...ADA, owner: true } })).toBe(1);
 });
 
 const SMALL = "openai/text-embedding-3-small";

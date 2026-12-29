@@ -15,7 +15,7 @@ export function AccountSection() {
   const { person, database } = me;
   if (!person) return null;
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<unknown>) {
     setBusy(true);
     setResult(null);
     try {
@@ -31,7 +31,7 @@ export function AccountSection() {
     <>
       <h3>Account</h3>
       <Row title={person.name} hint={`${person.email}, signed in with Google.`}>
-        <button type="button" className="ghost-sm" disabled={busy} onClick={() => void run(signOut)}>
+        <button type="button" className="ghost-sm" disabled={busy} onClick={() => void run(() => signOut())}>
           Sign out
         </button>
       </Row>
@@ -39,7 +39,7 @@ export function AccountSection() {
         <p className="set-warning">This looks like a work or school account. Whoever runs it can close it, and then you can’t get into your askvault. Export your chats now and then, or use a personal Google account.</p>
       )}
       <Row title="Sign out everywhere" hint="On every computer and phone, this one too. Useful after using somebody else’s.">
-        <ConfirmButton confirm="Sign out everywhere?" disabled={busy} onConfirm={() => void run(() => signOutEverywhere().then(signOut))}>
+        <ConfirmButton confirm="Sign out everywhere?" disabled={busy} onConfirm={() => void run(() => signOut(signOutEverywhere))}>
           Sign out everywhere
         </ConfirmButton>
       </Row>

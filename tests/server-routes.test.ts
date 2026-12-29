@@ -16,9 +16,9 @@ import { LARGEST_BODY, PACKED, type Item, type ItemList, type ItemSave, type Me 
 import { dayOf } from "@/lib/server/accounts";
 import { DatabaseTrouble } from "@/lib/server/database-trouble";
 import { setServer } from "@/lib/server/request";
-import { ask, databaseAt, fakeServer, standIn, tempFolder, testEnv, type Asked } from "./server-fakes";
+import { ask, databaseAt, fakeServer, sqliteFile, standIn, tempFolder, testEnv, type Asked } from "./server-fakes";
 
-const folders: { remove: () => void }[] = [];
+const folders: { path: string; remove: () => void }[] = [];
 const openRouter = await standIn((asked, response) => {
   const good = asked.headers.authorization === "Bearer sk-or-v1-good-0123456789-last";
   response.writeHead(good ? 200 : 401, { "content-type": "application/json" });
@@ -204,6 +204,30 @@ describe("a database", () => {
     await reader.cancel();
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(server.accounts.keepers.get("a")?.database?.host).toBe("old.turso.io");
+  });
+
+  test("one that lets nobody in any more can be replaced, without being opened", async () => {
+    await connect("a", "old");
+    const { storeOf } = server;
+    server.storeOf = async (keeper) => {
+      if (keeper.database?.address.includes("old")) throw new DatabaseTrouble("login");
+      return storeOf(keeper);
+    };
+    const list = () => items.GET(ask("a", "GET", "/api/items?kinds=chat"));
+    expect(await problem(await list())).toEqual({ status: 503, code: "database" });
+    expect((await me.GET(ask("a", "GET", "/api/me"))).status).toBe(200);
+    expect((await connect("a", "new")).status).toBe(200);
+    expect((await list()).status).toBe(200);
+  });
+
+  test("a table that is missing is made again by connecting the same one, and that is what people are told", async () => {
+    await connect("a");
+    await sqliteFile(`${folders.at(-1)!.path}/a.turso.io.db`).$executeRawUnsafe('DROP TABLE "askvault_store"');
+    const answer = await items.GET(ask("a", "GET", "/api/items?kinds=chat"));
+    expect(answer.status).toBe(503);
+    expect((await answer.json()).message).toBe("askvault's table is missing in your database. Connect the database again.");
+    expect((await connect("a")).status).toBe(200);
+    expect((await items.GET(ask("a", "GET", "/api/items?kinds=chat"))).status).toBe(200);
   });
 });
 

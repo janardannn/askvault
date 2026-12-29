@@ -135,7 +135,7 @@ const mayBeSaved = (chat: StoredChat): StoredChat => ({
 // ---- pictures from outside the vault ------------------------------------------
 
 /** Every chat has its own, so they go when it goes. */
-const pictureId = (chat: string, id: string) => `${chat.slice(0, 8)}-${id}`;
+export const pictureId = (chat: string, id: string) => `${chat.slice(0, 8)}-${id}`;
 
 /** Null when it is gone or damaged. Rejects when it can't be loaded. */
 export async function getPicture(chat: string, id: string): Promise<string | null> {

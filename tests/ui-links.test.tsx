@@ -16,6 +16,7 @@ import { sourcesOf } from "@/app/lib/sources";
 import type { Report } from "@/lib/analysis/types";
 import type { Attached } from "@/lib/attach/types";
 import { listChats, putChat, type StoredChat } from "@/lib/chats";
+import { AccountContext } from "@/lib/use-account";
 import { ActionsContext, type Actions, type NoteTarget } from "@/lib/use-actions";
 import type { Library } from "@/lib/use-library";
 import { allNotes, VaultContext } from "@/lib/use-vault";
@@ -23,7 +24,7 @@ import { WorkspaceContext } from "@/lib/use-workspace";
 import { createFakeWorkspace } from "./fake-workspace";
 import type { FakeNote } from "./fake-notes";
 import { sse, stubOpenRouter, until } from "./helpers";
-import { $, $$, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
+import { $, $$, accountOf, control, key, MODELS, openApp, press, resetApp, type } from "./ui-app";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -472,7 +473,11 @@ test("chats and finished reports can be used in a question, but not a chat in it
 
 test("Alt and Enter in the command menu adds the note instead of opening it", async () => {
   const close = vi.fn();
-  await show(<CommandMenu library={library} commands={[]} onClose={close} />);
+  await show(
+    <AccountContext.Provider value={accountOf()}>
+      <CommandMenu library={library} commands={[]} onClose={close} />
+    </AccountContext.Provider>,
+  );
   const input = await until(() => $<HTMLInputElement>(".command input"));
   type(input, "roadmap");
   await until(() => $("[role=option][aria-selected=true]")?.textContent?.startsWith("Roadmap"));

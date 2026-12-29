@@ -49,10 +49,10 @@ const from = (chat: StoredChat, filters = filtersOf(lastQuestion(chat.messages))
 /** In milliseconds. `busy` hears of a question a moment after it was asked, and by then another chat can be in front. */
 const PAUSE = 500;
 
-/** The chat in front, plus any others with something still going on, so leaving one doesn't cut it off. */
-export function useSessions(busy: ReadonlySet<string>) {
+/** The chat in front, plus any others with something still going on, so leaving one doesn't cut it off. `start` is a new chat to begin with. */
+export function useSessions(busy: ReadonlySet<string>, start?: NewChat) {
   const [{ sessions, active }, set] = useState(() => {
-    const first = blank();
+    const first = blank(start);
     return { sessions: [first], active: first.id };
   });
 
