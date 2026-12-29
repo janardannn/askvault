@@ -56,6 +56,9 @@ test("everything that leaves the browser is named, and nothing that doesn't", ()
   const settings = { ...DEFAULT_SETTINGS, meaning: { ...DEFAULT_SETTINGS.meaning, ...yes }, rerank: { ...DEFAULT_SETTINGS.rerank, ...yes } };
   const sent = aboutChat(source({ settings })).whatIsSent;
   expect(sent.forSearchByMeaning).toContain(settings.meaning.model);
+  expect(sent.forSearchByMeaning).not.toContain("memory");
+  const both = { ...settings, meaning: { ...settings.meaning, memory: true as const } };
+  expect(aboutChat(source({ settings: both })).whatIsSent.forSearchByMeaning).toContain("If there is a memory, its entries as well");
   expect(sent.forBestMatchesFirst).toContain(settings.rerank.model);
 });
 

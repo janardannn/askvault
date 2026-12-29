@@ -41,7 +41,8 @@ export function MeaningConsent({ on, onDone, ...folder }: { on: boolean; onDone:
   const { vaultId } = useWorkspace();
   const { notes, label, status } = useVault();
   const settings = useSettings();
-  const choice = useChoice(settings.meaning, on);
+  const chosen = useChoice(settings.meaning, on);
+  const choice = { ...chosen, agreed: chosen.agreed && !!settings.meaning.memory }; // an older yes didn't speak of the memory
   const { id, names } = choice;
   const { sizes, failed } = useSizes(excludedIn(settings, vaultId));
 
@@ -66,7 +67,7 @@ export function MeaningConsent({ on, onDone, ...folder }: { on: boolean; onDone:
       what="your notes"
       yes="send my notes"
       ready={ready && !failed}
-      onAgree={(meaning) => saveSettings({ meaning })}
+      onAgree={(meaning) => saveSettings({ meaning: { ...meaning, memory: true } })}
       onDone={onDone}
     >
       {failed ? (
@@ -83,13 +84,14 @@ export function MeaningConsent({ on, onDone, ...folder }: { on: boolean; onDone:
           <li>
             <strong>
               {size.tokens === 0
-                ? `Your notes are already prepared with this model, so nothing is sent to ${names} now.`
+                ? `Your notes are already prepared with this model, so none of them is sent to ${names} now.`
                 : some
                   ? `${plural(size.sections, "section")} of your notes that this model hasn’t prepared yet, about ${count(size.tokens)} tokens, are sent once to ${names}, through OpenRouter.`
                   : `Every note is sent once, with its name, to ${names}, through OpenRouter: ${plural(notes?.length ?? 0, "note")}, about ${count(size.tokens)} tokens.`}
             </strong>{" "}
             After that, only notes you add, change or rename are sent, and each question you ask.
           </li>
+          <li>If you have a memory, its entries are sent too, again each time you open askvault.</li>
           <NoOthers />
           {size.tokens > 0 && <li>It costs {typeof cost === "number" ? roughly(cost) : "an unknown amount"} on your OpenRouter key.</li>}
           <SafetyFacts />

@@ -350,3 +350,27 @@ test("letting the memory into a chat again doesn't send what was said while it w
   expect(learned()[0]).toContain("Something new.");
   expect(learned()[0]).not.toContain("My sister is ill.");
 });
+
+// ---- who else gets the entries
+
+const meaning = (over = {}) => ({ enabled: true, model: "baai/bge-m3", vaultId: "v1", providers: ["deepinfra"], ...over });
+const compared = () => bodies.filter((b) => b.input).map((b) => JSON.stringify(b.input));
+
+test("a yes to search by meaning from before the memory was named in it sends no entries", async () => {
+  await prepare({ learn: false });
+  saveSettings({ meaning: meaning() });
+  await openApp({ remote, vaultId: "v1", notes: NOTES });
+  await ask("Shall I go sailing?");
+  await answered(1);
+  expect(compared()).toEqual([]);
+  await toMemorySettings();
+  await until(() => $(".settings-body")?.textContent?.includes("Use it in chats"));
+  expect($(".settings-body")!.textContent).not.toContain("so its company gets the entries too");
+  await press("Search", $(".settings-nav")!);
+  await until(() => $(".settings-body")?.textContent?.includes("Your memory is searched by words"));
+  await closeSettings();
+  await act(async () => saveSettings({ meaning: meaning({ memory: true }) }));
+  await ask("And in winter, is it any good then?");
+  await answered(2);
+  expect(compared().join()).toContain("Sailing");
+});

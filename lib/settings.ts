@@ -3,6 +3,7 @@
 import { AUTO_FREE } from "./catalog";
 import { deskIfOpen } from "./desk";
 import { asChoice, type EffortChoice } from "./effort";
+import type { EmbedConfig } from "./engine/embed";
 import type { EngineConfig } from "./engine/protocol";
 import { byField, stored, useStored } from "./use-stored";
 import { isLeftOut } from "./vault-browser";
@@ -15,6 +16,8 @@ export interface Agreement {
   vaultId: string | null;
   /** OpenRouter's names for the companies this was agreed for. No other may receive anything. */
   providers: string[];
+  /** The person has read that the entries of a memory are sent as well. */
+  memory?: true;
 }
 
 /** What a chat may use, for people who want to steer cost and depth. */
@@ -232,6 +235,9 @@ const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId =
 
 export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
 export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
+
+/** Finds entries of the memory by meaning, with the same model. Null until the person has read that those are sent as well. */
+export const memoryMeaning = (settings: Settings, vaultId: string): EmbedConfig | null => (settings.meaning.memory ? engineConfig(settings, vaultId).embedding : null);
 
 export function engineConfig(settings: Settings, vaultId: string): EngineConfig {
   const { meaning, rerank, allowTraining } = settings;

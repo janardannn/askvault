@@ -126,7 +126,7 @@ const COMPANIES: Parameters<typeof listCompanies>[0] = {
   [SMALL]: [["Azure", "azure"], ["OpenAI", "openai"]],
   [BGE]: [["Parasail", "parasail"], ["DeepInfra", "deepinfra/fp32"]],
 };
-const agreed = (over: Partial<Settings["meaning"]> = {}) => ({ enabled: true, model: BGE, vaultId: "this-vault", providers: ["deepinfra", "parasail"], ...over });
+const agreed = (over: Partial<Settings["meaning"]> = {}) => ({ enabled: true, model: BGE, vaultId: "this-vault", providers: ["deepinfra", "parasail"], memory: true as const, ...over });
 const configs = (engine: { named: (n: string) => { args: unknown[] }[] }) => engine.named("configure").map((c) => c.args[0] as EngineConfig);
 
 test("search by meaning stays off until a clear yes, given for this vault only", async () => {
@@ -135,6 +135,7 @@ test("search by meaning stays off until a clear yes, given for this vault only",
   const consent = await until(() => $(".consent-facts"));
   await until(() => consent.textContent!.includes("Every note is sent once, with its name, to Azure or OpenAI"));
   expect(consent.textContent).toMatch(/\d+ notes, about [\d,]+ tokens/);
+  expect(consent.textContent).toContain("If you have a memory, its entries are sent too, again each time you open askvault.");
   expect(consent.textContent).toMatch(/costs (about \$|under)/);
   expect(getSettings().meaning.enabled).toBe(false);
   expect(configs(engine).at(-1)).toMatchObject({ embedding: null });
@@ -150,6 +151,17 @@ test("search by meaning stays off until a clear yes, given for this vault only",
   expect(getSettings().meaning.enabled).toBe(false);
   await until(() => configs(engine).at(-1)!.embedding === null);
   expect(bodies).toHaveLength(0);
+});
+
+test("an older yes, which didn't speak of the memory, can be given again", async () => {
+  const { body } = await show("Search", { vaultId: "this-vault", companies: COMPANIES, prepare: () => saveSettings({ meaning: agreed({ memory: undefined }) }) });
+  await press("Change model", body);
+  await until(() => $(".consent-facts"));
+  await press("Yes, send my notes to DeepInfra or Parasail");
+  expect(getSettings().meaning).toEqual(agreed());
+  await press("Change model", body);
+  await until(() => $(".consent-facts"));
+  expect($<HTMLButtonElement>(".consent .primary-sm")!.disabled).toBe(true); // that is agreed by now
 });
 
 test("nobody can agree to send notes without seeing who gets them", async () => {

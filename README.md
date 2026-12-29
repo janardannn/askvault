@@ -90,7 +90,7 @@ without keeping them, and encrypts what is saved.
 | What you link or add: the text of notes, chats, reports and files, and pictures | The chosen model, through OpenRouter | When you ask, and again with later questions in that chat |
 | What fits your question in your memory | The chosen model, through OpenRouter | When you ask, if you have a memory and it is on in that chat |
 | Every note you selected, in full | The chosen model, through OpenRouter | When you press Start reading in Thorough |
-| Every note and memory entry once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
+| Every note once, then new and changed ones, and each search. If you have a memory, all its entries, again each time you open askvault | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
 | The words of each web search, which the assistant writes and which can come from your notes | A small model and [Exa](https://exa.ai), a search company, through OpenRouter | Only for questions you ask with Web turned on |
 | The first question of a chat and the start of its answer | A small model, through OpenRouter | Once per chat, to name it, unless you turn that off |

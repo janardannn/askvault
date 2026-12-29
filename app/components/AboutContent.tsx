@@ -59,8 +59,9 @@ export function AboutContent() {
             and passes them on. It keeps none of it. A thorough analysis sends the notes
             you picked in full, after showing you the list and the price. What you link
             or add to a question goes along with it. Search by meaning is off until you
-            agree to send every note once, and a second model that puts matches in order
-            is off until you agree as well.
+            agree to send every note once, and the entries of your memory each time you open
+            askvault. A second model that puts matches in order is off until you agree as
+            well.
           </li>
           <li>
             <strong>The web is off until you turn it on.</strong> With Web on, the
