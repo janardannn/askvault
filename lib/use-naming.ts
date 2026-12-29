@@ -9,6 +9,9 @@ import { excludedAnywhere, getSettings } from "./settings";
 const textOf = (chat: StoredChat, role: "user" | "assistant") =>
   (chat.messages.find((m) => m.role === role)?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ").trim();
 
+/** Everything in a chat, also what tools were asked and found, with quotation marks as they were typed. */
+const allWordsIn = (chat: StoredChat) => JSON.stringify(chat.messages).replace(/\\(.)/g, "$1");
+
 /** Gives chats that were answered in this tab a name, once each. The first words of the question stay when that doesn't work. */
 export function useNaming({ on, chats, mine, busy, name = nameChat, onNamed }: {
   on: boolean;
@@ -31,7 +34,7 @@ export function useNaming({ on, chats, mine, busy, name = nameChat, onNamed }: {
       if (!question || !answer || chat.title !== deriveTitle(chat.messages)) continue;
       tried.add(chat.id);
       // what came from a folder that is left out by now isn't sent again, not even for a name
-      if (namesFolder(JSON.stringify(chat.messages), excludedAnywhere(getSettings()))) continue;
+      if (namesFolder(allWordsIn(chat), excludedAnywhere(getSettings()))) continue;
       void name({ question, answer, model: chat.model, allowTraining: getSettings().allowTraining })
         .then(async (title) => {
           if (!title) return;
