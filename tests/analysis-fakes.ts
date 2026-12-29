@@ -19,6 +19,9 @@ export interface MadeUpNote {
   tags?: string[];
 }
 
+/** What the engine says once Chrome has lost the folder. */
+export const GONE = "Chrome no longer has access to your notes folder.";
+
 export function notesEngine(initial: Record<string, string | MadeUpNote>) {
   const notes = new Map<string, MadeUpNote>();
   const write = (path: string, note: string | MadeUpNote) => notes.set(path, typeof note === "string" ? { text: note } : note);
@@ -34,17 +37,15 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     maybe: new Set<string>(), // only weak matches, whatever the question is
     leftOut: [] as string[], // folders, as chosen in Settings
     state: "idle" as IndexStatus["state"],
+    gone: false, // Chrome has lost the folder. What was read before can still be searched
     checkedAt: 1,
     pageLines: 40,
     engine: null as unknown as Engine,
   };
   const status = (): IndexStatus => ({
-    state: fake.state, notes: notes.size, sections: notes.size, embedded: 0, failed: [...fake.broken], updatedAt: fake.checkedAt,
-    message: fake.state === "blocked" ? "askvault is open in another tab." : undefined,
+    state: fake.gone ? "error" : fake.state, notes: notes.size, sections: notes.size, embedded: 0, failed: [...fake.broken], updatedAt: fake.checkedAt,
+    problem: fake.gone ? "folder" : undefined, message: fake.gone ? GONE : undefined,
   });
-  const guard = () => {
-    if (fake.state === "blocked") throw new Error("askvault is open in another tab.");
-  };
   const matching = (f: Filters) =>
     [...notes].filter(
       ([p, n]) =>
@@ -66,9 +67,8 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     rebuild: async () => status(),
     status: async () => status(),
     onStatus: () => () => {},
-    takeOver: async () => status(),
+    setFolder: async () => status(),
     async search(query, opts = {}) {
-      guard();
       fake.searches.push({ query, mode: opts.mode, limit: opts.limit });
       const wanted = words(query);
       return matching(opts.filters ?? {})
@@ -87,13 +87,12 @@ export function notesEngine(initial: Record<string, string | MadeUpNote>) {
     },
     findExact: async () => ({ matches: 0, notes: 0, hits: [] }),
     async listNotes(q = {}) {
-      guard();
       const all = matching(q).map(meta).filter((n) => !fake.broken.has(n.path));
       all.sort((a, b) => a.path.localeCompare(b.path));
       return { total: all.length, notes: all.slice(q.offset ?? 0, (q.offset ?? 0) + Math.min(q.limit ?? 100, 100)) };
     },
     async readNote(path, opts = {}) {
-      guard();
+      if (fake.gone) throw new Error(GONE);
       if (isLeftOut(path, fake.leftOut)) throw new Error(`"${path}" is in a folder that is left out of askvault.`);
       if (fake.broken.has(path)) throw new Error("The file couldn't be opened.");
       const note = notes.get(path);
@@ -239,7 +238,7 @@ export function open(
 ) {
   return createAnalysis(
     {
-      engine: fake.engine, vaultId: over.vaultId ?? "v1", vaultLabel: over.vaultLabel ?? "Garden", getApiKey: () => "key-for-tests",
+      engine: fake.engine, vaultId: over.vaultId ?? "v1", vaultLabel: over.vaultLabel ?? "Garden",
       getModel: over.model ?? (() => "a/free:free"), allowTraining: () => false,
       getLeftOut: () => fake.leftOut,
     },

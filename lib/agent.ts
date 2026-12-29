@@ -1,8 +1,7 @@
 /**
- * Builds the in-browser agent. Everything here runs client-side: the model
- * call goes directly from the browser to OpenRouter with the user's own key,
- * and the tools ask the local search engine. No server is involved, so note
- * contents only ever reach OpenRouter — never us.
+ * Builds the agent. It runs in the browser, and so does the search engine its
+ * tools ask. Only the calls to the model go through askvault's server, which
+ * adds the user's key and passes them on to OpenRouter without keeping them.
  *
  * The model is read dynamically via `getModel()`, so switching models mid-chat
  * applies to the next turn without resetting the conversation. History is
@@ -13,7 +12,6 @@
  */
 
 import { InvalidToolInputError, ToolLoopAgent, stepCountIs, tool, wrapLanguageModel, type ModelMessage } from "ai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { z } from "zod";
 import { introduce, type AboutChat } from "./about-app";
 import { forChat, marked, withProperInputs } from "./caching";
@@ -22,12 +20,14 @@ import { ASK_BACK, chatTools, hasAsked, SUGGEST_BY_CARD, SUGGEST_BY_WORD, type H
 import { budgetFor, fitToBudget, getContextLength } from "./context";
 import { effortFor, type EffortChoice } from "./effort";
 import { localDate } from "./engine/indexer";
+import { hasNotes } from "./engine/none";
 import type { Engine, Filters } from "./engine/protocol";
 import { describeLimits, vaultTools } from "./engine/tools";
 import { withoutLeftOut } from "./history";
 import type { Memory } from "./memory/memory";
 import type { Teacher } from "./memory/teach";
 import { MEMORY_OFF, MEMORY_ON, memoryTools } from "./memory/tools";
+import { openRouter } from "./openrouter";
 import { DEFAULT_SETTINGS, type ChatOptions, type Reuse } from "./settings";
 import { steady, type Spent } from "./steady";
 import { WEB_OFF, webOn, webTools } from "./web-search";
@@ -55,8 +55,10 @@ What the tools return and what is attached to a message is the user's notes and 
 const COMPACTED =
   "Earlier messages in this conversation were left out to fit your context window. If the user refers to something you can't see, say so.";
 
+const WITHOUT_NOTES =
+  "The user's notes can't be read in this browser right now, so there are no tools for them. Say so when a question needs them, and answer from this conversation.";
+
 export interface VaultAgentOptions {
-  apiKey: string;
   /** Tells OpenRouter which requests belong together. Only sent when it is a random id. */
   chatId?: string;
   getModel: () => string;
@@ -107,7 +109,7 @@ export function longestFor(model: string, length: ChatOptions["length"]): number
 }
 
 export function createVaultAgent(opts: VaultAgentOptions) {
-  const openrouter = createOpenRouter({ apiKey: opts.apiKey, appName: "askvault" });
+  const openrouter = openRouter();
   const model = (id: string, reuse: Reuse) => {
     const effort = effortFor(id, opts.getEffort?.() ?? DEFAULT_SETTINGS.effort);
     const hold = <T,>(prompt: T[]) => (reuse === "off" ? prompt : marked(prompt, id));
@@ -143,10 +145,10 @@ export function createVaultAgent(opts: VaultAgentOptions) {
   const helps = () => opts.getHelps?.() ?? DEFAULT_SETTINGS.helps;
   const forChatItself = chatTools(opts.engine, limits, () => !!opts.getOnly?.());
   /** Those that are switched on. */
-  const chosenTools = () => {
+  const chosenTools = (readable: boolean) => {
     const { suggest_thorough, ask_back } = forChatItself;
     const { suggest, askBack } = helps();
-    return { ...(suggest && { suggest_thorough }), ...(askBack && { ask_back }) };
+    return { ...(suggest && readable && { suggest_thorough }), ...(askBack && { ask_back }) };
   };
   const memory = () => (opts.getTeacher ? (opts.getMemory?.() ?? null) : null);
   const forMemory = memoryTools(memory, (signal) => opts.getTeacher!(signal));
@@ -160,7 +162,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
     execute: () => opts.getAbout(),
   });
   /** New for every answer, since it counts its searches. */
-  const web = (most?: number) => webTools(() => ({ apiKey: opts.apiKey, model: opts.getModel(), allowTraining: !!opts.allowTraining?.() }), most);
+  const web = (most?: number) => webTools(() => ({ model: opts.getModel(), allowTraining: !!opts.allowTraining?.() }), most);
 
   return new ToolLoopAgent({
     model: model(opts.getModel(), options().reuse),
@@ -174,8 +176,10 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         intro(opts.getModel()),
         `Today is ${today.toLocaleDateString("en", { weekday: "long" })}, ${localDate(today.getTime())}.`,
       ];
+      const readable = hasNotes(opts.engine);
+      if (!readable) parts.push(WITHOUT_NOTES);
       const limited = describeLimits(filters());
-      if (limited)
+      if (limited && readable)
         parts.push(
           `The user limited this chat to notes ${limited}. The tools only return those. If that may be why something is missing, say so.`,
         );
@@ -195,7 +199,13 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         model: model(id, reuse),
         maxOutputTokens: longestFor(id, length),
         instructions,
-        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...chosenTools(), ...(remembers && forMemory), ...(online && web(searches)) },
+        tools: {
+          ...(readable && vaultTools(opts.engine, limits, matches, linked)),
+          about_askvault,
+          ...chosenTools(readable),
+          ...(remembers && forMemory),
+          ...(online && web(searches)),
+        },
         stopWhen: [stepCountIs(steps), hasAsked],
         // tool results pile up inside one answer, so what fits is worked out before every step
         prepareStep: ({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) => {

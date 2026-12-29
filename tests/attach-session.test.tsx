@@ -39,7 +39,7 @@ async function open(initialMessages: UIMessage[] = [], initialEvents: MetaEvt[] 
   await refreshCatalog(true);
   const fake = createFakeWorkspace();
   const Chat = () => {
-    session = useChatSession({ id: "c1", initialMessages, initialEvents, workspace: fake.workspace, vaultLabel: "Fjord notes", apiKey: "k", own: null, effort: null, extra: "", onSaved: () => {}, ...props });
+    session = useChatSession({ id: "c1", initialMessages, initialEvents, workspace: fake.workspace, vaultLabel: "Fjord notes", own: null, effort: null, extra: "", onSaved: () => {}, ...props });
     return null;
   };
   root = createRoot(document.createElement("div"));

@@ -1,3 +1,4 @@
+import { CHOOSE_AGAIN } from "@/lib/engine/errors";
 import type { IndexStatus } from "@/lib/engine/protocol";
 import type { SettingsSection } from "@/lib/use-actions";
 import { count, plural } from "./format";
@@ -26,11 +27,10 @@ export function describeStatus(s: IndexStatus | null): StatusText {
       return { text: `Reading${progress}`, tone: "busy" };
     case "embedding":
       return { text: `Preparing search by meaning${s.total ? `,${progress}` : ""}`, tone: "busy" };
-    case "blocked":
-      return { text: "Open in another tab", tone: "warn" };
     case "error":
       return { text: s.message ?? "Your notes couldn't be read", short: SHORT[s.problem ?? "other"], tone: "bad" };
     default:
+      if (s.changed?.length) return { text: `${plural(s.notes, "note")}, ${count(s.changed.length)} changed since. ${CHOOSE_AGAIN}`, short: `${count(s.changed.length)} changed since`, tone: "warn" };
       return s.failed.length
         ? { text: `${plural(s.notes, "note")}, ${count(s.failed.length)} couldn't be read`, tone: "warn" }
         : { text: `${plural(s.notes, "note")}, up to date`, tone: "ok" };

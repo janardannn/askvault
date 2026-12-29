@@ -9,7 +9,7 @@ import type { Workspace } from "./workspace";
 export interface Library {
   chats: StoredChat[] | null; // newest first; null while loading
   reports: Report[] | null;
-  /** Read the lists again, and copy changes to the person's folder and database. `own` is the chat in which something was just said here. */
+  /** Read the lists again. `own` is the chat in which something was just said here. */
   saved: (own?: string) => Promise<void>;
   renameChat: (id: string, title: string) => Promise<void>;
   pinChat: (id: string, pinned: boolean) => Promise<void>;
@@ -18,9 +18,9 @@ export interface Library {
   removeReport: (id: string) => Promise<void>;
 }
 
-/** `onChanged` hears about chats that a sync, a file or another tab brought in or changed. */
+/** `onChanged` hears about chats that a file or another tab brought in or changed. */
 export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: boolean) => void): Library {
-  const { analysis, storage } = ws;
+  const { analysis } = ws;
   const [chats, setChats] = useState<StoredChat[] | null>(null);
   const [reports, setReports] = useState<Report[] | null>(null);
   const known = useRef(new Map<string, StoredChat>());
@@ -51,21 +51,13 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
   }, [analysis]);
 
   // whatever the reason to look, another tab can have changed something as well
-  const takeIn = useCallback(async (own?: string) => (await refresh()).forEach(({ chat, said }) => changedRef.current(chat, said && chat.id !== own)), [refresh]);
-  const saved = useCallback(
-    async (own?: string) => {
-      await takeIn(own);
-      void storage.syncNow().catch(() => {}); // problems show in the storage status
-    },
-    [takeIn, storage],
-  );
+  const saved = useCallback(async (own?: string) => (await refresh()).forEach(({ chat, said }) => changedRef.current(chat, said && chat.id !== own)), [refresh]);
 
   useEffect(() => {
     const state = looks.current;
     state.taken = state.begun;
     void refresh();
-    const offIncoming = storage.onIncoming(() => takeIn());
-    const onShown = () => document.visibilityState === "visible" && void takeIn().catch(() => {});
+    const onShown = () => document.visibilityState === "visible" && void saved().catch(() => {});
     document.addEventListener("visibilitychange", onShown);
     const offReports = analysis.subscribe((r) => {
       heardAt.current.set(r.id, state.begun);
@@ -73,11 +65,10 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
     });
     return () => {
       state.taken = Infinity;
-      offIncoming();
       document.removeEventListener("visibilitychange", onShown);
       offReports();
     };
-  }, [analysis, storage, refresh, takeIn]);
+  }, [analysis, refresh, saved]);
 
   return useMemo(() => {
     const then = (work: Promise<unknown>) => work.then(() => saved());

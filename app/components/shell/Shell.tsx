@@ -31,7 +31,6 @@ import { SettingsPanel } from "../settings/SettingsPanel";
 import { Dialog } from "../ui/Dialog";
 import { Broken, ErrorBoundary } from "../ui/ErrorBoundary";
 import { Resizer } from "../ui/Resizer";
-import { Blocked } from "./Blocked";
 import { CommandMenu, type Command } from "./CommandMenu";
 import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
@@ -67,7 +66,7 @@ export interface ShellProps {
 export function Shell(props: ShellProps) {
   const { workspace, vaultLabel, secrets, pref, onPref } = props;
   useCatalog(); // the model in use can change while the app is open
-  const vault = useVaultView(workspace, vaultLabel, secrets.openrouter);
+  const vault = useVaultView(workspace, vaultLabel);
   const { notes, status, sync } = vault;
   const noteIndex = useMemo(() => (notes ? buildNoteIndex(vaultLabel, notes.map((n) => n.path)) : null), [notes, vaultLabel]);
 
@@ -253,22 +252,16 @@ export function Shell(props: ShellProps) {
     };
   }, [chats, reports, infos, made, open, startNew, setFilters, active, unused, reading, drafts, showPanel]);
 
-  const blocked = status?.state === "blocked";
-  const wasBlocked = useRef(false);
-  useEffect(() => {
-    if (wasBlocked.current && !blocked) void saved().catch(() => {}); // another tab had the vault meanwhile
-    wasBlocked.current = blocked;
-  }, [blocked, saved]);
   const unsaved = useRef<(() => boolean) | null>(null); // in Settings, which the menu could close
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      if (!blocked && !unsaved.current?.()) setOverlay((o) => (o === "menu" ? null : "menu"));
+      if (!unsaved.current?.()) setOverlay((o) => (o === "menu" ? null : "menu"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [blocked]);
+  }, []);
 
   const { removeChat, removeReport } = library;
   const { analysis } = workspace;
@@ -325,7 +318,7 @@ export function Shell(props: ShellProps) {
         <NoteIndexContext.Provider value={noteIndex}>
           <ActionsContext.Provider value={actions}>
           <ThoroughContext.Provider value={stage}>
-            <div className="app" inert={blocked}>
+            <div className="app">
               <ConstellationField active={info.busy} density={0.6} quiet={info.started} />
               <TopBar
                 info={info}
@@ -388,7 +381,6 @@ export function Shell(props: ShellProps) {
                         initialEvents={s.events}
                         stored={s.stored}
                         again={s.again}
-                        apiKey={secrets.openrouter}
                         pref={s.pref ?? pref}
                         own={s.pref}
                         effort={s.effort}
@@ -460,7 +452,10 @@ export function Shell(props: ShellProps) {
                   unsaved={unsaved}
                   onClose={() => setSettings(null)}
                   secrets={secrets}
-                  onSecrets={props.onSecrets}
+                  onSecrets={(next) => {
+                    props.onSecrets(next);
+                    sync(); // what a rejected key had stopped goes on
+                  }}
                   modelPref={pref}
                   chatPref={chatPref}
                   onModel={onPref}
@@ -473,7 +468,6 @@ export function Shell(props: ShellProps) {
                 />
               )}
             </div>
-            {blocked && <Blocked onLock={props.onLock} />}
             <LiveRegion />
           </ThoroughContext.Provider>
           </ActionsContext.Provider>

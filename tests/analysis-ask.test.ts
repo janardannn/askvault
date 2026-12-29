@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { FormRefused, openRouterAsk, problemWith, Unfinished, type AskRequest } from "@/lib/analysis/ask";
 import { tokensOf } from "@/lib/analysis/plan";
 import { httpError, loadModels } from "./analysis-fakes";
+import { bodyOf } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 afterEach(() => {
@@ -10,7 +11,7 @@ afterEach(() => {
 });
 
 const request = { task: "read" as const, model: "a/b", system: "Be brief.", prompt: "What is up?", maxTokens: 500, signal: new AbortController().signal };
-const ask = openRouterAsk({ getApiKey: () => "key-for-tests", allowTraining: () => false });
+const ask = openRouterAsk({ allowTraining: () => false });
 const failure = (going: Promise<unknown>) => going.then(() => expect.fail("It should have failed."), (err) => err);
 
 const said = (content: string) => ({ id: "x", model: "a/b", choices: [{ index: 0, delta: { role: "assistant", content } }] });
@@ -20,9 +21,9 @@ const end = (usage?: object, finish_reason = "stop") => ({ id: "x", model: "a/b"
 type Step = object | Error | { wait: number };
 /** Answers piece by piece, as OpenRouter does. An Error breaks the connection, and a request that is cut off stops as it does in Chrome. */
 function streaming(steps: Step[]) {
-  const sent: { headers: Headers; body: any; signal: AbortSignal }[] = [];
-  vi.stubGlobal("fetch", async (_url: unknown, init: any) => {
-    sent.push({ headers: new Headers(init.headers), body: JSON.parse(init.body), signal: init.signal });
+  const sent: { url: string; headers: Headers; body: any; signal: AbortSignal }[] = [];
+  vi.stubGlobal("fetch", async (url: unknown, init: any) => {
+    sent.push({ url: String(url), headers: new Headers(init.headers), body: await bodyOf(init), signal: init.signal });
     const body = new ReadableStream({
       async start(controller) {
         init.signal.addEventListener("abort", () => controller.error(init.signal.reason));
@@ -51,12 +52,13 @@ const refusing = (status: number, message: string, headers = {}) => {
 test("providers that may train on notes are refused unless that was allowed", async () => {
   const sent = streaming([said("Hi"), end({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, cost: 0.004 })]);
   let allowed = false;
-  const ask = openRouterAsk({ getApiKey: () => "key-for-tests", allowTraining: () => allowed });
+  const ask = openRouterAsk({ allowTraining: () => allowed });
   expect(await ask(request)).toEqual({ text: "Hi", input: 10, output: 2, cost: 0.004, truncated: false });
   expect(sent[0].body.provider).toEqual({ data_collection: "deny" });
   expect(sent[0].body.usage).toEqual({ include: true });
   expect(sent[0].body.max_tokens).toBe(500);
-  expect(sent[0].headers.get("authorization")).toBe("Bearer key-for-tests");
+  expect(sent[0].url).toBe("/api/openrouter/chat/completions"); // askvault's own server, which has the key
+  expect(sent[0].headers.has("authorization")).toBe(false);
   allowed = true;
   await ask(request);
   expect(sent[1].body.provider).toEqual({ data_collection: "allow" });
@@ -244,7 +246,7 @@ test.each(refusals)("after a refusal (%i %s) the same model is asked without the
   const sent = streaming(fine);
   expect((await ask(strict)).text).toBe('{"findings": []}');
   // also after the workspace was opened again
-  await openRouterAsk({ getApiKey: () => "key-for-tests", allowTraining: () => false })(strict);
+  await openRouterAsk({ allowTraining: () => false })(strict);
   for (const { body } of sent) expect(body).not.toHaveProperty("response_format");
 
   // refused again without it, so that is what's wrong

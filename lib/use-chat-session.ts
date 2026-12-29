@@ -27,7 +27,6 @@ export interface SessionOptions {
   initialEvents: MetaEvt[];
   workspace: Workspace;
   vaultLabel: string;
-  apiKey: string;
   /** The choice that counts here: a fixed model, or "Best free". */
   pref: string;
   /** Set when that choice belongs to this chat alone. */
@@ -108,7 +107,7 @@ function useSessionModel(pref: string) {
 }
 
 export function useChatSession(opts: SessionOptions) {
-  const { id, workspace, apiKey, pref } = opts;
+  const { id, workspace, pref } = opts;
   const { model, start } = useSessionModel(pref);
   // the transport lives as long as the chat, so it reads the latest of these
   const live = useRef({ ...opts, model });
@@ -136,7 +135,6 @@ export function useChatSession(opts: SessionOptions) {
   const transport = useMemo(
     () =>
       createVaultTransport({
-        apiKey,
         chatId: id,
         engine: workspace.engine,
         getModel: () => live.current.model,
@@ -173,7 +171,7 @@ export function useChatSession(opts: SessionOptions) {
           return err instanceof Error ? err.message : String(err);
         },
       }),
-    [apiKey, id, workspace, setEvents],
+    [id, workspace, setEvents],
   );
 
   /** Shows the readings that were started in another tab or on another device since. */

@@ -3,22 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveModel, startCatalog } from "@/lib/catalog";
 import { createWorkspace } from "@/lib/create-workspace";
+import { canKeepFolder, folderName, type FolderSource } from "@/lib/folder";
+import { ensureReadPermission, lastFolder } from "@/lib/folder-store";
 import { saveSecrets, unlockSecrets, WrongPassphrase, type Secrets } from "@/lib/secrets";
-import {
-  clearKey,
-  DEFAULT_MODEL,
-  ensureReadPermission,
-  loadKeyBlob,
-  loadModel,
-  loadVaultHandle,
-  loadVaultLabel,
-  rememberVault,
-  removeEverything,
-  saveModel,
-  saveVaultHandle,
-  saveVaultLabel,
-} from "@/lib/store";
+import { clearKey, DEFAULT_MODEL, loadKeyBlob, loadModel, removeEverything, saveModel } from "@/lib/store";
 import { closeWorkspace } from "@/lib/use-workspace";
+import type { KnownVault } from "@/lib/vaults";
 import type { Workspace } from "@/lib/workspace";
 import { ErrorPage } from "./components/ErrorPage";
 import { Gate, type GatePhase } from "./components/gate/Gate";
@@ -27,9 +17,7 @@ import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 
 interface Opened {
   workspace: Workspace;
-  handle: FileSystemDirectoryHandle;
-  /** Shared with the workspace, so a replaced key is used at once. */
-  secrets: { current: Secrets };
+  folder: FolderSource;
 }
 
 const canceled = (err: unknown) => (err as Error)?.name === "AbortError";
@@ -45,11 +33,12 @@ export default function Page() {
   const prefRef = useRef(pref);
   prefRef.current = pref;
   const openedRef = useRef<Opened | null>(null);
+  const known = useRef<KnownVault[]>([]); // until they come from the person's database
 
   useEffect(() => {
-    if (!window.showDirectoryPicker) return setPhase("unsupported");
+    if (!canKeepFolder()) return setPhase("unsupported");
     setPref(loadModel());
-    setVaultLabel(loadVaultLabel());
+    void lastFolder().then((last) => setVaultLabel((label) => label ?? last?.handle.name ?? null), () => {});
     setPhase(loadKeyBlob() ? "locked" : "setup");
   }, []);
   useEffect(() => startCatalog(), []);
@@ -60,7 +49,7 @@ export default function Page() {
     return () => window.removeEventListener("storage", follow);
   }, []);
 
-  /** Lets go of the vault, so another tab or another folder can take over. */
+  /** Lets go of the vault, so another folder can take its place. */
   const close = useCallback(async () => {
     const was = openedRef.current;
     openedRef.current = null;
@@ -86,30 +75,26 @@ export default function Page() {
     setPref(model);
   }, []);
 
-  async function pickFolder(): Promise<FileSystemDirectoryHandle> {
-    const dir = await window.showDirectoryPicker!({ mode: "read", id: "askvault-vault" });
-    await saveVaultHandle(dir);
-    saveVaultLabel(dir.name);
-    setVaultLabel(dir.name);
-    return dir;
+  async function pickFolder(): Promise<FolderSource> {
+    const handle = await window.showDirectoryPicker!({ mode: "read", id: "askvault-vault" });
+    setVaultLabel(handle.name);
+    return { kind: "handle", handle };
   }
 
-  async function openVault(handle: FileSystemDirectoryHandle, unlocked: Secrets) {
+  async function openVault(folder: FolderSource, unlocked: Secrets) {
     setPhase("opening");
     setSecrets(unlocked);
-    const held = { current: unlocked };
     try {
       const workspace = await createWorkspace({
-        handle,
-        vaultId: await rememberVault(handle),
-        vaultLabel: handle.name,
-        getSecrets: () => held.current,
+        folder,
+        known: known.current,
+        saveVault: (vault) => void (known.current = [vault, ...known.current.filter((v) => v.id !== vault.id)]),
         getModel: () => resolveModel(prefRef.current),
       });
-      openedRef.current = { workspace, handle, secrets: held };
+      openedRef.current = { workspace, folder };
       setOpened(openedRef.current);
     } catch (err) {
-      setError(`Your vault couldn’t be opened. ${(err as Error)?.message ?? ""} Close other askvault tabs, then choose the folder again.`);
+      setError(`Your vault couldn’t be opened. ${(err as Error)?.message ?? ""} Choose the folder again.`);
       setPhase("pickFolder");
     }
   }
@@ -145,9 +130,9 @@ export default function Page() {
         const unlocked = await unlockSecrets(passphrase);
         setSecrets(unlocked);
         // the key is unlocked; from here only the folder can be a problem
-        const stored = await loadVaultHandle().catch(() => null);
-        const allowed = stored && (await ensureReadPermission(stored, { prompt: true }).catch(() => false));
-        if (allowed) await openVault(stored, unlocked);
+        const handle = (await lastFolder().catch(() => null))?.handle;
+        const allowed = handle && (await ensureReadPermission(handle, { prompt: true }).catch(() => false));
+        if (allowed) await openVault({ kind: "handle", handle }, unlocked);
         else setPhase("pickFolder");
       },
       (err) => (err instanceof WrongPassphrase ? err.message : "The key couldn’t be unlocked. Reload the page and try again."),
@@ -163,8 +148,8 @@ export default function Page() {
     );
 
   async function changeVault() {
-    const now = openedRef.current?.secrets.current;
-    if (!now) return;
+    const now = secrets;
+    if (!now || !openedRef.current) return;
     const dir = await pickFolder().catch((err) => {
       if (canceled(err)) return null;
       throw new Error("That folder couldn’t be opened. Your vault hasn’t changed.");
@@ -190,7 +175,7 @@ export default function Page() {
     await close();
   }
 
-  /** The workspace goes first: it holds the files and the database that are deleted. */
+  /** The workspace goes first, or it would write to what is deleted. */
   async function removeAll() {
     await close();
     await removeEverything();
@@ -202,16 +187,13 @@ export default function Page() {
       <ErrorBoundary key={opened.workspace.vaultId} fallback={(error, retry) => <ErrorPage error={error} onRetry={retry} />}>
         <Shell
           workspace={opened.workspace}
-          vaultLabel={opened.handle.name}
+          vaultLabel={folderName(opened.folder)}
           secrets={secrets}
-          onSecrets={(next) => {
-            opened.secrets.current = next;
-            setSecrets(next);
-          }}
+          onSecrets={setSecrets}
           pref={pref}
           onPref={changePref}
           onLock={() => void lock()}
-          onAllow={() => ensureReadPermission(opened.handle, { prompt: true })}
+          onAllow={async () => opened.folder.kind === "handle" && ensureReadPermission(opened.folder.handle, { prompt: true })}
           onChangeVault={changeVault}
           onRemoveKey={() => void removeKey()}
           onRemoveAll={removeAll}

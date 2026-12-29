@@ -52,7 +52,7 @@ test("own words go into the message box", async () => {
 });
 
 test("an offer to read everything opens the notes to choose from, and nothing is read yet", async () => {
-  calls = [toolCall("suggest_thorough", { question: "What did the berth cost over the years?", why: "Six notes mention the price." })];
+  calls = [toolCall("suggest_thorough", { question: "What did the berth cost over the years?", why: "Six notes mention the price." }), says("The search shows only some of it.")];
   const fake = await openApp({ notes: Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`Harbour/${i}.md`, { text: `# Berth ${i}\n\nThe berth costs ${i}00 now.`, date: `2026-0${i + 1}-02` }])) });
   await ask("What does the berth cost?");
   await until(() => $(".ask-card"));

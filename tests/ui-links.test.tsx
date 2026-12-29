@@ -58,7 +58,7 @@ async function show(ui: React.ReactNode, notes: Record<string, FakeNote> = NOTES
   const { engine } = fake.workspace;
   await engine.sync();
   const [list, facets] = [await allNotes(engine), await engine.facets()];
-  const vault = { label: "Fjord notes", status: null, notes: list, facets, sync: () => {}, takeOver: () => engine.takeOver() };
+  const vault = { label: "Fjord notes", status: null, notes: list, facets, sync: () => {} };
   const idx = buildNoteIndex("Fjord notes", list.map((n) => n.path));
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(

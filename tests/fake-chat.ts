@@ -7,6 +7,7 @@ import type { Engine } from "@/lib/engine/protocol";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { createVaultTransport, type VaultTransportOptions } from "@/lib/transport";
 import { engineFor } from "./engine-fakes";
+import { bodyOf } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface Step {
@@ -49,14 +50,14 @@ export function script(...steps: Step[]) {
   resetCatalogForTests();
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const u = String(url?.url ?? url);
-    if (u.includes("/endpoints")) return Response.json({ data: { endpoints: [] } });
+    if (u.includes("/endpoints") || u.includes("/api/models/")) return Response.json({ data: { endpoints: [] } });
     if (u.includes("/models")) return Response.json({ data: MODELS });
     if (u.endsWith("/responses")) {
       init.signal?.throwIfAborted();
-      web.sent.push(JSON.parse(init.body));
+      web.sent.push(await bodyOf(init));
       return web.answer(web.sent.at(-1));
     }
-    sent.push(JSON.parse(init.body));
+    sent.push(await bodyOf(init));
     const step = steps[Math.min(sent.length, steps.length) - 1];
     if (step.status)
       return Response.json({ error: { code: step.status, message: step.error } }, { status: step.status, headers: { "retry-after-ms": "1" } });
@@ -86,7 +87,7 @@ export async function ask(messages: any[], opts: Partial<VaultTransportOptions> 
   const engine = opts.engine ?? ((await engineFor(VAULT)).engine as unknown as Engine);
   const about = { model: "small/model", chosenBy: "the user, for all chats" as const, effort: { asked: "usual" as const, own: false }, settings: DEFAULT_SETTINGS, vaultId: "here", messages: [] };
   const transport = createVaultTransport({
-    apiKey: "k", getModel: () => "small/model", engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e),
+    getModel: () => "small/model", engine, vaultId: "here", getLeftOut: () => [], getLeftOutAnywhere: () => [], onError: (e) => String(e),
     getAbout: async () => aboutChat({ ...about, status: await engine.status() }), ...opts,
   });
   const stream = await transport.sendMessages({ messages, trigger: "submit-message", chatId: "c", messageId: undefined, abortSignal: undefined });

@@ -183,9 +183,9 @@ const counts = (yes: Agreement, vaultId: string) => yes.enabled && yes.vaultId =
 export const meaningIsOn = ({ meaning }: Settings, vaultId: string): boolean => counts(meaning, vaultId);
 export const rerankIsOn = ({ rerank }: Settings, vaultId: string): boolean => counts(rerank, vaultId);
 
-export function engineConfig(settings: Settings, apiKey: string, vaultId: string): EngineConfig {
+export function engineConfig(settings: Settings, vaultId: string): EngineConfig {
   const { meaning, rerank, allowTraining } = settings;
-  const agreed = ({ model, providers }: Agreement) => ({ apiKey, model, providers, allowTraining });
+  const agreed = ({ model, providers }: Agreement) => ({ model, providers, allowTraining });
   return {
     excluded: excludedIn(settings, vaultId),
     embedding: meaningIsOn(settings, vaultId) ? agreed(meaning) : null,

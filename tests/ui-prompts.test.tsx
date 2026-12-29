@@ -218,7 +218,7 @@ async function list(paths: string[] | null) {
   function Vault() {
     const [notes, set] = useState<NoteMeta[] | null>(() => paths && paths.map(meta));
     setNotes = set;
-    const view: VaultView = { label: "V", status: null, notes, facets: { folders: [], tags: [] }, sync: () => {}, takeOver: () => Promise.reject() };
+    const view: VaultView = { label: "V", status: null, notes, facets: { folders: [], tags: [] }, sync: () => {} };
     return (
       <VaultContext.Provider value={view}>
         <Probe />

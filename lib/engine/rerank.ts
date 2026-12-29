@@ -4,19 +4,24 @@
  * called with a config the user agreed to.
  */
 
+import { OPENROUTER } from "../api";
+import { problemIn } from "../problem";
+import { askOpenRouter } from "../remote";
 import { embedInput } from "./indexer";
 import type { EngineConfig, SectionHit } from "./protocol";
 import { rows, type Db } from "./schema";
 
 export type RerankConfig = NonNullable<EngineConfig["rerank"]>;
 
-const URL = "https://openrouter.ai/api/v1/rerank";
+const URL = `${OPENROUTER}/rerank`;
 /** How many of the best matches the model gets to see. */
 export const RERANKED = 40;
 // someone is waiting for the answer, and the usual order is good enough
 const TIMEOUT = 4000;
 const ANSWERS_KEPT = 10;
-/** Asking again would only be refused again. */
+/** By then the person may have replaced the key or added credit, which nobody tells this file about. */
+const REST = 5 * 60_000;
+/** Asking again at once would only be refused again. */
 const FINAL = [400, 401, 402, 403, 404];
 
 /** The place of each text, 0 for the best. */
@@ -24,8 +29,9 @@ type Places = Map<string, number>;
 
 /** One model, as the user agreed to it. Another setting gets a new one, which knows nothing of this one's trouble. */
 export class Reranker {
-  /** Why it isn't asked anymore, written for the user. */
+  /** Why it isn't asked right now, written for the user. */
   problem: string | null = null;
+  private askedAt = 0;
   private answers = new Map<string, Places>();
   private stopped = new AbortController();
 
@@ -34,10 +40,14 @@ export class Reranker {
     private timeout = TIMEOUT,
   ) {}
 
+  get isResting(): boolean {
+    return this.problem !== null && Date.now() - this.askedAt < REST;
+  }
+
   /** Null when there is nothing to put in order, or when the model didn't help. */
   async places(question: string, texts: string[]): Promise<Places | null> {
     const documents = [...new Set(texts)].filter(Boolean); // copies of a note are paid for once
-    if (this.problem || documents.length < 2) return null;
+    if (this.isResting || documents.length < 2) return null;
     const key = JSON.stringify([question, ...[...documents].sort()]);
     const known = this.answers.get(key);
     if (known) return known;
@@ -55,21 +65,31 @@ export class Reranker {
   }
 
   private async ask(query: string, documents: string[]): Promise<({ index?: unknown } | null)[] | null> {
-    const { apiKey, model, providers, allowTraining } = this.config;
+    const { model, providers, allowTraining } = this.config;
+    this.askedAt = Date.now();
     // sent as it is, an empty list could be read as "any company"
     if (!providers.length) {
       this.problem = `You haven't agreed to a company that may read your matches, so nothing was sent. ${USUAL}`;
       return null;
     }
     try {
-      const res = await fetch(URL, {
+      const res = await askOpenRouter(URL, {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model, query, documents, provider: { only: providers, data_collection: allowTraining ? "allow" : "deny" } }),
         signal: AbortSignal.any([AbortSignal.timeout(this.timeout), this.stopped.signal]),
       });
       const body = await res.json().catch(() => null);
-      if (res.ok && Array.isArray(body?.results)) return body.results;
+      if (res.ok && Array.isArray(body?.results)) {
+        this.problem = null;
+        return body.results;
+      }
+      const own = problemIn(body);
+      if (own) {
+        // signing in or adding a key helps, and only then is it worth asking again
+        if (["signed-out", "no-key", "not-set-up"].includes(own.code)) this.problem = `${own.message} ${USUAL}`;
+        return null;
+      }
       const status = res.ok ? Number(body?.error?.code) : res.status;
       const message = String(body?.error?.message ?? "");
       // a content filter only objects to these texts, not to the next ones

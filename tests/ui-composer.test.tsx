@@ -368,7 +368,7 @@ test("the list of what is sent says that a link can't be sent, and what does go 
   delete notes["Home/Plan.md"];
   await link("Sum up [[plan", "Plan");
   await settled();
-  expect($(".send-size-text")!.textContent).toMatch(/^[\d.]+k tokens, about \$0\.000\d+$/);
+  expect($(".send-size-text")!.textContent).toMatch(/^2\.\dk tokens, about \$0\.001$/);
   $(".send-size")!.click();
   const rows = () => $$(".preview-sum tbody tr").map((r) => r.textContent);
   await until(() => rows().includes("What you linked, but nothing of it can be sent0"));

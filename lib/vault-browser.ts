@@ -1,12 +1,13 @@
 /**
- * Reading the vault through the folder handle the user picked.
+ * Reading the vault through the folder the user picked.
  *
  * SAFETY: this only ever reads. The handle is opened with `mode: "read"`, and
- * nothing here creates, writes, renames or deletes. Chrome also limits the
- * handle to the chosen folder, so nothing outside it can be reached.
+ * nothing here creates, writes, renames or deletes. The browser also limits it
+ * to the chosen folder, so nothing outside it can be reached.
  */
 
-const IGNORED = new Set([".obsidian", ".trash", ".git", "node_modules"]);
+/** Folders like ".obsidian", ".trash" and ".git", which Obsidian doesn't show either. ".." is no name but a way out, and after a space it is a sentence. */
+const isHidden = (name: string) => /^\.(?!\.$)\S/.test(name) || same(name) === "node_modules";
 
 export interface NoteFile {
   path: string; // relative to the vault
@@ -31,9 +32,9 @@ export const isMarkdown = (path: string) => /\.md$/i.test(path);
 const same = (s: string) => s.normalize("NFC").toLowerCase();
 export const isSameName = (a: string, b: string) => same(a) === same(b);
 
-/** True for Obsidian's own folders and for folders the user left out. */
+/** True for everything hidden, such as Obsidian's own folders, and for folders the user left out. */
 export function isLeftOut(path: string, excluded: string[]): boolean {
-  if (path.split("/").some((part) => IGNORED.has(same(part)))) return true;
+  if (path.split("/").some(isHidden)) return true;
   return excluded.some((folder) => {
     const start = same(folder).replace(/^\/+|\/+$/g, "");
     return start !== "" && (same(path) === start || same(path).startsWith(start + "/"));

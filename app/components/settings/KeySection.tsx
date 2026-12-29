@@ -2,11 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import { changePassphrase, checkKey, updateSecrets, type Secrets } from "@/lib/secrets";
-import { useWorkspace } from "@/lib/use-workspace";
 import { failure, Field, ResultLine, Row, type Result } from "./parts";
 
 export function KeySection({ secrets, onSecrets }: { secrets: Secrets; onSecrets: (s: Secrets) => void }) {
-  const { storage } = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<Result>(null);
   const [newKey, setNewKey] = useState("");
@@ -52,16 +50,9 @@ export function KeySection({ secrets, onSecrets }: { secrets: Secrets; onSecrets
     setPassResult(null);
     try {
       await changePassphrase(current, next);
-      const used = next;
       setCurrent("");
       setNext("");
       setPassResult({ ok: true, text: "Passphrase changed. Use the new one next time." });
-      await storage.passphraseChanged(used).catch(() =>
-        setPassResult({
-          ok: false,
-          text: "The passphrase changed in this browser, but your database couldn't be updated. Other devices still need the old one. Open Storage and choose Sync now to try again.",
-        }),
-      );
     } catch (err) {
       setPassResult(failure(err));
     } finally {

@@ -1,5 +1,7 @@
 /** The one interface between the app and the search engine. No code here, only shapes. */
 
+import type { FolderSource } from "../folder";
+
 export interface Filters {
   /** Vault-relative folder, including everything below it. */
   folder?: string;
@@ -52,6 +54,8 @@ export interface NotePage {
   page: number; // 1-based
   pages: number;
   modifiedAt: string;
+  /** Said when this is what the index has, because the file can't be read anymore. */
+  outdated?: string;
 }
 
 export interface ExactResult {
@@ -72,12 +76,13 @@ export interface Facets {
 }
 
 export interface IndexStatus {
-  /** "blocked" means another tab is running the engine. */
-  state: "idle" | "indexing" | "embedding" | "blocked" | "error";
+  state: "idle" | "indexing" | "embedding" | "error";
   notes: number;
   sections: number;
   embedded: number; // sections with a vector for the current embedding model
   failed: string[]; // notes that couldn't be read
+  /** Those that changed since the folder was chosen. Only choosing it again helps. */
+  changed?: string[];
   done?: number;
   total?: number;
   message?: string; // written for the user
@@ -97,9 +102,8 @@ export interface RelevantNote {
 
 export interface EngineConfig {
   excluded: string[]; // folders never indexed or read
-  /** null keeps every note on the device: keyword search only. */
+  /** null keeps every note on the device: search by words only. */
   embedding: {
-    apiKey: string;
     model: string;
     /** OpenRouter's names for the companies the user agreed to. No other may receive anything. */
     providers: string[];
@@ -107,7 +111,6 @@ export interface EngineConfig {
   } | null;
   /** A second model that puts the best matches of a search first. Null or missing keeps the engine's own order. */
   rerank?: {
-    apiKey: string;
     model: string;
     /** The companies the user agreed to. No other may receive anything. */
     providers: string[];
@@ -122,15 +125,15 @@ export interface Engine {
   rebuild(): Promise<IndexStatus>;
   status(): Promise<IndexStatus>;
   onStatus(cb: (s: IndexStatus) => void): () => void;
-  /** Move the engine from another tab to this one. */
-  takeOver(): Promise<IndexStatus>;
+  /** The folder was chosen again. Only what changed is read. */
+  setFolder(source: FolderSource): Promise<IndexStatus>;
 
   search(query: string, opts?: { filters?: Filters; limit?: number; mode?: "auto" | "keyword"; rerank?: boolean }): Promise<SectionHit[]>;
   /** Every note a question is about, best first. Unlike a search, it leaves out what only shares a word. */
   relevant(question: string, opts?: { filters?: Filters; mode?: "auto" | "keyword" }): Promise<RelevantNote[]>;
   findExact(text: string, filters?: Filters): Promise<ExactResult>;
   listNotes(query?: ListQuery): Promise<NoteList>;
-  /** The live file, not the index. `heading` narrows it to that section. */
+  /** The live file, and the index only when that can't be read anymore. `heading` narrows it to that section. */
   readNote(path: string, opts?: { heading?: string; page?: number }): Promise<NotePage>;
   related(path: string, limit?: number): Promise<RelatedNote[]>;
   facets(): Promise<Facets>;

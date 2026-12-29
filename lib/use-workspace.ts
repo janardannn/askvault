@@ -16,6 +16,5 @@ export async function closeWorkspace(ws: Workspace): Promise<void> {
   const reports = await ws.analysis.list().catch(() => []);
   const running = reports.filter((r) => r.state === "running" && r.vaultId === ws.vaultId);
   await Promise.allSettled(running.map((r) => ws.analysis.pause(r.id)));
-  ws.storage.close();
   await ws.engine.close().catch(() => {});
 }

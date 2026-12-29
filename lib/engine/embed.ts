@@ -4,15 +4,19 @@
  * called with a config the user agreed to.
  */
 
+import { OPENROUTER, type Problem } from "../api";
+import { problemIn } from "../problem";
+import { askOpenRouter } from "../remote";
 import { EngineError } from "./errors";
 import { pool } from "./indexer";
+import type { Vectors } from "./pack";
 import type { EngineConfig } from "./protocol";
 import type { Db } from "./schema";
-import { missingHashes, saveVectors, textFor } from "./vectors";
+import { missingHashes, textFor } from "./vectors";
 
 export type EmbedConfig = NonNullable<EngineConfig["embedding"]>;
 
-const URL = "https://openrouter.ai/api/v1/embeddings";
+const URL = `${OPENROUTER}/embeddings`;
 const BATCH = 64;
 const PARALLEL = 3;
 const TRIES = 5;
@@ -46,9 +50,9 @@ export async function embedBatch(cfg: EmbedConfig, texts: () => string[], opts: 
     if (!input.length) return [];
     let failure: EngineError;
     try {
-      const res = await fetch(URL, {
+      const res = await askOpenRouter(URL, {
         method: "POST",
-        headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model: cfg.model,
           input,
@@ -62,8 +66,10 @@ export async function embedBatch(cfg: EmbedConfig, texts: () => string[], opts: 
       if (res.ok && vectors) return vectors;
       const status = res.ok ? Number(body?.error?.code) || 502 : res.status;
       const message = String(body?.error?.message ?? "");
-      if (status < 500 && status !== 429 && status !== 408) throw refusal(cfg, status, message);
-      failure = status < 500 ? paused("OpenRouter is busy", "network") : paused(unavailable(cfg), "provider");
+      const own = problemIn(body);
+      if (status < 500 && status !== 429 && status !== 408) throw own ? stopped(own) : refusal(cfg, status, message);
+      if (own) failure = stopped(own);
+      else failure = status < 500 ? paused("OpenRouter is busy", "network") : paused(unavailable(cfg), "provider");
     } catch (err) {
       opts.signal?.throwIfAborted();
       if (err instanceof EngineError) throw err;
@@ -90,6 +96,10 @@ const unavailable = ({ model, providers }: EmbedConfig) => `${model} isn't avail
 
 const paused = (why: string, problem: "network" | "provider") =>
   new EngineError(`${why}, so search by meaning is paused. It carries on at the next update. ${WORKS}`, problem);
+
+/** The askvault server itself said no, for example because the person is signed out. */
+const stopped = ({ code, message }: Problem) =>
+  new EngineError(`${message} Search by meaning is paused, and carries on at the next update. ${WORKS}`, code === "no-key" ? "key" : "other");
 
 function refusal(cfg: EmbedConfig, status: number, message: string): EngineError {
   const { model } = cfg;
@@ -122,19 +132,20 @@ function refusal(cfg: EmbedConfig, status: number, message: string): EngineError
   return new (status === 403 ? EngineError : RefusedInput)(detail, "provider");
 }
 
-/**
- * Embed every section that has no vector yet. Each batch is saved as it
- * arrives, so stopping at any point loses nothing and the next run continues.
- */
-export async function embedMissing(
-  db: Db,
-  cfg: EmbedConfig,
-  opts: EmbedOptions & { onSaved: (saved: [string, Int8Array][]) => void },
-): Promise<void> {
-  const refused = new Set<string>();
+export interface MissingOptions extends EmbedOptions {
+  /** Gets each batch as it arrives, so stopping at any point loses nothing and the next run continues. */
+  onMade: (made: Vectors) => void;
+  /** Asked before every request. Throws when nothing more may be made for now. */
+  check?: () => void;
+}
+
+/** Embed every section that has no vector yet, each text at most once. */
+export async function embedMissing(db: Db, cfg: EmbedConfig, opts: MissingOptions): Promise<void> {
+  const finished = new Set<string>(); // made, or refused
   let proven = false; // whether this model has accepted anything yet
 
   const embed = async (hashes: string[]): Promise<void> => {
+    opts.check?.();
     let sent: string[] = [];
     // read before every try: the note may have changed or been left out meanwhile
     const texts = () => {
@@ -153,7 +164,7 @@ export async function embedMissing(
       // is it the model, or something in this batch?
       if (!proven) await embedBatch(cfg, () => ["hello"], opts);
       proven = true;
-      if (hashes.length === 1) return void refused.add(hashes[0]);
+      if (hashes.length === 1) return void finished.add(hashes[0]);
       const half = Math.ceil(hashes.length / 2);
       await embed(hashes.slice(0, half));
       return embed(hashes.slice(half));
@@ -161,13 +172,12 @@ export async function embedMissing(
     if (!vectors.length) return;
     opts.signal?.throwIfAborted();
     proven = true;
-    const saved = sent.map((hash, i): [string, Int8Array] => [hash, quantise(vectors[i])]);
-    saveVectors(db, cfg.model, saved);
-    opts.onSaved(saved);
+    for (const hash of sent) finished.add(hash);
+    opts.onMade(sent.map((hash, i) => [hash, quantise(vectors[i])]));
   };
 
   for (;;) {
-    const todo = missingHashes(db, cfg.model).filter((h) => !refused.has(h));
+    const todo = missingHashes(db, cfg.model).filter((h) => !finished.has(h));
     if (!todo.length) return;
     const batches: string[][] = [];
     for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
