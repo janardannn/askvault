@@ -38,13 +38,14 @@ const start = (text: string, most: number) => {
   return words.length > most ? `${words.slice(0, most)}…` : words;
 };
 
+/** Small models for the work behind the chats, the best first. A free model stays the only one, for people without any credit. */
+export const smallModels = (own: string): string[] => (findModel(own)?.free ? [own] : searchModels(getCatalogState().models, own));
+
 /** Resolves with null when it couldn't be done. The first words of the question do as well, so nobody has to hear about it. */
 export async function nameChat({ question, answer, model, allowTraining }: ToName): Promise<string | null> {
   if (!question.trim()) return null;
   await ensureCatalog();
-  // a free model stays the only one, for people without any credit
-  const models = findModel(model)?.free ? [model] : searchModels(getCatalogState().models, model);
-  for (const id of models) {
+  for (const id of smallModels(model)) {
     try {
       const efforts = findModel(id)?.efforts;
       const effort = ["none", "minimal", "low"].find((e) => (efforts as string[] | undefined)?.includes(e));

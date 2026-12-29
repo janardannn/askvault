@@ -146,7 +146,9 @@ export interface Engine {
 export interface MessageMeta {
   createdAt: string;
   model?: string;
-  vaultId?: string; // whose notes the tools looked at
+  vaultId?: string;
+  /** Ids of what went along from the memory. */
+  recalled?: string[]; // whose notes the tools looked at
   effort?: string; // how long the model was asked to think, if it was
   /** The answer ended before it was finished: at the person's own limit, or because the model can't write more. */
   cut?: "limit" | "model";

@@ -25,6 +25,9 @@ import { localDate } from "./engine/indexer";
 import type { Engine, Filters } from "./engine/protocol";
 import { describeLimits, vaultTools } from "./engine/tools";
 import { withoutLeftOut } from "./history";
+import type { Memory } from "./memory/memory";
+import type { Teacher } from "./memory/teach";
+import { MEMORY_OFF, MEMORY_ON, memoryTools } from "./memory/tools";
 import { DEFAULT_SETTINGS, type ChatOptions, type Reuse } from "./settings";
 import { steady, type Spent } from "./steady";
 import { WEB_OFF, webOn, webTools } from "./web-search";
@@ -83,6 +86,10 @@ export interface VaultAgentOptions {
   getOptions?: () => ChatOptions;
   /** What it may do for the conversation itself. */
   getHelps?: () => Helps;
+  /** What askvault remembers about the user. Null while it is locked, switched off, or kept out of this chat. */
+  getMemory?: () => Memory | null;
+  /** Who learns, when the user asks for something to be remembered. */
+  getTeacher?: (signal: AbortSignal) => Teacher;
   /** How long the model should think. It gets the closest level it has, or nothing. */
   getEffort?: () => EffortChoice;
   /** Which try is running after one that failed, from the second on. null once an answer comes in. */
@@ -141,6 +148,8 @@ export function createVaultAgent(opts: VaultAgentOptions) {
     const { suggest, askBack } = helps();
     return { ...(suggest && { suggest_thorough }), ...(askBack && { ask_back }) };
   };
+  const memory = () => (opts.getTeacher ? (opts.getMemory?.() ?? null) : null);
+  const forMemory = memoryTools(memory, (signal) => opts.getTeacher!(signal));
   // held, since a newer list of models can spell a name differently, and then nothing sent before could be reused
   const intros = new Map<string, string>();
   const intro = (id: string) => intros.get(id) ?? intros.set(id, introduce(id)).get(id)!;
@@ -173,6 +182,8 @@ export function createVaultAgent(opts: VaultAgentOptions) {
       const online = !!opts.getWeb?.();
       const { reuse, steps, matches, searches, space, length } = options();
       parts.push(online ? webOn(searches) : WEB_OFF);
+      const remembers = !!memory();
+      parts.push(remembers ? MEMORY_ON : MEMORY_OFF);
       const extra = opts.getExtra?.().trim();
       if (extra) parts.push(extra);
       const instructions = parts.join("\n\n");
@@ -184,7 +195,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         model: model(id, reuse),
         maxOutputTokens: longestFor(id, length),
         instructions,
-        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...chosenTools(), ...(online && web(searches)) },
+        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...chosenTools(), ...(remembers && forMemory), ...(online && web(searches)) },
         stopWhen: [stepCountIs(steps), hasAsked],
         // tool results pile up inside one answer, so what fits is worked out before every step
         prepareStep: ({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) => {
@@ -217,6 +228,6 @@ export function createVaultAgent(opts: VaultAgentOptions) {
       }
     },
     // also what earlier answers in the chat may have used
-    tools: { ...vaultTools(opts.engine, limits), about_askvault, ...forChatItself, ...web() },
+    tools: { ...vaultTools(opts.engine, limits), about_askvault, ...forChatItself, ...forMemory, ...web() },
   });
 }
