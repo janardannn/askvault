@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChatInfo } from "../chat/ChatView";
-import { count, money, plural } from "@/app/lib/format";
+import { count, finely, plural } from "@/app/lib/format";
 import { describeStatus, settingsForStatus } from "@/app/lib/status-text";
 import { useActions } from "@/lib/use-actions";
 import { useVault } from "@/lib/use-vault";
@@ -96,7 +96,7 @@ function Cost({ info }: { info: ChatInfo }) {
   return (
     <span className="cost" title={detail}>
       <span className="visually-hidden">This chat has cost </span>
-      {partial && cost === 0 ? "Cost unknown" : `${partial ? "at least " : ""}${money(cost)}`}
+      {partial && cost === 0 ? "Cost unknown" : `${partial ? "at least " : ""}${finely(cost)}`}
     </span>
   );
 }

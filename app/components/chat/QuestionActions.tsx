@@ -32,10 +32,10 @@ export function QuestionActions({ message, filters, text, pieces, busy }: { mess
   const back = useRef(false);
 
   function startEdit() {
-    const { only, format, links, vaultId: from } = (message.metadata ?? {}) as Partial<QuestionMeta>;
+    const { only, format, web, links, vaultId: from } = (message.metadata ?? {}) as Partial<QuestionMeta>;
     const thorough = isThorough(message);
     edit({
-      id: message.id, text, links: thorough ? (links ?? []) : linksOf(pieces, from !== vaultId), only: only === true || undefined, format: formatOf(format)?.id, filters,
+      id: message.id, text, links: thorough ? (links ?? []) : linksOf(pieces, from !== vaultId), only: only === true || undefined, format: formatOf(format)?.id, web: web === true || undefined, filters,
       mode: thorough ? "thorough" : "ask",
     });
     announce("Your question is back in the box. The chat stays as it is until you send it.");

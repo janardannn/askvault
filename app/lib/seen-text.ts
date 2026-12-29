@@ -150,6 +150,13 @@ function look(message: UIMessage): Seen {
         if (output.truncated) seen.cut = true;
         break;
       }
+      case "tool-search_web": // an answer can quote a page as well
+        name(output.searched, output.summary);
+        for (const p of Array.isArray(output.pages) ? output.pages : []) {
+          name(p?.title);
+          add(`web ${p?.url}`, "web", 0, -1, p?.text || null);
+        }
+        break;
       case "tool-about_askvault": // nothing about the notes, but an answer can repeat its words
         add("", "about", 0, -1, JSON.stringify(part.output));
         break;

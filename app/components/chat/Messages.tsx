@@ -4,17 +4,19 @@ import { memo, useMemo, useState } from "react";
 import type { UIMessage } from "ai";
 import { reusedPart } from "@/app/lib/cost";
 import { filterChips } from "@/app/lib/filters";
-import { clock, fullTime, money, plural } from "@/app/lib/format";
+import { clock, finely, fullTime, plural } from "@/app/lib/format";
 import { quotesNotFound } from "@/app/lib/quote-check";
 import { soundPieces, sourcesOf } from "@/app/lib/sources";
 import { isTool } from "@/app/lib/tool-text";
-import { attachedIn, isOnlyLinked } from "@/lib/attach/send";
+import { webPagesIn } from "@/app/lib/web-pages";
+import { attachedIn, isOnlyLinked, mayUseWeb } from "@/lib/attach/send";
 import type { QuestionMeta } from "@/lib/attach/types";
 import { labelFor } from "@/lib/catalog";
 import { filtersOf, lastQuestion, limitsOf, type MetaEvt } from "@/lib/chats";
 import { asChoice, EFFORT_NAMES } from "@/lib/effort";
 import type { MessageMeta } from "@/lib/engine/protocol";
 import { providerIconSrc } from "@/lib/models";
+import { TRIES } from "@/lib/steady";
 import { isThorough, thoroughIn } from "@/lib/thorough";
 import { useActions } from "@/lib/use-actions";
 import { Gem } from "../Gem";
@@ -28,6 +30,7 @@ import { QuestionPieces } from "./QuestionPieces";
 import { QuestionText } from "./QuestionText";
 import { QuoteCheck } from "./QuoteCheck";
 import { ToolSteps } from "./ToolSteps";
+import { WebPages } from "./WebPages";
 
 export interface MessagesProps {
   messages: UIMessage[];
@@ -35,6 +38,8 @@ export interface MessagesProps {
   read: UIMessage[] | null;
   events: MetaEvt[];
   busy: boolean;
+  /** Set while askvault asks the model again by itself, because it failed. */
+  tryNumber?: number | null;
   /** The answer whose sources are in the side panel. */
   selected: string | null;
   onSources: (messageId: string) => void;
@@ -53,7 +58,7 @@ const NO_QUOTES: string[] = [];
 const hasContent = (m: UIMessage) => textOf(m).length > 0 || m.parts.some(isTool) || !!metaOf(m).cut || !!thoroughIn(m);
 
 /** The conversation, with markers and errors where they happened. */
-export function Messages({ messages, read, events, busy, selected, onSources, onRetry, onThorough, tools }: MessagesProps) {
+export function Messages({ messages, read, events, busy, tryNumber, selected, onSources, onRetry, onThorough, tools }: MessagesProps) {
   const last = messages.at(-1);
   const lastEvent = events.at(-1);
   const after = (id: string | null) =>
@@ -70,6 +75,13 @@ export function Messages({ messages, read, events, busy, selected, onSources, on
   const askedBy = (i: number) => lastQuestion(messages.slice(0, i));
   const isLive = (m: UIMessage) => busy && m === last;
   const waiting = busy && !(last?.role === "assistant" && hasContent(last));
+
+  const again = busy && tryNumber && (
+    <p className="msg-again" role="status">
+      <Icon name="retry" size={13} />
+      The model failed, so askvault is asking it again ({tryNumber} of {TRIES})
+    </p>
+  );
 
   return (
     <>
@@ -115,9 +127,11 @@ export function Messages({ messages, read, events, busy, selected, onSources, on
             <span className="thinking" role="status" aria-label="Thinking">
               <span /> <span /> <span />
             </span>
+            {again}
           </div>
         </div>
       )}
+      {!waiting && again}
     </>
   );
 }
@@ -168,6 +182,7 @@ const Question = memo(function Question({ message, answer, busy }: { message: UI
     return { pieces, damaged: all.length - pieces.length };
   }, [message]);
   const { createdAt, format } = (message.metadata ?? {}) as Partial<QuestionMeta>;
+  const web = mayUseWeb(message);
   return (
     <div className="row row-user">
       {text && (
@@ -175,7 +190,7 @@ const Question = memo(function Question({ message, answer, busy }: { message: UI
           <QuestionText text={text} pieces={pieces} />
         </div>
       )}
-      <QuestionPieces pieces={pieces} damaged={damaged} only={isOnlyLinked(message)} format={format} />
+      <QuestionPieces pieces={pieces} damaged={damaged} only={isOnlyLinked(message)} web={web} format={format} />
       <div className="question-foot">
         <QuestionActions message={message} filters={limitsOf(message, answer)} text={text} pieces={pieces} busy={busy} />
         <span className="question-when">
@@ -229,6 +244,7 @@ const Answer = memo(function Answer({
   const text = textOf(message);
   const blocks = blocksOf(message);
   const sources = useMemo(() => sourcesOf(message.parts, idx, attachedIn(asked)), [message, idx, asked]);
+  const pages = useMemo(() => (live ? [] : webPagesIn(message.parts)), [message, live]);
   const locate = useMemo(() => {
     const first = new Map(sources.map((s) => [s.path, s.sections[0]]));
     return (path: string) => {
@@ -253,6 +269,7 @@ const Answer = memo(function Answer({
         </LocateContext.Provider>
         {!live && cut && <CutShort own={cut === "limit"} empty={!text} />}
         <QuoteCheck quotes={notFound} />
+        <WebPages pages={pages} />
         {!live && (
           <footer className="msg-foot">
             {sources.length > 0 && (
@@ -275,7 +292,7 @@ const Answer = memo(function Answer({
             <span className="foot-meta">
               {model && <ModelName id={model} />}
               {level && <span title="How long the model was asked to think">{level === "none" ? "no thinking" : `${EFFORT_NAMES[level].toLowerCase()} effort`}</span>}
-              {typeof usage?.cost === "number" && <span title={`${usage.input} tokens in, ${usage.output} out`}>{usage.cost === 0 ? "free" : money(usage.cost)}</span>}
+              {typeof usage?.cost === "number" && <span title={`${usage.input} tokens in, ${usage.output} out${usage.web ? `, and ${plural(usage.web, "web search", "web searches")}` : ""}`}>{usage.cost === 0 ? "free" : finely(usage.cost)}</span>}
               {reused && <span title={reused.title}>{reused.text}</span>}
               <Time iso={createdAt} />
             </span>

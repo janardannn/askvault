@@ -4,35 +4,106 @@ import { AUTO_FREE, labelFor } from "./catalog";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/**
+ * An answer that arrived but is of no use:
+ * - garbled: a tool call or other markup in place of words
+ * - empty: it ended without a word
+ * - broken: the connection ended, or a server in between sent a page of its own
+ * - halfway: the same, after a part of the answer was shown
+ * - filtered: the company's content filter stopped it
+ */
+export class BadAnswer extends Error {
+  constructor(
+    readonly kind: "garbled" | "empty" | "broken" | "halfway" | "filtered",
+    override readonly cause?: unknown,
+  ) {
+    super(`The answer was ${kind}.`);
+    this.name = "BadAnswer";
+  }
+}
+
+/** The SDK wraps an error that came back at every try. */
+const unwrapped = (err: any): any => err?.lastError ?? err;
+
 /** The full raw error, for the "show details" expander. */
 export function rawError(err: unknown): string {
-  const e = err as any;
+  const e = unwrapped(err);
   if (!e) return "Unknown error";
   const segs: string[] = [];
-  if (e.name || e.message) segs.push(`${e.name ?? "Error"}: ${e.message ?? ""}`.trim());
-  const body = e.responseBody ?? e.cause?.responseBody ?? e.data;
-  if (body)
-    segs.push("Response: " + (typeof body === "string" ? body : JSON.stringify(body, null, 2)));
-  if (e.stack) segs.push(String(e.stack));
+  if (e.name || e.message) segs.push(`${e.name ?? "Error"}: ${withoutPage(e.message ?? "")}`.trim());
+  if (e instanceof BadAnswer && e.cause) return [...segs, typeof e.cause === "string" ? `Received: ${withoutPage(e.cause)}` : rawError(e.cause)].join("\n\n");
+  const body = e.responseBody ?? e.cause?.responseBody ?? e.data ?? (e.stack ? undefined : e);
+  if (body) segs.push("Response: " + withoutPage(typeof body === "string" ? body : JSON.stringify(body, null, 2)));
+  if (e.stack) segs.push(withoutPage(String(e.stack)));
   return segs.join("\n\n") || String(err);
 }
+
+/** An error page is long and says little more than its title. */
+const withoutPage = (text: string) =>
+  text.replace(/<(!doctype html|html)\b[\s\S]*?(<\/html>|$)/gi, (page) => `[a web page${title(page) && `, titled “${title(page)}”`}]`);
+const title = (page: string) => /<title[^>]*>([\s\S]*?)<\/title>/i.exec(page)?.[1].trim() ?? "";
 
 type Read = ReturnType<typeof read>;
 
 function read(err: unknown) {
-  const e = err as any;
-  const status: number | undefined =
-    e?.statusCode ?? e?.status ?? e?.cause?.statusCode ?? e?.data?.error?.code;
-  let providerMsg = "";
+  const e = unwrapped(err);
+  let body = e?.responseBody ?? e?.data ?? e?.cause?.responseBody;
   try {
-    const body = e?.responseBody ?? e?.data ?? e?.cause?.responseBody;
-    const parsed = typeof body === "string" ? JSON.parse(body) : body;
-    providerMsg = parsed?.error?.message ?? parsed?.message ?? "";
+    if (typeof body === "string") body = JSON.parse(body);
   } catch {
-    /* not JSON */
+    body = null; // not JSON
   }
+  // one that comes in the middle of an answer is the bare object
+  const given = body?.error ?? body ?? (e instanceof Error ? null : e);
+  const code = e?.statusCode ?? e?.status ?? e?.cause?.statusCode ?? given?.code;
+  const status: number | undefined = Number.isInteger(Number(code ?? NaN)) ? Number(code) : undefined;
+  // OpenRouter often says only that the company returned an error, and has its words next to that
+  const providerMsg = sentence(given?.metadata?.raw) || sentence(given?.message);
   const text = `${status ?? ""} ${providerMsg} ${e?.message ?? String(err ?? "")}`.toLowerCase();
   return { status, providerMsg, text };
+}
+
+const LONGEST_SENTENCE = 240;
+/** What a provider says about an error, if a person can read it. Never markup or a page. */
+function sentence(said: unknown): string {
+  let words: any = said;
+  try {
+    const inner = typeof said === "string" ? JSON.parse(said) : said;
+    words = inner?.error?.message ?? inner?.message ?? inner?.error ?? inner?.detail ?? said;
+  } catch {
+    /* plain words */
+  }
+  if (typeof words !== "string" || /<[a-z!/][^>]*>/i.test(words) || /^\s*[[{]/.test(words) || /provider returned error/i.test(words)) return "";
+  const short = words.replace(/\s+/g, " ").trim();
+  return short.length > LONGEST_SENTENCE ? `${short.slice(0, LONGEST_SENTENCE).trimEnd()}…` : short;
+}
+
+const isUsedUp = ({ text }: Read) => /per-day|per day|daily limit/.test(text);
+/** It also says how much credit would raise the limit, and isn't about credit. */
+const isFreeUsedUp = (e: Read) => isUsedUp(e) && /free/.test(e.text);
+
+/** Whether the same question may well be answered the next time. */
+export function worthAnotherTry(err: unknown): boolean {
+  const e = unwrapped(err);
+  if (e?.name === "AbortError") return false;
+  if (e instanceof BadAnswer) return e.kind !== "filtered";
+  if (isPrivacyRefusal(e)) return false;
+  const seen = read(e);
+  if (seen.status !== undefined && seen.status >= 400) return [408, 409, 425, 429].includes(seen.status) ? !isUsedUp(seen) : seen.status >= 500;
+  return !isKeyProblem(seen) && !isCreditProblem(seen) && !isMissing(seen);
+}
+
+const WAITS = [1_000, 4_000]; // before the second try, and before the third
+const LONGEST_WAIT = 20_000;
+
+/** How long to wait after try number `n`, in milliseconds. null when the provider asks for more than anyone would sit through. */
+export function waitFor(err: unknown, n: number): number | null {
+  const e = unwrapped(err);
+  if (e instanceof BadAnswer) return 0;
+  const headers = e?.responseHeaders ?? {};
+  const asked = [Number(headers["retry-after-ms"] ?? NaN), Number(headers["retry-after"] ?? NaN) * 1000].find((ms) => ms >= 0);
+  if (asked === undefined) return WAITS[Math.min(n, WAITS.length) - 1];
+  return asked > LONGEST_WAIT ? null : asked;
 }
 
 /** No provider for this model accepts the "don't train on my data" rule. */
@@ -51,7 +122,9 @@ const isMissing = ({ status, text }: Read) =>
 export function settingsFor(err: unknown, model: string): "key" | "models" | undefined {
   if (model === AUTO_FREE) return undefined;
   if (isPrivacyRefusal(err)) return "models";
+  if (unwrapped(err) instanceof BadAnswer) return undefined;
   const e = read(err);
+  if (isFreeUsedUp(e)) return "models";
   if (isKeyProblem(e) || isCreditProblem(e)) return "key";
   return isMissing(e) ? "models" : undefined;
 }
@@ -62,10 +135,25 @@ export function explainError(err: unknown, model: string): string {
   const name = labelFor(model);
   const isFree = model.endsWith(":free");
 
+  const bad = unwrapped(err);
+  if (bad instanceof BadAnswer)
+    switch (bad.kind) {
+      case "garbled":
+        return `${name} wrote code instead of an answer, also when askvault asked again. Some models can't work with notes reliably. Retry, or choose another model.`;
+      case "empty":
+        return `${name} sent back nothing, also when askvault asked again. Retry, or choose another model.`;
+      case "broken":
+        return `The connection to ${name} kept breaking off before there was an answer. Retry, or choose another model.`;
+      case "halfway":
+        return `The connection to ${name} broke off, so this answer isn't finished. Retry to get a whole one.`;
+      case "filtered":
+        return `The content filter of the company behind ${name} stopped this answer. Choose another model, or ask in another way.`;
+    }
   if (model === AUTO_FREE)
     return "The model list hasn't loaded yet. Check your connection and retry, or choose a model at the top.";
   if (isPrivacyRefusal(err))
     return `${name} has no provider that promises not to train on your data, so your message wasn't answered. Choose another model, or allow training in Settings.`;
+  if (isFreeUsedUp(e)) return "Today's free questions on your OpenRouter account are used up. Choose a low-cost model, or try again tomorrow.";
   if (isKeyProblem(e))
     return "OpenRouter rejected your key. It may have been changed or revoked. You can replace it in Settings.";
   // it reserves the price of the longest possible answer, so a small credit can be too little for one
@@ -81,6 +169,7 @@ export function explainError(err: unknown, model: string): string {
     return `${name} isn't available right now. Choose another model.`;
   if (/failed to fetch|load failed|network|connection|timeout|cors/.test(text))
     return "Couldn't reach OpenRouter. Check your connection and retry.";
+  if (status && status >= 500) return `The company behind ${name} has a problem right now${providerMsg ? `: ${providerMsg.replace(/[.!]*$/, "")}` : ""}. Retry in a minute, or choose another model.`;
   if (providerMsg) return `${name}: ${providerMsg}`;
   if (status) return `${name} failed (HTTP ${status}). Retry, or choose another model.`;
   return `Couldn't get an answer from ${name}. Retry, or choose another model.`;

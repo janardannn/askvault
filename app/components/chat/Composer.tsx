@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { money } from "@/app/lib/format";
 import { coversNotes, linkName, type Choice, type Sign } from "@/app/lib/link-menu";
 import { filesIn, linksFromFiles } from "@/lib/attach/dropped";
 import { keyOf, notesFor, tokenFor, tokensIn } from "@/lib/attach/links";
 import type { Scope } from "@/lib/analysis/types";
 import type { AnswerFormat, Attached, Linked, Outgoing } from "@/lib/attach/types";
 import { findModel, labelFor } from "@/lib/catalog";
+import { sendCost } from "@/lib/send-cost";
+import { useSettings } from "@/lib/settings";
 import type { Filters } from "@/lib/engine/protocol";
 import { blanksIn, fillBlanks, type Prompt } from "@/lib/prompts";
 import { useActions, type Mode } from "@/lib/use-actions";
@@ -15,7 +18,9 @@ import { useFileDrop } from "@/lib/use-file-drop";
 import { useLinked } from "@/lib/use-linked";
 import { usePrompts } from "@/lib/use-prompts";
 import { useVault } from "@/lib/use-vault";
+import type { ChatSize } from "@/lib/usage";
 import { useWorkspace } from "@/lib/use-workspace";
+import { WEB_COMPANY, WEB_PRICE, WEB_SEARCHES } from "@/lib/web-search";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/controls";
 import { AddFilesButton } from "./AddFilesButton";
@@ -41,12 +46,14 @@ export interface Draft {
   links?: Linked[];
   only?: boolean;
   format?: AnswerFormat;
+  web?: boolean;
   /** The question that is being edited. */
   replaces?: string;
 }
 
 const NONE: Linked[] = [];
 const TAB_IN_BLANKS = "Tab goes to the next blank. Escape, then Tab, leaves the box.";
+const WEB_NOTE = `Web search is on. The words it searches for can come from your notes. They go to OpenRouter and ${WEB_COMPANY}, a search company. About ${money(Math.max(0.01, WEB_PRICE))} each time, at most ${WEB_SEARCHES} times for one answer.`;
 const messageOf = (err: unknown, otherwise: string) => (err instanceof Error && err.message ? err.message : otherwise);
 
 export function Composer({
@@ -57,10 +64,14 @@ export function Composer({
   busy,
   active,
   model,
+  chatSize,
+  extra,
   draft,
   chatId,
   note,
   unsent,
+  web: webBefore,
+  onWeb,
   onUnsent,
   onSending,
   onSend,
@@ -77,6 +88,10 @@ export function Composer({
   active: boolean;
   /** The model the next question goes to. */
   model: string;
+  /** Measures the chat that goes along with the next question, or with one that takes the place of an earlier one. */
+  chatSize: (replaces?: string) => ChatSize;
+  /** The person's own instructions, which go along as well. */
+  extra: string;
   draft: Draft | null;
   /** This chat, which can't be linked to itself. */
   chatId?: string;
@@ -84,6 +99,10 @@ export function Composer({
   note?: string | null;
   /** What was in the box when this chat was closed, and what is in it now. */
   unsent?: Unsent;
+  /** Whether the last question in this chat could use the web, if there was one. */
+  web?: boolean;
+  /** Gets the switch as it is, for questions that don't come from the box. */
+  onWeb?: (on: boolean) => void;
   onUnsent?: (now: Unsent | null) => void;
   onSending?: (now: Sending) => void;
   onSend: (question: Outgoing) => void;
@@ -103,7 +122,7 @@ export function Composer({
   const thorough = mode === "thorough";
 
   const { question, links, change, clear, back } = useQuestion({
-    draft, idx, facets, filters, mode, active, unsent, onUnsent,
+    draft, idx, facets, filters, mode, active, unsent, web: webBefore, onUnsent,
     onDraft: (d) => {
       cancel();
       setRefused([]);
@@ -118,7 +137,15 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it appears
   }, []);
   const { text, only, prompt, format, replaces } = question;
+  const keepsToLinks = only && links.length > 0;
+  const web = !!question.web && !thorough && !keepsToLinks;
+  useEffect(() => onWeb?.(web), [web, onWeb]);
   const linked = useLinked(thorough ? NONE : links, model);
+  // what it costs to send, known before it is sent. Not while an answer is written, when the chat still grows
+  const isAsking = !thorough && !busy && (!!text.trim() || links.length > 0);
+  const chat = useMemo(() => (isAsking ? chatSize(replaces) : null), [isAsking, chatSize, replaces]);
+  const { reuse } = useSettings().chat;
+  const cost = isAsking ? sendCost({ model, text, linked: linked.tokens, chat, extra, web, reuse }) : null;
 
   // ---- what is said under the box, and while sending
   const [problem, setProblem] = useState<string | null>(null);
@@ -281,6 +308,7 @@ export function Composer({
         ...(attached?.length && { attached }),
         ...(only && attached?.length && { only }),
         ...(format && { format }),
+        ...(web && { web }),
         ...(replaces && { replaces }),
       });
       empty();
@@ -461,13 +489,17 @@ export function Composer({
           {unused && <span className="composer-note">Thorough reads notes only, so the pictures, files, chats and reports you linked aren’t used.</span>}
         </div>
       )}
+      {web && (
+        <div className="composer-scope">
+          <span className="composer-note">{WEB_NOTE}</span>
+        </div>
+      )}
       {!thorough && links.length > 0 && (
         <div className="composer-links">
           <label>
             <input type="checkbox" checked={only} onChange={(e) => (change({ only: e.target.checked }), setProblem(null))} />
             Only use what I linked
           </label>
-          <SendSize links={links} linked={linked} model={model} only={only} />
         </div>
       )}
       <div className="composer-bar">
@@ -499,26 +531,45 @@ export function Composer({
           <span>Link</span>
         </button>
         <AddFilesButton onFiles={addFiles} />
-        {!thorough && <FormatPicker value={format} onChange={(f) => change({ format: f })} />}
-        <span className={`composer-hint ${reading ? "on" : ""}`} role="status">
-          {reading ? "Reading what you linked" : <span aria-hidden>{blanks.length ? "Tab for the next blank, Escape to leave" : "Shift + Enter for a new line"}</span>}
-        </span>
-        {reading ? (
-          <button type="button" className="send" onClick={stopReading} aria-label="Stop reading" title="Stop reading">
-            <Icon name="stop" size={18} />
+        {!thorough && (
+          <button
+            type="button"
+            className={`tool-btn ${web ? "on" : ""}`}
+            aria-pressed={web}
+            disabled={keepsToLinks}
+            title={keepsToLinks ? "Off, because the answer may only use what you linked" : web ? "Stop searching the web" : "Let the assistant search the web too"}
+            onClick={() => {
+              cancel(); // it was still being read, with the switch as it was
+              change({ web: !web });
+            }}
+          >
+            <Icon name="globe" size={15} />
+            <span>Web</span>
           </button>
-        ) : (
-          busy && (
-            <button type="button" className="send" onClick={onStop} aria-label="Stop the answer" title="Stop the answer">
+        )}
+        {!thorough && <FormatPicker value={format} onChange={(f) => change({ format: f })} />}
+        <div className="composer-end">
+          <span className={`composer-hint ${reading ? "on" : ""}`} role="status">
+            {reading ? "Reading what you linked" : blanks.length || !cost ? <span aria-hidden>{blanks.length ? "Tab for the next blank, Escape to leave" : "Shift + Enter for a new line"}</span> : null}
+          </span>
+          {cost && !reading && !blanks.length && <SendSize links={links} linked={linked} cost={cost} model={model} only={keepsToLinks} />}
+          {reading ? (
+            <button type="button" className="send" onClick={stopReading} aria-label="Stop reading" title="Stop reading">
               <Icon name="stop" size={18} />
             </button>
-          )
-        )}
-        {!busy && !reading && (
-          <button type="submit" className="send" disabled={!text.trim()} aria-label={thorough ? "Find the notes to read" : "Send"} title={thorough ? "Find the notes to read" : "Send"}>
-            <Icon name="send" size={18} />
-          </button>
-        )}
+          ) : (
+            busy && (
+              <button type="button" className="send" onClick={onStop} aria-label="Stop the answer" title="Stop the answer">
+                <Icon name="stop" size={18} />
+              </button>
+            )
+          )}
+          {!busy && !reading && (
+            <button type="submit" className="send" disabled={!text.trim()} aria-label={thorough ? "Find the notes to read" : "Send"} title={thorough ? "Find the notes to read" : "Send"}>
+              <Icon name="send" size={18} />
+            </button>
+          )}
+        </div>
       </div>
       {dropping && (
         <div className="composer-drop" aria-hidden>

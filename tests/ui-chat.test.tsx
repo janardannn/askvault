@@ -136,7 +136,7 @@ const footerOf = async (usage: object) => {
 
 test("an answer says how much of its input was reused, next to what it cost", async () => {
   const line = await footerOf({ input: 13_500, output: 90, cost: 0.034, cached: 8400 });
-  expect(line.textContent).toContain("$0.0362% reused"); // two parts, side by side
+  expect(line.textContent).toContain("$0.03462% reused"); // two parts, side by side
   expect([...line.querySelectorAll("span")].find((e) => e.textContent === "62% reused")!.title).toBe(
     "8,400 of 13,500 tokens were still held by the provider from the step before, and cost less.",
   );

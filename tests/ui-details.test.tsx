@@ -102,7 +102,7 @@ test("the list of what is sent says that a picture stays, and sending without it
   $(".send-size")!.click();
   const dialog = await until(() => $(".preview-dialog"));
   expect(dialog.textContent).toContain("Not sent, because this model can’t look at pictures.");
-  expect(dialog.querySelector("footer strong")!.textContent).toBe("Nothing can be sent");
+  expect(dialog.textContent).toContain("What you linked, but nothing of it can be sent");
   key("Escape", {}, document.body);
   await until(() => !$(".preview-dialog"));
   const send = await until(() => control("Send without the pictures", composer()));
@@ -135,7 +135,7 @@ test("how to leave the blanks of a prompt is said and shown", async () => {
   await until(() => said.some((s) => s.includes("Escape, then Tab, leaves the box")));
   expect($(".composer-hint")!.textContent).toBe("Tab for the next blank, Escape to leave");
   type(box(), "Compare tea with coffee");
-  await until(() => $(".composer-hint")!.textContent === "Shift + Enter for a new line");
+  await until(() => $(".composer-hint")!.textContent === "" && $(".send-size"));
 });
 
 test("a list without a tick is announced as that", async () => {

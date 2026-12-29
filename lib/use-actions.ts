@@ -33,7 +33,7 @@ export interface Actions {
   /** Adds links to the message box, and leaves what is typed there. */
   attach: (...links: Link[]) => void;
   /** Puts an earlier question back in the message box. Sending it replaces that question and everything after it. */
-  edit: (question: { id: string; text: string; links: Linked[]; only?: boolean; format?: AnswerFormat; filters: Filters; mode?: Mode }) => void;
+  edit: (question: { id: string; text: string; links: Linked[]; only?: boolean; format?: AnswerFormat; web?: boolean; filters: Filters; mode?: Mode }) => void;
   setFilters: (filters: Filters) => void;
   toggleTag: (tag: string) => void;
   openSettings: (section: SettingsSection) => void;

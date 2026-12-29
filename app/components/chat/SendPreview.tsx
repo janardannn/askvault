@@ -2,39 +2,55 @@
 
 import { useState } from "react";
 import { useModelOrigin } from "@/app/lib/companies";
-import { fileName, plural, roughly } from "@/app/lib/format";
+import { fileName, finely, plural } from "@/app/lib/format";
 import { linkName } from "@/app/lib/link-menu";
 import type { Attached, Linked } from "@/lib/attach/types";
+import { labelFor } from "@/lib/catalog";
+import type { SendCost } from "@/lib/send-cost";
 import type { LinkedNow } from "@/lib/use-linked";
 import { fmtTokens } from "@/lib/usage";
 import { Dialog } from "../ui/Dialog";
 import { Icon, type IconName } from "../ui/Icon";
 
-const costOf = (cost: number | null) => (cost === null ? "price unknown" : cost === 0 ? "free" : roughly(cost));
+const costOf = (cost: number | null) => (cost === null ? "price unknown" : cost === 0 ? "free" : cost < 0.0001 ? finely(cost) : `about ${finely(cost)}`);
 
 /** Without the pictures, for a model that can't look at them. */
 const sentOf = ({ attached, blind }: LinkedNow) => (blind ? attached.filter((p) => p.kind !== "picture") : attached);
 
-/** "3 linked, 4.2k tokens, about $0.01". Opens everything that would be sent. */
-export function SendSize({ links, linked, model, only }: { links: Linked[]; linked: LinkedNow; model: string; only: boolean }) {
+interface Props {
+  links: Linked[];
+  linked: LinkedNow;
+  cost: SendCost;
+  model: string;
+  only: boolean;
+}
+
+/** "4.2k tokens, about $0.0084", for all that goes along with the question. Opens the details. */
+export function SendSize(props: Props) {
   const [open, setOpen] = useState(false);
-  const { reading, tokens, cost } = linked;
-  const attached = sentOf(linked);
+  const { cost, linked } = props;
   return (
     <>
-      <button type="button" className="send-size" title="See everything that will be sent" onClick={() => setOpen(true)}>
+      <button type="button" className={`send-size ${cost.cost && !linked.reading ? "priced" : ""}`} title={`Sends about ${fmtTokens(cost.total)} tokens. Shows what they are, and what the price covers`} onClick={() => setOpen(true)}>
         <span className="send-size-text">
-          {links.length} linked, {reading ? "reading" : attached.length ? `${fmtTokens(tokens)} tokens, ${costOf(cost)}` : "nothing can be sent"}
+          {linked.reading ? (
+            "Reading what you linked"
+          ) : (
+            <>
+              <span className="send-size-tokens">{fmtTokens(cost.total)} tokens, </span>
+              {costOf(cost.cost)}
+            </>
+          )}
         </span>
         <Icon name="eye" size={14} />
       </button>
-      {open && <SendPreview links={links} linked={linked} model={model} only={only} onClose={() => setOpen(false)} />}
+      {open && <SendPreview {...props} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function SendPreview({ links, linked, model, only, onClose }: { links: Linked[]; linked: LinkedNow; model: string; only: boolean; onClose: () => void }) {
-  const { attached, blind, read, reading, tokens, cost } = linked;
+function SendPreview({ links, linked, cost, model, only, onClose }: Props & { onClose: () => void }) {
+  const { attached, blind, read, reading } = linked;
   const sent = sentOf(linked);
   const origin = useModelOrigin(model);
   const problems = links.flatMap(({ key, link }) => {
@@ -42,40 +58,83 @@ function SendPreview({ links, linked, model, only, onClose }: { links: Linked[];
     if (problem) return [{ key, title: "This can’t be sent", why: problem }];
     return behind ? [{ key, title: `Not everything “${linkName(link)}” links to is sent`, why: behind }] : [];
   });
+  const rows = [
+    { name: "Your question", tokens: cost.question },
+    links.length > 0 && { name: reading ? "What you linked, still being read" : sent.length ? `What you linked, ${plural(sent.length, "piece")}` : "What you linked, but nothing of it can be sent", tokens: cost.linked },
+    (cost.chat > 0 || cost.trimmed) && { name: cost.trimmed ? "This chat so far, without older parts that no longer fit" : "This chat so far", tokens: cost.chat },
+    { name: "What askvault tells the model, and the tools it can use", tokens: cost.fixed },
+  ].filter((row) => !!row);
   return (
     <Dialog label="What will be sent" className="preview-dialog" onClose={onClose}>
       <header>
         <h2>What will be sent</h2>
-        <p>
-          When you press Send, your question and the pieces below go to the company behind the model. {origin}
-        </p>
+        <p>When you press Send, all of this goes to the company behind the model. {origin}</p>
       </header>
-      <ol className="preview-pieces">
-        {attached.map((piece, i) => (
-          <Piece key={i} piece={piece} stays={blind && piece.kind === "picture"} />
-        ))}
-        {problems.map(({ key, title, why }) => (
-          <li key={key} className="preview-piece bad">
-            <Icon name="warning" />
-            <div>
-              <strong>{title}</strong>
-              <p>{why}</p>
-            </div>
-          </li>
-        ))}
-        {!attached.length && !problems.length && <li className="picker-empty">{reading ? "Reading what you linked" : "Nothing yet."}</li>}
-      </ol>
+      <div className="preview-all">
+        <table className="preview-sum">
+          <thead>
+            <tr>
+              <th scope="col">Part</th>
+              <th scope="col">Tokens, about</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.name}>
+                <th scope="row">{row.name}</th>
+                <td>{fmtTokens(row.tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">All of it, {costOf(cost.cost)}</th>
+              <td>{fmtTokens(cost.total)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        {links.length > 0 && (
+          <ol className="preview-pieces" aria-label="What you linked">
+            {attached.map((piece, i) => (
+              <Piece key={i} piece={piece} stays={blind && piece.kind === "picture"} />
+            ))}
+            {problems.map(({ key, title, why }) => (
+              <li key={key} className="preview-piece bad">
+                <Icon name="warning" />
+                <div>
+                  <strong>{title}</strong>
+                  <p>{why}</p>
+                </div>
+              </li>
+            ))}
+            {!attached.length && !problems.length && <li className="picker-empty">{reading ? "Reading what you linked" : "Nothing yet."}</li>}
+          </ol>
+        )}
+      </div>
       <footer>
-        <strong>
-          {sent.length ? `${plural(sent.length, "piece")}, about ${fmtTokens(tokens)} tokens, ${costOf(cost)}` : reading ? "Reading" : "Nothing can be sent"}
-        </strong>
-        <p>
-          {sent.length > 0 && cost !== 0 && "This is only for reading these pieces once. Your question, the chat so far and the answer come on top. "}
-          {only ? "The assistant can’t open any other note." : "The assistant can still look up other notes to answer."}
-        </p>
+        {notesOn(cost, model).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        <p>{only ? "The assistant can’t open any other note." : "The assistant can still look up notes to answer."}</p>
       </footer>
     </Dialog>
   );
+}
+
+/** What the price of sending doesn't say. */
+function notesOn({ cost, answer, search, above, holds, again }: SendCost, model: string): string[] {
+  const web = search > 0 ? `Each web search adds about ${finely(search)}, also with a free model.` : "";
+  if (cost === null) return [`The price of ${labelFor(model)} isn’t known here.`, ...(web ? [web] : [])];
+  if (cost === 0) return web ? [web] : [];
+  const name = labelFor(model);
+  const about = (n: number) => (n < 0.0001 ? finely(n) : `about ${finely(n)}`);
+  return [
+    ...(again !== null ? [`If the company still holds this chat from your last question, it costs less: ${about(again)}.`] : []),
+    `This is for sending it once. Each time the assistant looks something up, it is all sent again together with what was found, often at a lower price, because many companies charge less for text they still hold. An answer of about 400 words adds ${about(answer!)}.`,
+    ...(holds ? [`${name} charges extra for holding what it reads, so that sending it again costs less. That is already counted here. You can change it under Settings, Advanced.`] : []),
+    ...(above ? [`From ${fmtTokens(above)} tokens on, ${name} charges more for each token. That is already counted here.`] : []),
+    ...(web ? [web] : []),
+  ];
 }
 
 const ICONS: Record<Attached["kind"], IconName> = { note: "note", group: "folder", chat: "chat", report: "report", document: "clip", picture: "picture" };

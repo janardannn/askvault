@@ -14,6 +14,7 @@ import type { IndexStatus, MessageMeta } from "./engine/protocol";
 import { excludedIn, meaningIsOn, rerankIsOn, type Settings } from "./settings";
 import { thoroughIn, withReports, type FindReport } from "./thorough";
 import { contextUsage } from "./usage";
+import { WEB_COMPANY, WEB_SEARCHES } from "./web-search";
 
 /** For the instructions. The same for as long as the model is, or nothing sent before could be reused. */
 export function introduce(model: string): string {
@@ -41,6 +42,8 @@ export interface AboutSource {
   vaultId: string;
   status: IndexStatus;
   messages: UIMessage[];
+  /** The assistant may search the web for the question that is being answered. */
+  web?: boolean;
   findReport?: FindReport;
 }
 
@@ -49,6 +52,7 @@ const CAN_DO = [
   "Only use what I linked: a switch that keeps the answer to the linked notes.",
   "See every linked piece, its size and a rough cost before sending.",
   "Saved prompts with /, built in, one's own, or notes from a folder of the vault. Blanks look like {{topic}}.",
+  "Search the web: the Web button on the message box, off until the user turns it on. Every search is shown with its words, and the pages it found are linked.",
   "Choose how one answer is laid out: short, table, timeline, checklist or detailed.",
   "Edit an earlier question and send it again.",
   "Add pictures, PDFs and text files, by dropping, pasting or choosing them.",
@@ -63,7 +67,7 @@ const CAN_DO = [
 ];
 
 /** Everything about_askvault returns. Made when it is asked for, so it is never out of date. */
-export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, messages, findReport = () => null }: AboutSource) {
+export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, messages, web = false, findReport = () => null }: AboutSource) {
   const known = findModel(model);
   const { reuse, steps, matches, space, length } = settings.chat;
   const level = effortFor(model, effort.asked);
@@ -77,7 +81,7 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       name: "askvault",
       what: "A website for Chrome that answers questions from an Obsidian vault. It has no server of its own.",
       canDo: CAN_DO,
-      cannotDo: "Change, create or delete anything in the vault, open other websites, or remember one chat in another unless the user links it.",
+      cannotDo: "Change, create or delete anything in the vault, open a website by itself, or remember one chat in another unless the user links it.",
     },
     model: {
       id: model,
@@ -101,6 +105,9 @@ export function aboutChat({ model, chosenBy, effort, settings, vaultId, status, 
       what: "This chat, the parts of notes the tools return, and whatever the user linked. In Thorough, every note the user agreed to, in full.",
       ...(meaning && { forSearchByMeaning: `The text of every note that isn't left out, once and again when it changes, and each search. They go to ${settings.meaning.model}.` }),
       ...(rerank && { forBestMatchesFirst: `Up to 40 sections for each search. They go to ${settings.rerank.model}.` }),
+      forWebSearch: web
+        ? `On for this question. The words of each search go through OpenRouter to ${WEB_COMPANY}, a search company with its own rules for how long it keeps them. A small model runs the search and gets only those words. About $0.01 per search, at most ${WEB_SEARCHES} in one answer.`
+        : "Off for this question, so nothing goes to a search company.",
       companiesThatMayTrainOnIt: settings.allowTraining ? "allowed" : "refused",
       stored: "Chats, reports and the search index are kept in this browser, plus the copies the user set up under Settings, Storage.",
     },

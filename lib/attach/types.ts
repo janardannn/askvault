@@ -120,6 +120,8 @@ export interface Outgoing {
   only?: boolean;
   /** Missing means the model decides. */
   format?: AnswerFormat;
+  /** The assistant may search the web for it. */
+  web?: boolean;
   /** The question this one takes the place of. Everything after it goes too. */
   replaces?: string;
 }
@@ -130,6 +132,8 @@ export interface QuestionMeta {
   filters?: Filters;
   only?: boolean;
   format?: AnswerFormat;
+  /** The assistant could search the web for it. */
+  web?: boolean;
   /** Asked in Thorough, so the next message holds the plan or the report. */
   thorough?: boolean;
   /** What was linked to a thorough question. Other questions keep the pieces themselves. */

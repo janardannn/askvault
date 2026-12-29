@@ -13,6 +13,13 @@ export function money(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
+/** The same with what is under a cent, for a single question: "$0.0042", "$0.013", "$0.009", "$0.42". */
+export function finely(n: number): string {
+  if (n <= 0 || n >= 0.0995) return money(n);
+  if (n < 0.0001) return "under $0.0001";
+  return `$${n.toFixed(n < 0.00095 ? 5 : n < 0.0095 ? 4 : 3).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
+}
+
 /** An estimate: "about $0.42", "under $0.01". */
 export const roughly = (n: number) => (n > 0 && n < 0.01 ? money(n) : `about ${money(n)}`);
 

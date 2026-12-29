@@ -41,7 +41,7 @@ const problems = () => $$(".composer-problems li").map((l) => l.textContent);
 const picked = () => box().value.slice(box().selectionStart, box().selectionEnd);
 const asked = () => JSON.stringify(bodies.at(-1).messages.filter((m: any) => m.role === "user").at(-1));
 const sent = (n = 1) => until(() => bodies.length === n && $$(".row-assistant .md").length === n);
-const settled = () => until(() => $(".send-size-text") && !$(".send-size-text")!.textContent!.includes("reading"));
+const settled = () => until(() => $(".send-size-text") && !/reading/i.test($(".send-size-text")!.textContent!));
 const photo = (name = "Boat.jpg") => new File(["x"], name, { type: "image/jpeg" });
 
 /** Types at the end of what is there, a sign at a time where it matters. */
@@ -283,12 +283,12 @@ test("a note opens from its chip, and can bring the notes it links to", async ()
   expect(more().getAttribute("aria-pressed")).toBe("false");
   more().click();
   await until(() => more().getAttribute("aria-pressed") === "true" && $(".chip-size")!.textContent !== size);
-  await press(/linked,/, composer());
+  await press(/tokens,/, composer());
   const dialog = await until(() => $(".preview-dialog"));
   const pieces = $$(".preview-dialog .preview-piece");
   expect(pieces.map((p) => p.querySelector("strong")!.textContent)).toEqual(["Harbour app", "Harbour interviews", "Offline sync"]);
   expect(pieces[1].textContent).toContain("Came with Harbour app, which links to it.");
-  expect(dialog.textContent).toContain("go to the company behind the model");
+  expect(dialog.textContent).toContain("goes to the company behind the model");
   await press("Show the text of Offline sync", dialog);
   await until(() => $(".preview-dialog pre")?.textContent?.includes("#"));
 });
@@ -337,14 +337,23 @@ test("only use what I linked is off, goes with one question, and starts again af
   expect(only().checked).toBe(false);
 });
 
-test("links that can't be sent aren't called free", async () => {
+test("the list of what is sent says that a link can't be sent, and what does go is still counted", async () => {
   const notes = { "Home/Plan.md": { text: "# Plan", date: "2026-12-02" }, "Home/Log.md": { text: "# Log", date: "2026-12-01" } } as Record<string, { text: string; date: string }>;
   await open({ notes });
   delete notes["Home/Plan.md"];
   await link("Sum up [[plan", "Plan");
-  await until(() => $(".send-size-text")?.textContent === "1 linked, nothing can be sent");
+  await settled();
+  expect($(".send-size-text")!.textContent).toMatch(/^[\d.]+k tokens, about \$0\.000\d+$/);
+  $(".send-size")!.click();
+  const rows = () => $$(".preview-sum tbody tr").map((r) => r.textContent);
+  await until(() => rows().includes("What you linked, but nothing of it can be sent0"));
+  expect($(".preview-dialog")!.textContent).toContain("This can’t be sent");
+  key("Escape", {}, document.body);
+  await until(() => !$(".preview-dialog"));
   await link("and [[log", "Log");
-  await until(() => /^2 linked, [1-9]\d* tokens, .*\$/.test($(".send-size-text")?.textContent ?? ""));
+  await settled();
+  $(".send-size")!.click();
+  await until(() => rows().some((r) => /^What you linked, 1 piece[1-9]/.test(r!)));
 });
 
 test("a link that can't be read keeps the question here, and says why", async () => {

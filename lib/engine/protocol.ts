@@ -150,6 +150,6 @@ export interface MessageMeta {
   effort?: string; // how long the model was asked to think, if it was
   /** The answer ended before it was finished: at the person's own limit, or because the model can't write more. */
   cut?: "limit" | "model";
-  /** `cached` is the part of `input` the provider still had from an earlier request. `cost` is in US dollars. */
-  usage?: { input: number; output: number; cost: number | null; cached?: number };
+  /** `cached` is the part of `input` the provider still had from an earlier request. `cost` is in US dollars, with that of the `web` searches. */
+  usage?: { input: number; output: number; cost: number | null; cached?: number; web?: number };
 }

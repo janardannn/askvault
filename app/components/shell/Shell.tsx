@@ -180,7 +180,7 @@ export function Shell(props: ShellProps) {
       if (left) startNew({ id: left[0], filters: left[1].filters, ...left[1].fresh! }); // with what was typed there
       else {
         if (!unused) startNew();
-        setDraft({ key: Date.now(), text: "" });
+        setDraft({ key: Date.now(), text: "", web: false });
       }
       setMode(left?.[1].mode ?? "ask");
       show();

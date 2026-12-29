@@ -23,16 +23,18 @@ interface Props {
   damaged: number;
   /** The answer could use nothing else. */
   only: boolean;
+  /** The assistant could search the web. */
+  web?: boolean;
   format?: string;
 }
 
 /** What was sent along with a question, under it. */
-export function QuestionPieces({ pieces, damaged, only, format }: Props) {
+export function QuestionPieces({ pieces, damaged, only, web, format }: Props) {
   const [open, setOpen] = useState(false);
   const own = pieces.filter((p) => !viaOf(p));
   const along = pieces.filter(viaOf);
   const layout = formatOf(format);
-  if (!own.length && !along.length && !damaged && !only && !layout) return null;
+  if (!own.length && !along.length && !damaged && !only && !web && !layout) return null;
   return (
     <ul className="pieces" aria-label="Sent with this question">
       {own.map((p, i) => (
@@ -58,6 +60,12 @@ export function QuestionPieces({ pieces, damaged, only, format }: Props) {
         <li className="piece piece-quiet">
           <Icon name="link" size={13} />
           Only what was linked
+        </li>
+      )}
+      {web && (
+        <li className="piece piece-quiet">
+          <Icon name="globe" size={13} />
+          Web search on
         </li>
       )}
       {layout && <li className="piece piece-quiet">Format: {layout.label.toLowerCase()}</li>}

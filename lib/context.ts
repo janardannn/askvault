@@ -5,21 +5,22 @@
  */
 
 import { ensureCatalog, findModel } from "./catalog";
+import { countTokens } from "./engine/parse";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const FALLBACK_CONTEXT = 32_000;
 const TRIMMED = "[Result removed to save space. Call the tool again if you need it.]";
 
-/** ~4 chars per token is a good cross-model estimate. */
+/** The same estimate as for notes, so a text counts the same before and after it was sent. */
 export function estimateTokens(text: string): number {
-  return Math.ceil((text?.length ?? 0) / 4);
+  return countTokens(text ?? "");
 }
 
 /** For a picture that doesn't say how much it takes. */
 const PICTURE = 1_600;
 
-function msgTokens(m: any): number {
+export function msgTokens(m: any): number {
   const all: any[] | null = Array.isArray(m?.content) ? m.content : null;
   // a step's reasoning is also attached to several of its parts, but the model reads it once
   const parts = all ? all.filter((p) => !isFile(p)).map(({ providerOptions: _, ...part }) => part) : m?.content;
@@ -65,8 +66,7 @@ export interface Fitted {
  * like the last one. That is why room is made in jumps: until the next jump, the
  * same things stay out.
  */
-export function fitToBudget(messages: any[], budget: number): Fitted {
-  const sizes = messages.map(msgTokens);
+export function fitToBudget(messages: any[], budget: number, sizes = messages.map(msgTokens)): Fitted {
   const tokens = total(sizes);
   if (tokens <= budget) return { messages, dropped: 0, tokens };
 

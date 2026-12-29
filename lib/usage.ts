@@ -10,12 +10,12 @@
 import type { UIMessage } from "ai";
 import { forModel } from "./attach/send";
 import { findModel } from "./catalog";
-import { budgetFor, cachedContextLength, fitToBudget } from "./context";
+import { budgetFor, cachedContextLength, fitToBudget, msgTokens } from "./context";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// The locked base instructions cost a couple hundred tokens; counted so the
-// ring doesn't read as empty on a brand-new chat.
+// So the ring doesn't read as empty on a brand-new chat. The budget already
+// leaves room for all of the instructions and tools; lib/send-cost.ts counts them.
 const SYSTEM_TOKENS = 240;
 
 /** What the SDK makes of a message: one for each step of an answer, and one for the results of its tools. */
@@ -57,6 +57,24 @@ export interface CtxUsage {
   budget: number; // compaction budget for the model
   window: number; // model's full context length
   pct: number; // used / budget, 0–100 (clamped)
+}
+
+/** How much of a chat goes along with a question of `next` tokens. */
+export type ChatSize = (next: number) => { tokens: number; trimmed: boolean };
+
+/** Measures the chat once, so that asking for every letter that is typed costs nothing. */
+export function sizeOfChat(messages: UIMessage[], model: string, most = 0): ChatSize {
+  const budget = budgetFor(cachedContextLength(model), most);
+  const sees = !!findModel(model)?.sees;
+  const all = messages.flatMap((m) => asSent(m, sees));
+  const sizes = all.map(msgTokens);
+  const whole = sizes.reduce((a, n) => a + n, 0);
+  return (next) => {
+    if (whole + next <= budget) return { tokens: whole, trimmed: false };
+    // the question is a turn of its own, and always goes
+    const { tokens } = fitToBudget([...all, { role: "user", content: "" }], budget, [...sizes, next]);
+    return { tokens: Math.max(0, tokens - next), trimmed: tokens < whole + next };
+  };
 }
 
 /** Estimate the tokens sent next turn for `model`. `most` is the person's own limit, or 0 for none. */

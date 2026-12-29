@@ -18,6 +18,9 @@ export function attachedIn(message: UIMessage | undefined): Attached[] {
 /** Whether the answer may only use what is attached. Without anything attached there is nothing to keep to. */
 export const isOnlyLinked = (question: UIMessage | undefined) => metaOf(question).only === true && attachedIn(question).length > 0;
 
+/** Whether the person turned on web search for it. Keeping to what was linked counts for more. */
+export const mayUseWeb = (question: UIMessage | undefined) => metaOf(question).web === true && !isOnlyLinked(question);
+
 const metaOf = (message: UIMessage | undefined) => (message?.metadata ?? {}) as Partial<QuestionMeta>;
 
 /** Attached pieces first, then the question. `sees` says whether the model can look at pictures. */

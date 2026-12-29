@@ -21,7 +21,7 @@ import { useChatSession, type ThoroughQuestion } from "@/lib/use-chat-session";
 import { useThorough } from "@/lib/use-thorough";
 import { useVault } from "@/lib/use-vault";
 import { useWorkspace } from "@/lib/use-workspace";
-import { contextUsage, type CtxUsage } from "@/lib/usage";
+import { contextUsage, sizeOfChat, type CtxUsage } from "@/lib/usage";
 import { ModelNotice } from "../ModelNotice";
 import { WideReport } from "../thorough/WideReport";
 import { Composer, type Draft, type Sending } from "./Composer";
@@ -207,6 +207,9 @@ export function ChatView(props: ChatViewProps) {
   const latest = useRef({ send, askThorough, messages });
   latest.current = { send, askThorough, messages };
   const { change, isStarted } = session;
+  const webOn = useRef(false); // the switch in the box, also for questions that are asked with a button
+  const keepWeb = useCallback((on: boolean) => void (webOn.current = on), []);
+  const webNow = () => (webOn.current ? { web: true } : {});
   const tools = useMemo(
     () => ({
       model,
@@ -217,7 +220,7 @@ export function ChatView(props: ChatViewProps) {
         const again = { text: textOf(question), filters: limitsOf(question, answer) };
         // what was linked has to be read first, and can be more than fits. And what was asked since would go without a word
         if (links.length || latest.current.messages.at(-1)?.id !== answer.id) edit({ id: question.id, links, ...again });
-        else latest.current.send({ text: again.text, replaces: question.id }, again.filters);
+        else latest.current.send({ text: again.text, ...webNow(), replaces: question.id }, again.filters);
       },
     }),
     [model, change, isStarted, edit],
@@ -231,6 +234,14 @@ export function ChatView(props: ChatViewProps) {
     [draft],
   );
 
+  const chatSize = useCallback(
+    (replaces?: string) => {
+      const all = read ?? messages;
+      const at = replaces ? all.findIndex((m) => m.id === replaces) : -1;
+      return sizeOfChat(at < 0 ? all : all.slice(0, at), model, space);
+    },
+    [read, messages, model, space],
+  );
   const empty = messages.length === 0;
   const keepUnsent = useCallback(
     (now: Unsent | null) => void (now ? drafts.set(id, { ...now, ...(empty && { fresh: { pref: own, effort } }) }) : drafts.delete(id)),
@@ -247,13 +258,14 @@ export function ChatView(props: ChatViewProps) {
       >
         <div className="column">
           {empty ? (
-            <StartPage mode={props.mode} chats={props.chats} reports={props.reports} onAsk={(text) => send({ text })} />
+            <StartPage mode={props.mode} chats={props.chats} reports={props.reports} onAsk={(text) => send({ text, ...webNow() })} />
           ) : (
             <Messages
               messages={messages}
               read={whole}
               events={events}
               busy={busy}
+              tryNumber={session.tryNumber}
               selected={selected}
               onSources={showSources}
               onRetry={session.retry}
@@ -274,10 +286,14 @@ export function ChatView(props: ChatViewProps) {
           busy={busy}
           active={!hidden}
           model={model}
+          chatSize={chatSize}
+          extra={props.extra}
           draft={props.draft}
           chatId={id}
           note={props.note}
           unsent={drafts.get(id)}
+          web={empty ? undefined : (lastQuestion(messages)?.metadata as Partial<QuestionMeta> | undefined)?.web === true}
+          onWeb={keepWeb}
           onUnsent={keepUnsent}
           onSending={setSending}
           onSend={send}

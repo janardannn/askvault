@@ -19,6 +19,8 @@ export interface Question {
   /** A prompt was put in, so {{…}} is a blank to fill in and not just text. */
   prompt?: boolean;
   format?: AnswerFormat;
+  /** The assistant may search the web. Stays on for the next questions in the chat. */
+  web?: boolean;
   /** The earlier question that is being edited. */
   replaces?: string;
 }
@@ -40,8 +42,12 @@ export interface Unsent {
   before: Before | null;
 }
 
-/** The text of a link can be gone while the link is still held for Cmd+Z, so that alone is nothing to keep. */
-const isEmpty = ({ text, chosen, only, format, replaces }: Question) => !text && !only && !format && !replaces && chosen.every((c) => c.token);
+/**
+ * The text of a link can be gone while the link is still held for Cmd+Z, so that alone is nothing to keep.
+ * The switch for the web is, when it isn't what the last question had. A new chat always starts with it off.
+ */
+const isEmpty = ({ text, chosen, only, format, replaces, web = false }: Question, webBefore = web) =>
+  !text && !only && !format && !replaces && web === webBefore && chosen.every((c) => c.token);
 
 /** The same file twice has another random id each time. */
 function isSame(a: Linked, b: Linked): boolean {
@@ -84,6 +90,8 @@ interface Around {
   active: boolean;
   /** What was in the box when this chat was closed. */
   unsent?: Unsent;
+  /** Whether the last question in this chat could use the web, if there was one. */
+  web?: boolean;
   /** Gets what is in the box whenever it changes, or null when there is nothing. */
   onUnsent?: (now: Unsent | null) => void;
   /** Runs after a draft was put in. */
@@ -91,20 +99,20 @@ interface Around {
 }
 
 /** The question, what it links to, and drafts from elsewhere. */
-export function useQuestion({ draft, idx, facets, filters, mode, active, unsent, onUnsent, onDraft }: Around) {
-  const [question, setQuestion] = useState(unsent?.question ?? EMPTY);
+export function useQuestion({ draft, idx, facets, filters, mode, active, unsent, web, onUnsent, onDraft }: Around) {
+  const [question, setQuestion] = useState<Question>(unsent?.question ?? { ...EMPTY, web });
   const before = useRef(unsent?.before ?? null);
   const shown = useRef<Before>({ question, filters, mode: active ? mode : (unsent?.mode ?? "ask") });
 
   useEffect(() => {
     if (!draft || used.has(draft)) return;
     used.add(draft);
-    const { text, links = [], only = false, format, replaces } = draft;
+    const { text, links = [], only = false, format, web, replaces } = draft;
     if (text === undefined) setQuestion((q) => addLinks(q, links));
     else {
       // editing a second question still goes back to what was typed before the first
       before.current = replaces ? (before.current ?? shown.current) : null;
-      setQuestion({ text, chosen: links, more: new Set(withMore(links)), only, format, replaces });
+      setQuestion((q) => ({ text, chosen: links, more: new Set(withMore(links)), only, format, web: web ?? q.web, replaces }));
     }
     onDraft(draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,7 +121,7 @@ export function useQuestion({ draft, idx, facets, filters, mode, active, unsent,
   // after the effect above, which needs them as they were
   useEffect(() => {
     shown.current = { question, filters, mode: active ? mode : shown.current.mode };
-    onUnsent?.(isEmpty(question) ? null : { ...shown.current, before: before.current });
+    onUnsent?.(isEmpty(question, web) ? null : { ...shown.current, before: before.current });
   });
 
   const found = useMemo(() => linksNow(question, idx, facets), [question, idx, facets]);
@@ -128,13 +136,13 @@ export function useQuestion({ draft, idx, facets, filters, mode, active, unsent,
     change: (patch: Partial<Question> | ((q: Question) => Partial<Question>)) => setQuestion((q) => ({ ...q, ...(typeof patch === "function" ? patch(q) : patch) })),
     clear: () => {
       before.current = null;
-      setQuestion(EMPTY);
+      setQuestion(({ web }) => ({ ...EMPTY, web }));
     },
     /** Leaves the edit. Gives what there was before it. */
     back: (): Before | null => {
       const was = before.current;
       before.current = null;
-      setQuestion(was?.question ?? EMPTY);
+      setQuestion(({ web }) => was?.question ?? { ...EMPTY, web });
       return was;
     },
   };

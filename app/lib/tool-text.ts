@@ -77,6 +77,11 @@ export function toolText(part: any): ToolText {
         did: `Followed links from ${fileName(input?.path ?? "a note")}`,
         result: ok ? plural(list(output).length, "related note") : undefined,
       };
+    case "tool-search_web": {
+      const words = quoted(output?.searched ?? input?.query);
+      const pages = list(output?.pages).length;
+      return { icon: "globe", doing: `Searching the web for${words}`, did: `Searched the web for${words}`, result: ok ? (pages ? plural(pages, "page") : "nothing found") : undefined };
+    }
     case "tool-about_askvault":
       return { icon: "info", doing: "Looking up how askvault is set up", did: "Looked up how askvault is set up" };
     default: {
@@ -94,11 +99,13 @@ export function summarize(parts: any[]): string {
   const reads = n("read_note");
   const lists = n("list_notes");
   const links = n("related_notes");
+  const web = n("search_web");
   const out = [
     searches && `searched ${times(searches)}`,
     lists && (lists === 1 ? "listed notes" : `listed notes ${times(lists)}`),
     reads && `read ${plural(reads, "note")}`,
     links && "followed links",
+    web && `searched the web ${times(web)}`,
     n("about_askvault") && "looked up how askvault is set up",
   ].filter(Boolean) as string[];
   const text = out.join(", ") || plural(parts.length, "step");

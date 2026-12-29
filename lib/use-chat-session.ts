@@ -7,7 +7,7 @@ import { soundPieces } from "@/app/lib/sources";
 import { aboutChat, chosenBy } from "./about-app";
 import type { Scope } from "./analysis/types";
 import { linkedPaths, onlyLinked } from "./attach/links";
-import { attachedIn, isOnlyLinked } from "./attach/send";
+import { attachedIn, isOnlyLinked, mayUseWeb } from "./attach/send";
 import { ATTACHED, type Linked, type Outgoing, type QuestionMeta } from "./attach/types";
 import { AUTO_FREE, labelFor, markRefused, resolveModel } from "./catalog";
 import { filtersOf, getChat, lastQuestion, saveTurn, setThorough, type MetaEvt } from "./chats";
@@ -57,12 +57,13 @@ function eventsOf(kept: UIMessage[], events: MetaEvt[]): MetaEvt[] {
 }
 
 /** A question as it is kept in the chat. Everything needed to send it again is in it. */
-function questionFrom({ text, attached = [], only, format }: Outgoing, filters: Filters, vaultId: string) {
+function questionFrom({ text, attached = [], only, format, web }: Outgoing, filters: Filters, vaultId: string) {
   const metadata: QuestionMeta = {
     createdAt: new Date().toISOString(),
     filters,
     ...(attached.length && { vaultId, ...(only && { only }) }),
     ...(format && { format }),
+    ...(web && { web }),
   };
   const words = text.trim() ? [{ type: "text", text }] : [];
   return { role: "user", metadata, parts: [...words, ...attached.map((data) => ({ type: ATTACHED, data }))] } as unknown as UIMessage;
@@ -118,7 +119,9 @@ export function useChatSession(opts: SessionOptions) {
 
   const asked = useRef<UIMessage | undefined>(undefined); // the question being answered, which holds its own limits
   const linkedNow = () => soundPieces(attachedIn(asked.current));
+  const webNow = () => mayUseWeb(asked.current);
   const causeRef = useRef<unknown>(null);
+  const [tryNumber, setTryNumber] = useState<number | null>(null); // from the second on, while it runs
   const transport = useMemo(
     () =>
       createVaultTransport({
@@ -129,17 +132,19 @@ export function useChatSession(opts: SessionOptions) {
         getFilters: () => filtersOf(asked.current),
         getLinked: () => linkedPaths(linkedNow()),
         getOnly: () => (isOnlyLinked(asked.current) ? onlyLinked(linkedNow()) : null),
+        getWeb: webNow,
         getExtra: () => live.current.extra,
         allowTraining: () => getSettings().allowTraining,
         getOptions: () => getSettings().chat,
         getEffort: () => sentWith.current,
+        onTry: setTryNumber,
         getAbout: async () => {
           const { pref, own, effort } = live.current;
           const status = await workspace.engine.status();
           const all = messagesRef.current;
           const messages = all.slice(0, all.map((m) => m.role).lastIndexOf("user") + 1); // without the answer being written
           const reports = new Map(await Promise.all(reportsIn(messages).map(async (id) => [id, await workspace.analysis.get(id)] as const)));
-          return aboutChat({ findReport: (id) => reports.get(id), model: sentTo.current, chosenBy: chosenBy(pref, own), effort: { asked: sentWith.current, own: effort !== null }, settings: getSettings(), vaultId: workspace.vaultId, status, messages });
+          return aboutChat({ findReport: (id) => reports.get(id), model: sentTo.current, chosenBy: chosenBy(pref, own), effort: { asked: sentWith.current, own: effort !== null }, settings: getSettings(), vaultId: workspace.vaultId, status, messages, web: webNow() });
         },
         vaultId: workspace.vaultId,
         getReport: (id) => workspace.analysis.get(id),
@@ -222,6 +227,9 @@ export function useChatSession(opts: SessionOptions) {
   }, [status, persist]);
 
   const busy = status === "submitted" || status === "streaming";
+  useEffect(() => {
+    if (!busy) setTryNumber(null); // also when it was stopped while waiting for the next try
+  }, [busy]);
 
   /** The messages a new question comes after. An earlier question that it replaces goes, with all that followed. */
   function before(replaces: string | undefined): UIMessage[] {
@@ -320,5 +328,5 @@ export function useChatSession(opts: SessionOptions) {
     [id, takeReports],
   );
 
-  return { messages: messages as UIMessage[], events, model, busy, send, askThorough, change, isStarted, retry, stop };
+  return { messages: messages as UIMessage[], events, model, busy, tryNumber, send, askThorough, change, isStarted, retry, stop };
 }

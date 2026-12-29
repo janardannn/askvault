@@ -22,6 +22,18 @@ export interface Step {
 /** The body of every request to the model since the script began. */
 export let sent: any[] = [];
 
+/** What the small model that runs web searches was sent, and what comes back. */
+export const web = { sent: [] as any[], answer: (_body: any): Response | Promise<Response> => Response.json(found()) };
+
+/** An answer of OpenRouter's to one web search. */
+export const found = (pages: { title: string; url: string; content?: string }[] = [{ title: "Tide tables", url: "https://tides.example/kochi", content: "High tide is at 6:12." }], query = "kochi tides", cost: number | null = 0.0081) => ({
+  output: [
+    { type: "openrouter:web_search", status: "completed", action: { type: "search", query, sources: pages.map(({ url }) => ({ type: "url", url })) } },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "The pages give a time for high tide.", annotations: pages.map((p) => ({ type: "url_citation", start_index: 0, end_index: 0, ...p })) }] },
+  ],
+  usage: { cost },
+});
+
 const model = (id: string, context_length: number, input_cache_write?: string) => ({ id, name: `Made up: ${id}`, context_length, pricing: { prompt: "0", completion: "0", input_cache_write } });
 const MODELS = [
   model("small/model", 32_000), model("wide/model", 1_000_000),
@@ -33,11 +45,17 @@ const MODELS = [
 /** A fake model that follows a script, one entry per request. */
 export function script(...steps: Step[]) {
   sent = [];
+  web.sent = [];
   resetCatalogForTests();
   vi.stubGlobal("fetch", async (url: any, init: any) => {
     const u = String(url?.url ?? url);
     if (u.includes("/endpoints")) return Response.json({ data: { endpoints: [] } });
     if (u.includes("/models")) return Response.json({ data: MODELS });
+    if (u.endsWith("/responses")) {
+      init.signal?.throwIfAborted();
+      web.sent.push(JSON.parse(init.body));
+      return web.answer(web.sent.at(-1));
+    }
     sent.push(JSON.parse(init.body));
     const step = steps[Math.min(sent.length, steps.length) - 1];
     if (step.status)

@@ -19,8 +19,6 @@ export interface LinkedNow {
   /** Everything that would be sent, in order. */
   attached: Attached[];
   tokens: number;
-  /** US dollars at the model's price, or null when it isn't known. */
-  cost: number | null;
   reading: boolean;
   /** Pictures are linked, and the model can't look at them. */
   blind: boolean;
@@ -46,8 +44,7 @@ export function useLinked(links: Linked[], model: string): LinkedNow {
   const leftOut = excludedIn(settings, vaultId);
   const leftOutAnywhere = useMemo(() => excludedAnywhere(settings), [settings]);
   useCatalog(); // what a model can do is known once the list has loaded
-  const known = findModel(model);
-  const sees = !!known?.sees;
+  const sees = !!findModel(model)?.sees;
   const room = roomFor(cachedContextLength(model), space);
 
   // typing around the links gives a new list with the same links in it
@@ -96,12 +93,11 @@ export function useLinked(links: Linked[], model: string): LinkedNow {
       read,
       attached,
       tokens,
-      cost: known ? (tokens * known.inCost) / 1e6 : null,
       reading: job.links.length > 0 && done?.job !== job,
       blind: seen.length < attached.length,
       prepare,
     };
-  }, [job, done, sees, known, prepare]);
+  }, [job, done, sees, prepare]);
 }
 
 /** Every piece in order, without what comes in by two ways. */

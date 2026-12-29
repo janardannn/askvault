@@ -411,7 +411,6 @@ test("links are read shortly after they stop changing, and typing reads nothing 
   await w.settled();
   expect(w.now.attached).toMatchObject([{ path: "a.md", text: "aaaa" }]);
   expect(w.now.tokens).toBe(1);
-  expect(w.now.cost).toBeCloseTo(0.000002);
   const before = w.reads();
   await w.show([linkTo(note("a.md"))]);
   expect(w.now.reading).toBe(false);
@@ -426,7 +425,7 @@ test("links are read shortly after they stop changing, and typing reads nothing 
   expect(w.now).toMatchObject({ attached: [], tokens: 0, reading: false });
 });
 
-test("a model that can't see says so, and one that isn't known has no price", async () => {
+test("a model that can't see says so", async () => {
   const w = await writing({ "a.md": "aaaa" });
   const photo = linkTo(drop("a.png"));
   await w.show([photo, linkTo(note("a.md"))]);
@@ -434,10 +433,7 @@ test("a model that can't see says so, and one that isn't known has no price", as
   expect(w.now).toMatchObject({ blind: true, tokens: 1 });
   await w.show([photo, linkTo(note("a.md"))], SEES.id);
   await w.settled();
-  expect(w.now).toMatchObject({ blind: false, tokens: 1001, cost: 0 });
-  await w.show([linkTo(note("a.md"))], "maker/unknown");
-  await w.settled();
-  expect(w.now.cost).toBeNull();
+  expect(w.now).toMatchObject({ blind: false, tokens: 1001 });
 });
 
 test("a note that arrives in two ways is sent once", async () => {

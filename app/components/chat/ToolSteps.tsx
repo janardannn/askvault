@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { isRunning, summarize, toolText } from "@/app/lib/tool-text";
 import { sourcesOf, type Source, type SourceSection } from "@/app/lib/sources";
+import { pagesOf } from "@/app/lib/web-pages";
 import { useActions } from "@/lib/use-actions";
 import { Icon } from "../ui/Icon";
 import { NoteLink } from "./NoteLinks";
 import { ViaMark } from "./ViaMark";
+import { PageLink } from "./WebPages";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -20,7 +22,7 @@ export function ToolSteps({ parts, live }: { parts: any[]; live: boolean }) {
     <div className={`steps ${open ? "open" : ""}`}>
       <button type="button" className="steps-head" aria-expanded={open} onClick={() => setChoice(!open)}>
         <Icon name="right" size={14} />
-        <span>{running ? "Looking through your notes" : summarize(parts)}</span>
+        <span>{running ? (parts.at(-1)?.type === "tool-search_web" ? "Searching the web" : "Looking through your notes") : summarize(parts)}</span>
         {failed && !running && <span className="steps-failed">one step failed</span>}
       </button>
       {open && (
@@ -78,6 +80,16 @@ function Step({ part }: { part: any }) {
 
 function detailOf(part: any): { key: string; node: React.ReactNode }[] {
   if (part.state !== "output-available" || part.type === "tool-read_note") return [];
+  if (part.type === "tool-search_web")
+    return pagesOf(part).map((p) => ({
+      key: p.url,
+      node: (
+        <span className="step-page">
+          <PageLink page={p}>{p.title}</PageLink> <span className="muted">{p.site}</span>
+          {p.text && <span className="found-text">{preview(p.text)}</span>}
+        </span>
+      ),
+    }));
   if (part.type === "tool-related_notes")
     return (Array.isArray(part.output) ? part.output : []).map((r: any) => ({
       key: r.path,

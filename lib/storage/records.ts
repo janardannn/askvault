@@ -45,6 +45,7 @@ const OUTPUTS: Record<string, z.ZodType> = {
   list_notes: z.union([z.array(z.union([text, place()])), z.looseObject({ total: number, notes: z.array(place()) })]),
   read_note: place({ page: number.optional(), pages: number.optional() }),
   related_notes: z.union([z.array(place({ why: text })), other]),
+  search_web: z.looseObject({ searched: text, pages: z.array(z.looseObject({ title: text, url: text, text })), summary: text.nullish() }),
 };
 
 const input = z.looseObject({ path: text.nullish(), tags: z.array(text).nullish() }).nullish();
@@ -84,10 +85,11 @@ const metadata = z.looseObject({
   createdAt: text.nullish(),
   model: text.nullish(),
   vaultId: text.nullish(),
-  usage: z.looseObject({ input: number, output: number, cost: number.nullish(), cached: number.optional() }).nullish(),
+  usage: z.looseObject({ input: number, output: number, cost: number.nullish(), cached: number.optional(), web: number.optional() }).nullish(),
   filters: filters.nullish(),
   only: z.boolean().nullish(),
   format: text.nullish(),
+  web: z.boolean().nullish(),
   effort: text.nullish(),
   cut: text.nullish(),
   thorough: z.boolean().nullish(),

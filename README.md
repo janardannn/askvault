@@ -18,7 +18,12 @@ indexed and searched inside your browser.
 - **Add pictures and files** from the vault or your computer. PDFs are read in the
   browser, so they work with every model. A scanned one has no text, so its first 8
   pages are sent as pictures, if the model can see.
-- **See what will be sent**: every piece, its size and a rough cost, before you send it.
+- **See the cost before you send.** As soon as you type, the box shows roughly what sending
+  it costs, with everything that goes along: your question, what you linked, the chat so far,
+  and askvault's own instructions. Click it for the size of each part and every linked piece.
+- **Search the web**, off until you press Web on the message box. Every search is shown in
+  the chat with its exact words, and the pages it found are linked under the answer. A
+  search costs about $0.01, and one answer can make at most 5.
 - **Saved prompts.** Type `/` at the start of the box. Some are built in, you can write
   your own, and every note in a folder you choose can be one. Blanks such as `{{today}}`
   and `{{note}}` are filled in, and Tab goes through the others.
@@ -44,6 +49,9 @@ indexed and searched inside your browser.
   five minutes. Under Settings, Advanced you can make that an hour, or switch it off.
   The line under an answer shows its cost and, with a paid
   model, how much was reused.
+- **A model that fails is asked again**, up to three times in all, before anything is shown.
+  If it still fails, you get a plain sentence instead of an error page. A model that writes
+  its searches as text instead of making them still gets them carried out.
 - **Models stay current.** The list comes live from OpenRouter. "Best free" follows
   the most used free model that is working, and tells you when it changes.
 - **A model per chat.** Settings, Models has the model for all chats. The switcher at the
@@ -64,6 +72,7 @@ indexed and searched inside your browser.
 | Every note you selected, in full | The chosen model, through OpenRouter | When you press Start reading in Thorough |
 | Every note once, then new and changed ones, and each search | The companies named on the consent screen, through OpenRouter | Only if you turn on search by meaning, for that vault |
 | Each search the assistant makes, and up to 40 short sections it found, with their names | The companies named on the consent screen, through OpenRouter | Only if you turn on "Put the best matches first", for that vault |
+| The words of each web search, which the assistant writes and which can come from your notes | A small model and [Exa](https://exa.ai), a search company, through OpenRouter | Only for questions you ask with Web turned on |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
 | Chats with the pictures in them, reports, your own prompts and assistant preferences, encrypted first | Your own Turso database | Only if you connect one |
 | Your OpenRouter key | OpenRouter | With each of the requests to it |
@@ -123,6 +132,8 @@ git ignores. They cost a little, and send only the made-up notes.
 | `lib/attach/` | What goes with a question: links, pictures, PDFs and other files |
 | `lib/prompts.ts` | Saved prompts and their blanks |
 | `lib/storage/` | Copies in a folder or database. The only code that writes files |
-| `lib/agent.ts` | What the model is told, and the five tools it can use |
+| `lib/agent.ts` | What the model is told, and the tools it can use |
+| `lib/web-search.ts` | Web search: what is sent for one, and what comes back |
+| `lib/steady.ts` | Asking a failed model again, and reading tool calls it wrote as text |
 | `lib/catalog.ts` | The live model list and the best free pick |
 | `docs/superpowers/` | The design and the build plan |

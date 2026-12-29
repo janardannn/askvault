@@ -25,6 +25,8 @@ import type { Engine, Filters } from "./engine/protocol";
 import { describeLimits, vaultTools } from "./engine/tools";
 import { withoutLeftOut } from "./history";
 import { DEFAULT_SETTINGS, type ChatOptions, type Reuse } from "./settings";
+import { steady, type Spent } from "./steady";
+import { WEB_OFF, WEB_ON, webTools } from "./web-search";
 
 const INSTRUCTIONS = `You are askvault, an assistant that answers questions from the user's own Obsidian vault.
 
@@ -64,6 +66,8 @@ export interface VaultAgentOptions {
    * The question says so itself: in the instructions it would change what every request starts with.
    */
   getOnly?: () => Filters | null;
+  /** Whether the assistant may search the web for this question. */
+  getWeb?: () => boolean;
   /** Folders whose notes must not be sent, not even from earlier in the chat. */
   getLeftOut: () => string[];
   /** The same for every vault, for what was linked from another one. */
@@ -78,6 +82,10 @@ export interface VaultAgentOptions {
   getOptions?: () => ChatOptions;
   /** How long the model should think. It gets the closest level it has, or nothing. */
   getEffort?: () => EffortChoice;
+  /** Which try is running after one that failed, from the second on. null once an answer comes in. */
+  onTry?: (number: number | null) => void;
+  /** What a try that came to nothing used and cost. */
+  onSpent?: (spent: Spent) => void;
   /** What the assistant can tell about the app and this chat, as it is now. */
   getAbout: () => Promise<AboutChat>;
 }
@@ -101,14 +109,17 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         ...(effort && { reasoning: { effort: effort as "high" } }),
         ...forChat(id, opts.chatId, reuse),
       }),
-      // done for every request, repeated ones too, since a folder can be left out in the middle of an answer
-      middleware: {
-        specificationVersion: "v3",
-        transformParams: async ({ params }) => ({
-          ...params,
-          prompt: hold(withProperInputs(withoutLeftOut(params.prompt, opts.getLeftOut(), opts.getLeftOutAnywhere?.()))),
-        }),
-      },
+      middleware: [
+        steady({ onTry: opts.onTry, onSpent: opts.onSpent }),
+        {
+          specificationVersion: "v3",
+          // after the one above, so done for every try, since a folder can be left out in the middle of an answer
+          transformParams: async ({ params }) => ({
+            ...params,
+            prompt: hold(withProperInputs(withoutLeftOut(params.prompt, opts.getLeftOut(), opts.getLeftOutAnywhere?.()))),
+          }),
+        },
+      ],
     });
   };
   const filters = () => opts.getFilters?.() ?? {};
@@ -128,10 +139,13 @@ export function createVaultAgent(opts: VaultAgentOptions) {
     inputSchema: z.object({}),
     execute: () => opts.getAbout(),
   });
+  /** New for every answer, since it counts its searches. */
+  const web = () => webTools(() => ({ apiKey: opts.apiKey, model: opts.getModel(), allowTraining: !!opts.allowTraining?.() }));
 
   return new ToolLoopAgent({
     model: model(opts.getModel(), options().reuse),
     instructions: INSTRUCTIONS,
+    maxRetries: 0, // lib/steady.ts does that
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prepareCall: async ({ options: _options, ...settings }: any) => {
       const today = new Date();
@@ -145,6 +159,8 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         parts.push(
           `The user limited this chat to notes ${limited}. The tools only return those. If that may be why something is missing, say so.`,
         );
+      const online = !!opts.getWeb?.();
+      parts.push(online ? WEB_ON : WEB_OFF);
       const extra = opts.getExtra?.().trim();
       if (extra) parts.push(extra);
       const instructions = parts.join("\n\n");
@@ -157,7 +173,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         model: model(id, reuse),
         maxOutputTokens: longestFor(id, length),
         instructions,
-        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault },
+        tools: { ...vaultTools(opts.engine, limits, matches, linked), about_askvault, ...(online && web()) },
         stopWhen: stepCountIs(steps),
         // tool results pile up inside one answer, so what fits is worked out before every step
         prepareStep: ({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) => {
@@ -189,6 +205,7 @@ export function createVaultAgent(opts: VaultAgentOptions) {
         return null;
       }
     },
-    tools: { ...vaultTools(opts.engine, limits), about_askvault },
+    // also what earlier answers in the chat may have used
+    tools: { ...vaultTools(opts.engine, limits), about_askvault, ...web() },
   });
 }

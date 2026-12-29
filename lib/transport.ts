@@ -1,7 +1,8 @@
 /** Connects useChat to the agent, and records what each answer used and cost. */
 
-import { DirectChatTransport, type ChatTransport, type UIMessage } from "ai";
+import { DirectChatTransport, type ChatTransport, type UIMessage, type UIMessageChunk } from "ai";
 import { createVaultAgent, longestFor, type VaultAgentOptions } from "./agent";
+import type { Spent } from "./steady";
 import type { Report } from "./analysis/types";
 import { forModel, roomFor } from "./attach/send";
 import { ensureCatalog, findModel } from "./catalog";
@@ -23,16 +24,18 @@ export interface VaultTransportOptions extends VaultAgentOptions {
 }
 
 export function createVaultTransport(opts: VaultTransportOptions): ChatTransport<UIMessage> {
-  const agent = createVaultAgent(opts);
+  let onSpent: ((spent: Spent) => void) | undefined; // of the answer that is being written
+  const agent = createVaultAgent({ ...opts, onSpent: (spent) => onSpent?.(spent) });
 
   return {
     async sendMessages({ messages, abortSignal, ...rest }) {
       await ensureCatalog(); // it says whether the model can look at pictures, and how long it can think
       const model = opts.getModel();
       const limited = longestFor(model, opts.getOptions?.().length ?? 0) !== undefined;
+      const { onPart, addSpent } = stamp({ model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined }, limited);
       const turn = new DirectChatTransport({
         agent,
-        messageMetadata: stamp({ model, vaultId: opts.vaultId, effort: effortFor(model, opts.getEffort?.() ?? "usual") ?? undefined }, limited),
+        messageMetadata: onPart,
         onError: opts.onError,
         // a tool that failed is for the model to deal with; the answer goes on
         redactToolErrors: false,
@@ -48,7 +51,18 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
         .map(withLastWords)
         .map((m) => forModel(m, { sees }))
         .map((m) => (isHere(m) ? withoutLeftOutElsewhere : messageWithoutLeftOut)(m, opts.getLeftOutAnywhere())) as never[];
-      return turn.sendMessages({ ...rest, messages: sendable, abortSignal });
+      // an answer that fails or is stopped ends without what it cost, so that goes along as soon as it is known
+      let chunks: TransformStreamDefaultController<UIMessageChunk> | null = null;
+      onSpent = (spent) => {
+        const messageMetadata = addSpent(spent);
+        try {
+          chunks?.enqueue({ type: "message-metadata", messageMetadata });
+        } catch {
+          /* it was stopped just now */
+        }
+      };
+      const stream = await turn.sendMessages({ ...rest, messages: sendable, abortSignal });
+      return stream.pipeThrough(new TransformStream<UIMessageChunk, UIMessageChunk>({ start: (controller) => void (chunks = controller) }));
     },
     reconnectToStream: async () => null, // there is no server to reconnect to
   };
@@ -57,26 +71,48 @@ export function createVaultTransport(opts: VaultTransportOptions): ChatTransport
 /** Metadata for one answer. A turn can take many calls, so usage is a running total. */
 function stamp(about: Pick<MessageMeta, "model" | "vaultId" | "effort">, limited: boolean) {
   const usage: NonNullable<MessageMeta["usage"]> = { input: 0, output: 0, cost: null };
-  return ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
-    if (part.type === "start") return { createdAt: new Date().toISOString(), ...about };
-    if (part.type !== "finish-step") return undefined;
-    usage.input += part.usage?.inputTokens ?? 0;
-    usage.output += part.usage?.outputTokens ?? 0;
-    const cost = part.providerMetadata?.openrouter?.usage?.cost;
-    if (typeof cost === "number") usage.cost = (usage.cost ?? 0) + cost;
+  const add = (step: { input?: number; output?: number; raw?: Raw; providerMetadata?: unknown }) => {
+    usage.input += step.input ?? 0;
+    usage.output += step.output ?? 0;
+    addCost((step.providerMetadata as { openrouter?: { usage?: { cost?: unknown } } } | undefined)?.openrouter?.usage?.cost);
     // the raw count, since the SDK's own says 0 when nothing was reported
-    const cached = part.usage?.raw?.prompt_tokens_details?.cached_tokens;
+    const cached = step.raw?.prompt_tokens_details?.cached_tokens;
     if (typeof cached === "number") usage.cached = (usage.cached ?? 0) + cached;
+  };
+  const addCost = (cost: unknown) => {
+    if (typeof cost === "number") usage.cost = (usage.cost ?? 0) + cost;
+  };
+
+  const onPart = ({ part }: { part: StreamPart }): MessageMeta | Partial<MessageMeta> | undefined => {
+    if (part.type === "start") return { createdAt: new Date().toISOString(), ...about };
+    // it is paid for apart from the model that asked for it
+    if (part.type === "tool-result" && part.toolName === "search_web") {
+      usage.web = (usage.web ?? 0) + 1;
+      addCost(Object(part.output).cost);
+      return { usage: { ...usage } };
+    }
+    if (part.type !== "finish-step") return undefined;
+    add({ input: part.usage?.inputTokens, output: part.usage?.outputTokens, raw: part.usage?.raw, providerMetadata: part.providerMetadata });
     // sent after every step, so an answer that is stopped still has its cost
     // no other step follows one that ran out of room
     const cut = limited ? ("limit" as const) : ("model" as const);
     return { usage: { ...usage }, ...(part.finishReason === "length" && { cut }) };
   };
+  /** For a try that came to nothing. */
+  const addSpent = ({ usage: used, providerMetadata }: Spent): Partial<MessageMeta> => {
+    add({ input: used.inputTokens.total, output: used.outputTokens.total, raw: used.raw as Raw, providerMetadata });
+    return { usage: { ...usage } };
+  };
+  return { onPart, addSpent };
 }
+
+type Raw = { prompt_tokens_details?: { cached_tokens?: unknown } } | undefined;
 
 interface StreamPart {
   type: string;
+  toolName?: string;
+  output?: unknown;
   finishReason?: string;
-  usage?: { inputTokens?: number; outputTokens?: number; raw?: { prompt_tokens_details?: { cached_tokens?: unknown } } };
-  providerMetadata?: { openrouter?: { usage?: { cost?: number } } };
+  usage?: { inputTokens?: number; outputTokens?: number; raw?: Raw };
+  providerMetadata?: unknown;
 }

@@ -68,6 +68,12 @@ export function AboutContent() {
             there get anything. None of it comes to me.
           </li>
           <li>
+            <strong>The web is off until you turn it on.</strong> With Web on, the
+            assistant can search for what isn&apos;t in your notes. The words of each
+            search can come from your notes, and go through OpenRouter to Exa, a search
+            company. You see every search in the chat, and the pages it found.
+          </li>
+          <li>
             <strong>Your chats are yours.</strong> Chats, reports and the prompts you
             write stay in this browser. If you want copies, save them to a folder of
             your own, or to your own database, where they are encrypted before they are
@@ -92,8 +98,9 @@ export function AboutContent() {
             them in from your computer.
           </li>
           <li>
-            <strong>See it before you send it.</strong> askvault shows every piece that
-            goes with a question, how large it is, and roughly what it costs.
+            <strong>See the cost before you send.</strong> As soon as you type, askvault
+            shows roughly what sending the question costs, with the chat so far and
+            everything you linked. Click it to see every piece.
           </li>
           <li>
             <strong>Keep the questions you ask often.</strong> Type <code>/</code> at the

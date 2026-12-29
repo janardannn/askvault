@@ -4,7 +4,7 @@ import { memo, useMemo } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { resolveNote, type NoteIndex } from "@/app/lib/note-index";
-import { rehypeNotes } from "./markdown-plugins";
+import { rehypeNotes, rehypeTags } from "./markdown-plugins";
 import { NoteLink, useNoteIndex } from "./NoteLinks";
 
 type MentionProps = { "data-path": string; "data-line"?: string | number; "data-heading"?: string; children?: React.ReactNode };
@@ -65,7 +65,8 @@ export const Markdown = memo(function Markdown({
 }) {
   const idx = useNoteIndex();
   const components = useMemo(() => componentsFor(idx), [idx]);
-  const rehype = useMemo(() => [...(plugins ?? []), () => rehypeNotes(idx)], [plugins, idx]);
+  // the reader of notes shows them as they are, since it knows the line of every word
+  const rehype = useMemo(() => [...(plugins ?? [() => rehypeTags()]), () => rehypeNotes(idx)], [plugins, idx]);
   return (
     <div className={`md ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={rehype} components={components}>

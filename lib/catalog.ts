@@ -45,6 +45,9 @@ export interface CatalogModel {
   efforts?: Effort[]; // how long it can be asked to think, from least to most
   usualEffort?: Effort; // when it isn't asked
   longest?: number; // the most tokens in one answer
+  long?: { above: number; inCost: number; outCost: number }[]; // what it costs when this many or more are sent at once, the shortest first
+  holding?: { short: number; long?: number }; // the price of sending text that is then held, where that costs extra
+  held?: number; // the price of text it still holds
 }
 
 export interface Uptime {
@@ -113,9 +116,31 @@ export function parseCatalog(raw: any[]): CatalogModel[] {
       sees: !!m.architecture?.input_modalities?.includes?.("image"),
       ...levelsIn(m.reasoning),
       ...(m.top_provider?.max_completion_tokens > 0 && { longest: Number(m.top_provider.max_completion_tokens) }),
+      ...longPrices(m.pricing?.overrides),
+      ...heldPrices(m.pricing),
     });
   }
   return out;
+}
+
+/** Some models charge more for every token once a request is long, in one step or in several. */
+function longPrices(overrides: unknown): Pick<CatalogModel, "long"> {
+  const long = (Array.isArray(overrides) ? overrides : []).flatMap((o) => {
+    const [above, inCost, outCost] = [Number(o?.min_prompt_tokens), perMillion(o?.prompt), perMillion(o?.completion)];
+    return above > 0 && inCost !== null && outCost !== null ? [{ above, inCost, outCost }] : [];
+  });
+  return long.length ? { long: long.sort((a, b) => a.above - b.above) } : {};
+}
+
+/** What holding text costs, and text that is still held. */
+function heldPrices(pricing: any): Pick<CatalogModel, "holding" | "held"> {
+  const [short, long, held] = [perMillion(pricing?.input_cache_write), perMillion(pricing?.input_cache_write_1h), perMillion(pricing?.input_cache_read)];
+  return { ...(short && { holding: { short, ...(long && { long }) } }), ...(held !== null && { held }) };
+}
+
+/** The prices per million tokens for a request of this length. `above` is set when it is so long that it costs more. */
+export function pricesFor({ inCost, outCost, long }: CatalogModel, tokens: number): { inCost: number; outCost: number; above: number | null } {
+  return long?.filter((l) => tokens >= l.above).at(-1) ?? { inCost, outCost, above: null };
 }
 
 function perMillion(price: unknown): number | null {

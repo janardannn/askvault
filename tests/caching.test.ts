@@ -228,7 +228,7 @@ test.each([
 
 test("the number of steps can be chosen, and the last one has to be an answer", async () => {
   for (const steps of [8, 32] as const) {
-    script(...Array.from({ length: 40 }, (): Step => ({ calls: [["list_notes", {}]] })));
+    script(...Array.from({ length: 40 }, (_, i): Step => (i === steps - 1 ? { text: "ok" } : { calls: [["list_notes", {}]] })));
     await ask([user("1", "q")], choose({ steps }));
     expect(sent).toHaveLength(steps);
     expect(sent.map((r) => r.tool_choice === "none").indexOf(true)).toBe(steps - 1);
