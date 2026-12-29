@@ -263,13 +263,15 @@ function Lock({ folder, copy, onCopy, onDone, onSkip }: { folder: ChosenFolder |
 
 /** Asked before a single note is read, so nothing private is read by accident. */
 function LeaveOut({ folder, onDone, onAgain }: { folder: ChosenFolder; onDone: (folders: string[]) => void; onAgain: (source: FolderSource) => Promise<void> }) {
-  const [picked, setPicked] = useState(folder.leftOut);
+  const [ticked, setPicked] = useState<string[] | null>(null); // null until something is changed in this folder
+  const picked = ticked ?? folder.leftOut;
   const [again, setAgain] = useState(false);
   if (again)
     return (
       <ChooseFolder
         onFolder={async (source) => {
           await onAgain(source);
+          setPicked(null);
           setAgain(false);
         }}
       >

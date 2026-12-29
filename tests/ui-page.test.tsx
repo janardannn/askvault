@@ -186,6 +186,29 @@ async function setUpWithFolder() {
   await press("Use all of it");
 }
 
+test("another folder in set-up starts with its own ticks, and keeping the first one keeps the ones made there", async () => {
+  serverInUse().put("setting", "settings", { ...DEFAULT_SETTINGS, excluded: { "another vault": ["Cooking"] } });
+  show();
+  await until(() => page().includes("Set up your askvault"));
+  await press(/^Choose (the|your|a) ?.*folder/);
+  const tick = (name: string) => $$("label").find((l) => l.textContent!.includes(name))?.querySelector("input");
+  (await until(() => tick("Health")))!.click();
+  await press("Another folder");
+  await press("Keep Fjord notes");
+  await until(() => control("Leave out 1 folder") && tick("Health")!.checked);
+
+  folder = new FakeFolder({ "Cooking/a.md": "x", "Travel/b.md": "x" }, "Fjord notes").handle; // it can have the same name
+  await press("Another folder");
+  await press(/^Choose (the|your|a) ?.*folder/);
+  await until(() => tick("Cooking"));
+  expect([tick("Cooking")!.checked, tick("Travel")!.checked]).toEqual([true, false]);
+  await press("Leave out 1 folder");
+  await press("Skip for now");
+  await press("Open askvault");
+  await until(() => calls().length === 1);
+  expect(calls()[0].leftOut).toEqual(["Cooking"]);
+});
+
 test("when askvault can't be opened after setting up, the reason is said right there and nothing has to be done again", async () => {
   vi.mocked(createWorkspace).mockRejectedValueOnce(new Error("The search engine stopped working."));
   await setUpWithFolder();
