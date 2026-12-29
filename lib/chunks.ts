@@ -4,7 +4,7 @@
  * One list says which note is in which pack. The database sees only how much there is.
  */
 
-import { seal, unseal } from "./lock";
+import { CantOpen, seal, unseal } from "./lock";
 
 export interface NoteState {
   path: string;
@@ -67,6 +67,12 @@ export interface Kept {
 const listId = (vaultId: string) => `${vaultId}.list`;
 const nameOf = (id: string) => `chunk/${id}`;
 
+/** What can't be opened is as good as gone. That there was no answer says nothing about it. */
+const ifDamaged = <T>(instead: T) => (err: unknown): T => {
+  if (err instanceof CantOpen) return instead;
+  throw err;
+};
+
 async function readList(store: ChunkStore, key: CryptoKey, vaultId: string): Promise<PackList | null> {
   const sealed = await store.get(listId(vaultId));
   return sealed === null ? null : unseal<PackList>(key, nameOf(listId(vaultId)), sealed);
@@ -92,7 +98,7 @@ export async function keepChunks(opts: {
   const { store, key, vaultId, label, read, onStep, signal, now = Date.now } = opts;
   const notes = new Map(opts.notes.map((n) => [n.path, n]));
   // a list that can't be opened belongs to a lock that is gone, and so do its packs
-  const list = (await readList(store, key, vaultId).catch(() => null)) ?? { v: 1 as const, at: 0, label, packs: [] };
+  const list = (await readList(store, key, vaultId).catch(ifDamaged(null))) ?? { v: 1 as const, at: 0, label, packs: [] };
 
   const same = ([path, modified, size]: PackList["packs"][0]["notes"][0]) => {
     const n = notes.get(path);
@@ -103,9 +109,14 @@ export async function keepChunks(opts: {
   const stale = list.packs.filter((p) => !kept.includes(p));
   const saved = new Set(kept.flatMap((p) => p.notes.map(([path]) => path)));
   const todo = opts.notes.filter((n) => !saved.has(n.path));
+  /** The old packs, and what an earlier try that stopped halfway left over. Only once the list is saved without them. */
+  const clear = async () => {
+    for (const id of there) if (id !== listId(vaultId) && !kept.some((p) => p.id === id)) await store.remove(id);
+  };
   if (!todo.length && !stale.length) {
     const at = now();
     await store.save(listId(vaultId), await seal(key, nameOf(listId(vaultId)), { ...list, label, at } satisfies PackList));
+    await clear();
     return { written: 0, notes: saved.size, at };
   }
 
@@ -115,7 +126,7 @@ export async function keepChunks(opts: {
   const before = async (path: string): Promise<PackedNote | undefined> => {
     if (!oldIsRead) {
       oldIsRead = true;
-      for (const pack of stale) for (const n of await openPack(store, key, pack.id).catch(() => [])) old.set(n.path, n);
+      for (const pack of stale) for (const n of await openPack(store, key, pack.id).catch(ifDamaged([]))) old.set(n.path, n);
     }
     return old.get(path);
   };
@@ -151,9 +162,17 @@ export async function keepChunks(opts: {
   const at = now();
   // the list first: if this stops halfway, old packs are only left over, and nothing is missing
   await store.save(listId(vaultId), await seal(key, nameOf(listId(vaultId)), { v: 1, at, label, packs } satisfies PackList));
-  // also what an earlier try that stopped halfway left over
-  for (const id of there) if (id !== listId(vaultId) && !kept.some((p) => p.id === id)) await store.remove(id);
+  await clear();
   return { written, notes: packs.reduce((sum, p) => sum + p.notes.length, 0), at };
+}
+
+/** Takes notes out of what is saved, and leaves everything else as it was. For when there is no folder to compare it with. */
+export async function takeOut({ store, key, vaultId, gone, signal }: { store: ChunkStore; key: CryptoKey; vaultId: string; gone: (path: string) => boolean; signal?: AbortSignal }): Promise<void> {
+  const list = await readList(store, key, vaultId);
+  const notes = list?.packs.flatMap((p) => p.notes) ?? [];
+  if (!list || !notes.some(([path]) => gone(path))) return;
+  const stay = notes.filter(([path]) => !gone(path)).map(([path, modified, size]) => ({ path, modified, size }));
+  await keepChunks({ store, key, vaultId, label: list.label, notes: stay, read: async () => null, now: () => list.at, signal });
 }
 
 const openPack = async (store: ChunkStore, key: CryptoKey, id: string): Promise<PackedNote[]> => {

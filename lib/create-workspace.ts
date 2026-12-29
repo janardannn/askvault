@@ -74,6 +74,9 @@ export async function createWorkspace(opts: WorkspaceOptions): Promise<Workspace
 /** The vault is known, and nothing about it is saved, since this isn't its folder. */
 async function openedCopy({ vaultId, source, at, missing }: SavedCopy, opts: WorkspaceOptions): Promise<Workspace> {
   const root = asHandle(source);
+  // the same rule as for a folder: what was left out of these notes elsewhere since the last time stays out here
+  const here = { id: vaultId, name: source.name, paths: source.files.map((f) => f.path), isCertain: true, has: (f: string) => mayHaveFolder(root, f) };
+  followOthers(vaultId, await leftOutElsewhere(here, opts.known, getSettings()));
   const engine = await createEngine(source, vaultId);
   const files = createVaultFiles(() => root, () => excludedIn(getSettings(), vaultId));
   return { vaultId, engine, files, folder: source, copy: { at, missing }, analysis: analysisFor(engine, vaultId, source.name, opts) };

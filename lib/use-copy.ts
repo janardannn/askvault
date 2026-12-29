@@ -23,7 +23,10 @@ export const useCopyState = () => useContext(CopyContext);
 const QUIET = 4_000;
 const AGAIN = 5 * 60_000;
 
-/** Keeps the locked copy like the folder, for as long as both the folder and the passphrase are open. */
+/**
+ * Keeps the locked copy like the folder, for as long as both the folder and the passphrase are open.
+ * When it is the copy that is open, it only loses what is left out.
+ */
 export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet = QUIET): CopyState {
   const { vaultId, engine, folder, copy } = workspace;
   const settings = useSettings();
@@ -32,7 +35,8 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
   const key = safe.is === "open" ? safe.key : null;
   const [state, setState] = useState<CopyState>({ is: "off" });
   const [tries, setTries] = useState(0);
-  const wanted = settings.copies.includes(vaultId) && !!folder && !copy;
+  const wanted = !!copy || (settings.copies.includes(vaultId) && !!folder);
+  const isRead = !!notes;
   const leftOut = excludedIn(settings, vaultId).join("\n");
   // the list is made anew every time the folder is checked, and a save that is going on mustn't start over for that
   const print = useMemo(() => (notes ?? []).map((n) => `${n.path}|${n.modifiedAt}|${n.sizeKB}`).join("\n"), [notes]);
@@ -41,17 +45,15 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
 
   useEffect(() => {
     if (!wanted || !remote) return setState({ is: "off" });
-    // an empty list can also be a disk that isn't there. It never replaces what was saved
-    if (!key || !print) return setState({ is: "waiting" });
+    if (!key || !isRead) return setState({ is: "waiting" });
     const control = new AbortController();
     const { signal } = control;
     const onStep = (done: number, total: number) => signal.aborted || (done % 20 && done !== total) || setState({ is: "saving", done, total });
-    const work = () => keepCopy({ remote, key, vaultId, label, notes: listed.current ?? [], engine, signal, onStep: (d, t) => void onStep(d, t) });
+    const listing = () => (copy ? [] : (listed.current ?? []));
     let again: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
-      // one tab at a time, since each would write packs of its own
-      (async () => (navigator.locks ? await navigator.locks.request(`askvault.copy.${vaultId}`, { signal }, work) : await work()))().then(
-        (kept) => signal.aborted || setState({ is: "saved", at: kept.at, notes: kept.notes }),
+      keepCopy({ remote, key, vaultId, label, notes: listing(), engine, signal, onStep: (d, t) => void onStep(d, t) }).then(
+        (kept) => signal.aborted || setState(kept ? { is: "saved", at: kept.at, notes: kept.notes } : { is: "waiting" }),
         (err) => {
           if (signal.aborted) return;
           setState({ is: "failed", why: (err as Error)?.message || "It couldn’t be saved." });
@@ -64,7 +66,7 @@ export function useCopy(workspace: Workspace, { notes, label }: VaultView, quiet
       clearTimeout(again);
       control.abort();
     };
-  }, [wanted, remote, key, print, leftOut, label, vaultId, engine, tries, quiet]);
+  }, [wanted, remote, key, isRead, print, leftOut, label, vaultId, engine, copy, tries, quiet]);
 
   return state;
 }

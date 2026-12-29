@@ -4,7 +4,7 @@
  * for the folder in browsers that can't read it.
  */
 
-import { dropChunks, keepChunks, openChunks, type Kept } from "./chunks";
+import { dropChunks, keepChunks, openChunks, takeOut, type Kept } from "./chunks";
 import { readWhole } from "./analysis/read";
 import type { Engine, NoteMeta } from "./engine/protocol";
 import type { FolderSource } from "./folder";
@@ -41,12 +41,27 @@ export async function openCopy(remote: Remote, key: CryptoKey, vaultId: string, 
   return { vaultId, at: saved.at, missing: saved.missing, source: { kind: "files", name: saved.label, files: saved.files } };
 }
 
-/** Makes the copy the same as the folder. Never holds anything from a folder that is left out, whatever `notes` says. */
-export async function keepCopy(opts: { remote: Remote; key: CryptoKey; vaultId: string; label: string; notes: NoteMeta[]; engine: Engine; signal: AbortSignal; onStep?: (done: number, total: number) => void }): Promise<Kept> {
-  const { remote, key, vaultId, label, notes, engine, signal, onStep } = opts;
+/** One at a time in this browser: each save writes packs of its own, and what is being deleted mustn't be written meanwhile. */
+const inTurn = async <T>(vaultId: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  navigator.locks ? await navigator.locks.request(`askvault.copy.${vaultId}`, { signal }, work) : await work();
+
+type Keeping = { remote: Remote; key: CryptoKey; vaultId: string; label: string; notes: NoteMeta[]; engine: Engine; signal: AbortSignal; onStep?: (done: number, total: number) => void };
+
+/**
+ * Makes the copy the same as the folder. Never holds anything from a folder that is left out, whatever `notes` says.
+ * An empty list can also be a disk that isn't there. Then only what is left out goes, and it resolves with null.
+ */
+export const keepCopy = (opts: Keeping): Promise<Kept | null> => inTurn(opts.vaultId, () => keep(opts), opts.signal);
+
+async function keep({ remote, key, vaultId, label, notes, engine, signal, onStep }: Keeping): Promise<Kept | null> {
+  const store = new LockedItems(remote, "chunk");
   const mayUse = (path: string) => !isLeftOut(path, excludedIn(getSettings(), vaultId));
+  if (!notes.length) {
+    await takeOut({ store, key, vaultId, gone: (path) => !mayUse(path), signal });
+    return null;
+  }
   return keepChunks({
-    store: new LockedItems(remote, "chunk"),
+    store,
     key,
     vaultId,
     label,
@@ -66,5 +81,5 @@ export const startCopy = (vaultId: string) => saveSettings((now) => ({ copies: [
 /** Stops keeping one, and deletes what is there. */
 export async function stopCopy(remote: Remote, vaultId: string): Promise<void> {
   saveSettings((now) => ({ copies: now.copies.filter((id) => id !== vaultId) }));
-  await dropChunks(new LockedItems(remote, "chunk"), vaultId);
+  await inTurn(vaultId, () => dropChunks(new LockedItems(remote, "chunk"), vaultId));
 }
