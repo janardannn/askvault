@@ -4,6 +4,7 @@ import { dropChunks } from "./chunks";
 import { CantOpen, changePassphrase, forPasskey, isLockedKey, makeLock, openLock, openWithSecret, passkeysIn, tooWeak, type LockedKey, type PasskeyLock } from "./lock";
 import { dropKept, keepChoice, keepOpen, keepPasskeyHere, keptKey, passkeyHere } from "./lock-store";
 import { ChangedElsewhere, LockedItems } from "./locked-items";
+import { dropChats, forgetLocked } from "./locked-remote";
 import { Memory } from "./memory/memory";
 import { AlreadyHere, askPasskey, deviceHere, forgetPasskey, makePasskey } from "./passkey";
 import type { Remote } from "./remote";
@@ -19,7 +20,8 @@ export type SafeState =
   /** No passphrase was ever set. */
   | { is: "none" }
   | { is: "closed" }
-  | { is: "open"; key: CryptoKey };
+  /** `lock` says which one it is, see LockedKey. */
+  | { is: "open"; key: CryptoKey; lock: string };
 
 /** Undefined when it is damaged. */
 function lockIn(text: string | null): LockedKey | null | undefined {
@@ -86,7 +88,7 @@ export class Safe {
   async look(): Promise<SafeState> {
     await this.read();
     const key = this.saved && (await keptKey(this.person, this.saved.salt));
-    this.set(key ? { is: "open", key } : { is: this.saved ? "closed" : "none" });
+    this.set(key ? { is: "open", key, lock: this.saved!.id } : { is: this.saved ? "closed" : "none" });
     return this.state;
   }
 
@@ -95,7 +97,7 @@ export class Safe {
    * again, so nothing may be saved with it any more, and the new passphrase is asked for.
    */
   async isCurrent(): Promise<boolean> {
-    const opened = this.saved?.id;
+    const opened = this.state.is === "open" ? this.state.lock : this.saved?.id;
     await this.read();
     if (this.saved?.id === opened) return true;
     await this.look();
@@ -116,7 +118,7 @@ export class Safe {
     }
     this.saved = saved;
     await this.keep(key, saved.salt, minutes);
-    this.set({ is: "open", key });
+    this.set({ is: "open", key, lock: saved.id });
   }
 
   private async keep(key: CryptoKey, salt: string, minutes: number) {
@@ -131,7 +133,12 @@ export class Safe {
     if (!this.saved) return this.set({ is: "none" });
     const key = await openLock(passphrase, this.saved);
     await this.keep(key, this.saved.salt, minutes);
-    this.set({ is: "open", key });
+    this.set({ is: "open", key, lock: this.saved.id });
+  }
+
+  /** Leaves an open lock as it is, unless there is another one by now. */
+  private reopen(key: CryptoKey, lock: string) {
+    if (this.state.is !== "open" || this.state.lock !== lock) this.set({ is: "open", key, lock });
   }
 
   /** Makes sure that it is the person who is there, also while it is open. Rejects with WrongPassphrase. */
@@ -139,19 +146,18 @@ export class Safe {
     await this.read();
     if (!this.saved) return this.set({ is: "none" });
     const key = await openLock(passphrase, this.saved);
-    if (this.state.is !== "open") this.set({ is: "open", key });
+    this.reopen(key, this.saved.id);
   }
 
   // ---- passkeys ----------------------------------------------------------------
 
   /** Has the browser ask for the fingerprint. Before anything else, since browsers only allow that right after a click. */
-  private async keyFromPasskey(): Promise<{ key: CryptoKey; salt: string }> {
+  private async askHere() {
     const { saved, passkeys } = this;
     if (!saved || !passkeys.length) throw new CantOpen();
     const { id, secret } = await askPasskey(passkeys, saved.id);
     const chosen = passkeys.find((p) => p.id === id);
     if (!chosen) throw new CantOpen();
-    const key = await openWithSecret(secret, chosen);
     await this.read();
     if (this.saved?.id !== saved.id || !this.passkeys.some((p) => p.id === id)) {
       await dropKept();
@@ -160,17 +166,19 @@ export class Safe {
     }
     this.here = id;
     await keepPasskeyHere(id);
-    return { key, salt: this.saved.salt };
+    return { secret, saved: chosen };
   }
   /** Rejects with NotDone when the person closed it. */
   async openWithPasskey(minutes: number): Promise<void> {
-    const { key, salt } = await this.keyFromPasskey();
-    await this.keep(key, salt, minutes);
-    this.set({ is: "open", key });
+    const { secret, saved } = await this.askHere();
+    const key = await openWithSecret(secret, saved);
+    await this.keep(key, this.saved!.salt, minutes);
+    this.set({ is: "open", key, lock: saved.lock });
   }
   async proveWithPasskey(): Promise<void> {
-    const { key } = await this.keyFromPasskey();
-    if (this.state.is !== "open") this.set({ is: "open", key });
+    const { secret, saved } = await this.askHere();
+    const key = await openWithSecret(secret, saved);
+    this.reopen(key, saved.lock);
   }
 
   /** Needs the passphrase, since an open key can't be read. Rejects with WrongPassphrase, and with NotDone when the person closed it. */
@@ -210,12 +218,14 @@ export class Safe {
     }
   }
 
-  async change(now: string, next: string): Promise<void> {
+  /** Without `now` a passkey says who it is, so that one that was forgotten can be changed. Rejects with WrongPassphrase or NotDone. */
+  async change(now: string | null, next: string): Promise<void> {
     const why = tooWeak(next);
     if (why) throw new Error(why);
-    await this.read();
+    const passkey = now === null ? await this.askHere() : null;
+    if (!passkey) await this.read();
     if (!this.saved) return this.set({ is: "none" });
-    const saved = await changePassphrase(now, next, this.saved, this.rounds);
+    const saved = await changePassphrase(passkey ?? now!, next, this.saved, this.rounds);
     await this.items.save(ID, JSON.stringify(saved));
     this.saved = saved;
     await dropKept(); // it belongs to the one before
@@ -227,15 +237,18 @@ export class Safe {
     if (this.state.is === "open") this.set({ is: "closed" });
   }
 
-  /** For a passphrase that was forgotten. Deletes the chunks and the memory with it, for good. */
+  /** For a passphrase that was forgotten. Deletes everything that is locked with it, for good. */
   async startOver(): Promise<void> {
     await dropKept();
     // the lock last: if this stops halfway, it can be done again
+    await dropChats(this.remote);
+    await forgetLocked(this.remote);
     await dropChunks(new LockedItems(this.remote, "chunk"));
     await Memory.remove(this.remote);
     await Promise.all([this.items.get(PASSKEYS), this.items.get(ID)]);
     await this.items.remove(PASSKEYS);
     await this.items.remove(ID);
+    await dropChats(this.remote).catch(() => {}); // another tab may have saved some until now, which nobody could open
     for (const { id } of this.passkeys) forgetPasskey(id);
     await keepPasskeyHere(null);
     this.saved = null;

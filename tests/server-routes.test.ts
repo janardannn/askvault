@@ -12,7 +12,7 @@ import * as me from "@/app/api/me/route";
 import * as sessions from "@/app/api/me/sessions/route";
 import * as usage from "@/app/api/usage/route";
 import * as vectors from "@/app/api/vectors/route";
-import { LARGEST_BODY, PACKED, type Item, type ItemList, type ItemSave, type Me } from "@/lib/api";
+import { LARGEST_BODY, PACKED, PAGE, type Item, type ItemList, type ItemSave, type Me } from "@/lib/api";
 import { dayOf } from "@/lib/server/accounts";
 import { DatabaseTrouble } from "@/lib/server/database-trouble";
 import { setServer } from "@/lib/server/request";
@@ -306,6 +306,37 @@ describe("items", () => {
     const request = new Request("https://askvault.example.com/api/items", { method: "PUT", body: endless, duplex: "half", headers: { cookie: "who=a", origin: "https://askvault.example.com", "sec-fetch-site": "same-origin" } } as RequestInit);
     expect(await problem(await items.PUT(request))).toEqual({ status: 413, code: "too-large" });
     expect(sent).toBeLessThan(LARGEST_BODY + 1_000_000);
+  });
+
+  test("what was locked with a lock that is gone isn't saved, and nothing is asked of what isn't locked", async () => {
+    await connect("a");
+    const lock = (id: string, base: number) => save("a", { kind: "lock", id: "key", base, token: `lock-${id}`, data: JSON.stringify({ v: 1, id }) });
+    expect(await problem(await save("a", { data: "locked", lock: "first" }))).toEqual({ status: 403, code: "other-lock" }); // there is none at all
+    await lock("first", 0);
+    expect((await save("a", { data: "locked", lock: "first" })).status).toBe(200);
+    await lock("second", 1);
+    expect(await problem(await save("a", { base: 1, token: "t2", data: "locked again", lock: "first" }))).toEqual({ status: 403, code: "other-lock" });
+    expect((await linesOf(await items.GET(ask("a", "GET", "/api/items?kinds=chat"))))[1]).toMatchObject({ version: 1, data: "locked" });
+    expect((await save("a", { base: 1, token: "t3", data: null })).status).toBe(200);
+  });
+
+  test("a page from before chats were locked gets none of them, is told why, and can still save what clashes with nothing", async () => {
+    await connect("a");
+    await save("a", { data: "locked" });
+    await save("a", { kind: "setting", id: "all", token: "t2", data: { ready: true } });
+    const old = { headers: { [PAGE]: "" } };
+    for (const kind of ["chat", "report", "progress", "picture"]) {
+      const answers = [await items.GET(ask("a", "GET", `/api/items?kinds=${kind}`, old)), await read.POST(ask("a", "POST", "/api/items/read", { ...old, json: { items: [{ kind, id: "one" }] } }))];
+      for (const answer of answers) {
+        expect(answer.status).toBe(400);
+        expect((await answer.json()).message).toContain("load the page again");
+      }
+    }
+    const clash = await save("a", { token: "t3" }, old.headers);
+    expect(await problem(clash)).toEqual({ status: 400, code: "refused" });
+    expect((await save("a", { id: "two", token: "t4" }, old.headers)).status).toBe(200);
+    expect(await linesOf(await items.GET(ask("a", "GET", "/api/items?kinds=setting,vault", old)))).toHaveLength(2);
+    expect((await items.GET(ask("a", "GET", "/api/items?kinds=chat&only=versions", old))).status).toBe(200);
   });
 
   test("odd ids, kinds, versions and tokens are refused, and a save without data deletes nothing", async () => {

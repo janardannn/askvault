@@ -7,7 +7,7 @@ import { ErrorText, GateBrand, messageOf } from "./GateFrame";
 
 const PROMISES: { icon: IconName; tone: string; title: string; text: string }[] = [
   { icon: "note", tone: "note", title: "Your notes stay with you", text: "askvault reads them in this browser. No note file is ever uploaded." },
-  { icon: "database", tone: "chat", title: "Your chats, in your own database", text: "Encrypted before they are saved, in a database that belongs to you." },
+  { icon: "database", tone: "chat", title: "Your chats, in your own database", text: "Locked with your passphrase before they leave this browser, and saved in a database that belongs to you." },
   { icon: "globe", tone: "web", title: "Only what an answer needs", text: "Those parts go through the askvault server and OpenRouter to the model you choose." },
 ];
 

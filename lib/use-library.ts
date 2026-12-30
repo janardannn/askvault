@@ -32,6 +32,7 @@ export function useLibrary(ws: Workspace, onChanged: (chat: StoredChat, said: bo
   changedRef.current = onChanged;
 
   const refresh = useCallback(async () => {
+    if (looks.current.taken === Infinity) return []; // an answer that ends after the window has closed is saved, but nobody looks at the list
     const look = ++looks.current.begun;
     const [c, r] = await Promise.all([listChats(), analysis.list()]);
     if (look < looks.current.taken) return []; // a later look was faster, or the window has closed

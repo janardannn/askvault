@@ -26,6 +26,8 @@ export interface MemoryContextValue {
   along?: Along | null;
   /** Finds entries by meaning. Null outside the workspace. */
   meaning: Meaning | null;
+  /** Some chats from before couldn't be locked with the passphrase yet. */
+  chatsLeft?: boolean;
   /** Set where a problem can be tried away. */
   tryAgain?: () => void;
 }

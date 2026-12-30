@@ -1,5 +1,5 @@
 /**
- * Chats that are kept out of sight. They are saved like all the others, and
+ * Chats that are kept out of sight. They are saved and locked like all the others, and
  * only show while their folder is open, which takes the passphrase or a
  * fingerprint each time. Every list, search and menu has to leave them out.
  */

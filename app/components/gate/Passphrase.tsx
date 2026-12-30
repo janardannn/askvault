@@ -5,7 +5,7 @@ import { SHORTEST_PASSPHRASE, WrongPassphrase } from "@/lib/lock";
 import { keepChoice, lastChoice } from "@/lib/lock-store";
 import { CantHoldKey, NotDone, wayHere } from "@/lib/passkey";
 import type { Safe } from "@/lib/safe";
-import { useCanUsePasskeys } from "@/lib/use-memory";
+import { useCanUsePasskeys, usePasskeys } from "@/lib/use-memory";
 import { Icon, IconButton } from "../ui/Icon";
 import { ErrorText, messageOf } from "./GateFrame";
 
@@ -92,12 +92,17 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
   const [minutes, setMinutes] = useKeep();
-  const isOffered = useCanUsePasskeys() && mode === "open" && !safe.here;
+  const can = useCanUsePasskeys();
+  const isOffered = can && mode === "open" && !safe.here;
+  /** Whoever forgot the passphrase can still change it, as long as a fingerprint opens the lock. */
+  const canForget = usePasskeys(safe).length > 0 && can && mode === "change";
+  const [forgot, setForgot] = useState(false);
+  const byPasskey = canForget && forgot;
   const [withPasskey, setWithPasskey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isNew = mode === "create" || mode === "change";
-  const enough = (mode === "create" || now) && (!isNew || (next.length >= SHORTEST_PASSPHRASE && again));
+  const enough = (mode === "create" || byPasskey || now) && (!isNew || (next.length >= SHORTEST_PASSPHRASE && again));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -109,7 +114,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
     try {
       if (mode === "create") await safe.create(next, minutes);
       else if (mode === "prove") await safe.prove(now);
-      else if (mode === "change") await safe.change(now, next);
+      else if (mode === "change") await safe.change(byPasskey ? null : now, next);
       else {
         if (withPasskey) await safe.addPasskey(now); // first, since this form is gone once it is open
         await safe.open(now, minutes);
@@ -117,6 +122,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
       setNow("");
       setNext("");
       setAgain("");
+      setForgot(false);
       onDone?.();
     } catch (err) {
       const isWithout = withPasskey && (err instanceof NotDone || err instanceof CantHoldKey);
@@ -130,13 +136,18 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
 
   return (
     <form className="form" onSubmit={submit}>
-      {mode !== "create" && <SecretField label={mode === "change" ? "Passphrase now" : "Your passphrase"} value={now} onChange={setNow} focus />}
+      {mode !== "create" && !byPasskey && <SecretField label={mode === "change" ? "Passphrase now" : "Your passphrase"} value={now} onChange={setNow} focus />}
+      {canForget && (
+        <button type="button" className="text-btn" aria-pressed={forgot} onClick={() => setForgot(!forgot)}>
+          {forgot ? "Type the current passphrase instead" : `Forgot it? Show with ${wayHere()} that it’s you`}
+        </button>
+      )}
       {isNew && (
         <>
           <SecretField label={mode === "create" ? "Passphrase" : "New passphrase"} value={next} onChange={setNext} hint={`At least ${SHORTEST_PASSPHRASE} characters. Four or five words in a row are strong, and easy to remember.`} />
           <SecretField label="Once more" value={again} onChange={setAgain} />
           <p className="set-warning">
-            <strong>Nobody can recover it.</strong> askvault never gets to see it. If you forget it, the memory and the saved copy of your notes are lost. Your chats, reports and the notes themselves aren’t. Write it down, or put it in a password manager.
+            <strong>Nobody can recover it.</strong> askvault never gets to see it. If you forget it, all your chats and reports are lost, and so are the memory and the saved copy of your notes. The notes themselves aren’t. Write it down, or put it in a password manager.
           </p>
         </>
       )}
@@ -154,7 +165,7 @@ export function PassphraseForm({ safe, mode, onDone, children }: { safe: Safe; m
         {children}
         <button type="submit" className="primary" disabled={!enough || busy}>
           <Icon name="lock" size={17} />
-          {busy ? "One moment" : BUTTONS[mode]}
+          {busy ? (byPasskey ? `Waiting for ${wayHere()}` : "One moment") : BUTTONS[mode]}
         </button>
       </div>
       <ErrorText text={error} />

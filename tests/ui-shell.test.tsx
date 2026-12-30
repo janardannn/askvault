@@ -105,6 +105,18 @@ test("chats are grouped, found by name, and deleted only after a second press", 
   expect(bodies).toHaveLength(0); // and sends nothing
 });
 
+test("the row of a chat names another vault, and says nothing about one that was asked without notes", async () => {
+  await putChat({ ...chat, id: "here", title: "Here", updatedAt: Date.now() });
+  await putChat({ ...chat, id: "there", title: "There", updatedAt: Date.now(), vaultLabel: "Work notes" });
+  await putChat({ ...chat, id: "without", title: "Without", updatedAt: Date.now(), vaultLabel: "" });
+  await openApp();
+  await until(() => $$(".sidebar .lib-row").length === 3);
+  const said = (title: string) => $$(".sidebar .lib-row").find((r) => r.textContent!.startsWith(title))!.textContent!;
+  expect(said("Here")).toMatch(/just now$/);
+  expect(said("There")).toMatch(/just now, Work notes$/);
+  expect(said("Without")).toMatch(/just now$/);
+});
+
 test("a chat from another browser appears by itself", async () => {
   await openApp();
   await comesFromElsewhere("chat", "far", { ...chat, id: "far", title: "From the laptop", updatedAt: Date.now() });

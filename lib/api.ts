@@ -34,8 +34,8 @@ export interface Usage {
 
 /** Every answer that isn't 2xx, apart from those passed on from OpenRouter. */
 export interface Problem {
-  /** For code. "signed-out", "no-database" and "no-key" send the person to that step. "someone-else": see PERSON. */
-  code: "signed-out" | "someone-else" | "no-database" | "no-key" | "database" | "refused" | "too-large" | "too-often" | "not-set-up" | "failed";
+  /** For code. "signed-out", "no-database" and "no-key" send the person to that step. "someone-else": see PERSON. "other-lock": see ItemSave. */
+  code: "signed-out" | "someone-else" | "other-lock" | "no-database" | "no-key" | "database" | "refused" | "too-large" | "too-often" | "not-set-up" | "failed";
   /** A sentence for the person. Never holds an address, a key or a database's own words. */
   message: string;
 }
@@ -78,9 +78,16 @@ export interface KeyCheck {
 
 // ---- items --------------------------------------------------------------------
 
-/** What is in "lock", "chunk" and "memory" was locked in the browser before, so the server can't read it either. */
+/** The server can read "setting" and "vault". Everything else was locked in the browser before. */
 export const ITEM_KINDS = ["setting", "vault", "chat", "report", "progress", "picture", "lock", "chunk", "memory"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
+
+/**
+ * What belongs to chats. Locked, it is one text. Those from before chats were locked
+ * are objects, until a browser with the passphrase comes by them. See lib/locked-remote.ts.
+ */
+export const CHAT_KINDS = ["chat", "report", "progress", "picture"] as const satisfies ItemKind[];
+export const isChatKind = (kind: ItemKind): boolean => (CHAT_KINDS as readonly ItemKind[]).includes(kind);
 
 export const SAFE_ID = /^[A-Za-z0-9_.-]{1,80}$/;
 
@@ -119,6 +126,8 @@ export interface ItemSave {
   data: unknown;
   /** Random. The same save sent twice, because its answer was lost, counts once. */
   token: string;
+  /** Which lock `data` was locked with, see LockedKey. When the person has started over with another one since, the server says "other-lock": nobody could ever open it. */
+  lock?: string;
 }
 export interface ItemClash {
   /** What is there now. Null when there is nothing. */
@@ -158,3 +167,10 @@ export const OPENROUTER = "/api/openrouter";
 export const PASSED_ON = ["chat/completions", "responses", "embeddings", "rerank"] as const;
 /** GET /api/models is OpenRouter's list, and GET /api/models/<id> what it says about who runs one. Both as OpenRouter gives them. */
 export const MODELS = "/api/models";
+
+/**
+ * How new the page is that asks. A tab stays open while askvault is updated, and one from before chats were
+ * locked can't make sense of a locked one. It is told to load the page again.
+ */
+export const PAGE = "x-askvault-page";
+export const PAGE_NOW = 2;

@@ -22,6 +22,8 @@ export interface Account {
   signOut: (first?: () => Promise<unknown>) => Promise<boolean>;
   /** The account was deleted, so there is nothing left to save. */
   onDeleted: () => void;
+  /** Everything that a forgotten passphrase had locked was deleted. Loads everything anew, since it is still on the screen. */
+  onStartedOver: () => void;
 }
 
 export const AccountContext = createContext<Account | null>(null);

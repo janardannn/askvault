@@ -94,6 +94,8 @@ export interface Settings {
   copies: string[];
   /** The page for setting up was finished, so it doesn't come again. */
   ready: boolean;
+  /** Chats from before were locked with the passphrase, and the person hasn't read about it yet. */
+  lockedNews: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -112,6 +114,7 @@ export const DEFAULT_SETTINGS: Settings = {
   memory: { use: true, learn: true, since: 0 },
   copies: [],
   ready: false,
+  lockedNews: false,
 };
 
 /** Holds the one list that all vaults used to share. It counts for each vault until that one has its own. */
@@ -133,7 +136,7 @@ const chatOptions = (saved: Partial<Record<string, unknown>> | null | undefined)
   ) as ChatOptions;
 
 function parse(saved: unknown): Settings {
-  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, starts, prices, helps, memory, copies, ready } = (saved ?? {}) as Partial<Settings>;
+  const { allowTraining, excluded, carriedOver, followed, promptFolder, meaning, rerank, chat, effort, starts, prices, helps, memory, copies, ready, lockedNews } = (saved ?? {}) as Partial<Settings>;
   return {
     allowTraining: allowTraining === true,
     excluded: textsById(Array.isArray(excluded) ? { [EVERY_VAULT]: excluded } : excluded),
@@ -150,6 +153,7 @@ function parse(saved: unknown): Settings {
     memory: { use: memory?.use !== false, learn: memory?.learn !== false, since: typeof memory?.since === "number" ? memory.since : 0, ...(typeof memory?.model === "string" && memory.model && { model: memory.model }), ...(memory?.notes === false && { notes: false }) },
     copies: texts(copies),
     ready: ready === true,
+    lockedNews: lockedNews === true,
   };
 }
 

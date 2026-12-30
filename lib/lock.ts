@@ -1,5 +1,5 @@
 /**
- * The passphrase lock around chunks and memory. A random key does the locking,
+ * The passphrase lock around chats, chunks and memory. A random key does the locking,
  * and the passphrase only locks that key, so a new passphrase changes one item.
  * Neither the passphrase nor the open key ever leaves the browser. A passkey
  * can lock that same key once more, with a secret that only the device can tell.
@@ -84,8 +84,9 @@ export async function makeLock(passphrase: string, rounds = ROUNDS): Promise<{ s
 }
 export const openLock = async (passphrase: string, saved: LockedKey): Promise<CryptoKey> => usable(await rawKey(passphrase, saved));
 
-/** The same key behind a new passphrase, so nothing else has to be locked again. */
-export const changePassphrase = async (now: string, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> => lockKey(saved.id, await rawKey(now, saved), next, rounds);
+/** The same key behind a new passphrase, so nothing else has to be locked again. `now` can be the passkey in place of the passphrase. */
+export const changePassphrase = async (now: string | { secret: Uint8Array<ArrayBuffer>; saved: PasskeyLock }, next: string, saved: LockedKey, rounds = ROUNDS): Promise<LockedKey> =>
+  lockKey(saved.id, await (typeof now === "string" ? rawKey(now, saved) : rawFromSecret(now.secret, now.saved)), next, rounds);
 
 // ---- passkeys -----------------------------------------------------------------
 
@@ -118,13 +119,14 @@ export async function forPasskey(passphrase: string, saved: LockedKey): Promise<
     return { id, lock, iv: toBase64(iv), key: toBase64(new Uint8Array(key)) };
   };
 }
-export async function openWithSecret(secret: Uint8Array<ArrayBuffer>, saved: PasskeyLock): Promise<CryptoKey> {
+async function rawFromSecret(secret: Uint8Array<ArrayBuffer>, saved: PasskeyLock): Promise<Uint8Array<ArrayBuffer>> {
   try {
-    return await usable(new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(saved.iv), additionalData: passkeyName(saved) }, await fromSecret(secret), fromBase64(saved.key))));
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(saved.iv), additionalData: passkeyName(saved) }, await fromSecret(secret), fromBase64(saved.key)));
   } catch {
     throw new CantOpen();
   }
 }
+export const openWithSecret = async (secret: Uint8Array<ArrayBuffer>, saved: PasskeyLock): Promise<CryptoKey> => usable(await rawFromSecret(secret, saved));
 /** The ones that open this lock. Whatever else is saved there is left out. */
 export function passkeysIn(text: string | null, lock: string): PasskeyLock[] {
   try {

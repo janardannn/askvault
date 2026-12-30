@@ -23,6 +23,7 @@ const DAY = 86_400_000;
 let root: Root;
 let remote: FakeRemote;
 const onSignOut = vi.fn();
+const onStartedOver = vi.fn();
 let isSure = false;
 
 /** What is behind it, with what the app would use. */
@@ -42,7 +43,7 @@ async function open(from: Remote = remote) {
   await act(async () =>
     root.render(
       <MemoryProvider remote={from} person="ada">
-        <LockScreen isSure={() => isSure} onSignOut={onSignOut}>
+        <LockScreen isSure={() => isSure} onSignOut={onSignOut} onStartedOver={onStartedOver}>
           <App />
         </LockScreen>
       </MemoryProvider>,
@@ -240,14 +241,14 @@ test("starting over takes a new sign-in, so that nobody else can do it at an ope
   await click("Forgot your passphrase?");
   await click("Start over");
   isSure = false; // the page was left open meanwhile
-  await click("Delete both and start over?");
+  await click("Delete it all and start over?");
   await until(() => control("Sign in again"));
   expect(await new LockedItems(remote, "lock").get("key")).not.toBeNull();
   isSure = true;
   await open();
   await click("Forgot your passphrase?");
   await click("Start over");
-  await click("Delete both and start over?");
+  await click("Delete it all and start over?");
   await says("Set your passphrase");
   expect(await new LockedItems(remote, "lock").get("key")).toBeNull();
 });
@@ -259,7 +260,7 @@ test("what can't be read any more can be started over from here", async () => {
   await open();
   await says("is damaged");
   await click("Start over");
-  await click("Delete both and start over?");
+  await click("Delete it all and start over?");
   await says("Set your passphrase");
 });
 

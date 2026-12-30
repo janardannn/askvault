@@ -318,6 +318,34 @@ test("a browser that has no fingerprint reader says so instead of offering it", 
   expect(control("Set up", body())).toBeUndefined();
 });
 
+test("whoever forgot the passphrase can choose a new one with a fingerprint", async () => {
+  await lock();
+  const device = fakePasskeys();
+  await show("Passphrase", { vaultId: V, withLock: true });
+  await openLock();
+  await press("Change", body());
+  await until(() => control("Change passphrase", body()) ?? $(".settings-body form"));
+  expect(control(/^Forgot it\? Show with/, body())).toBeUndefined(); // there is none to show it with
+  await press("Close", body());
+  await press("Set up", body());
+  type(await until(() => $<HTMLTextAreaElement>(".settings-body form textarea")), PASSPHRASE);
+  await press("Go on", body());
+  await until(() => $(".passkeys"));
+  await press("Change", body());
+  await press(/^Forgot it\? Show with .+ that it’s you$/, body());
+  const fields = await until(() => ($$(".settings-body form textarea").length === 2 ? $$(".settings-body form textarea") : null));
+  for (const field of fields) type(field, "another fine passphrase");
+  const asked = device.asked;
+  await press("Change passphrase", body());
+  await until(() => result() === "Your passphrase is changed.");
+  expect(device.asked).toBe(asked + 1);
+  await press("Lock now", body());
+  await until(() => $(".settings-body form") ?? null);
+  type(await until(() => $<HTMLTextAreaElement>(".settings-body textarea")), "another fine passphrase");
+  await press("Open", $(".settings-body form")!);
+  await until(() => control("Lock now"));
+});
+
 test("starting over is only there right after signing in", async () => {
   await lock();
   await show("Passphrase", { vaultId: V, withLock: true });
@@ -327,10 +355,11 @@ test("starting over is only there right after signing in", async () => {
   await show("Passphrase", { vaultId: V, withLock: true, account: { me: { ...ADA, person: { ...ADA.person!, signedInFor: 16 * 60_000 } } } });
   await until(() => control("Sign in again", body()));
   await closeApp();
-  await show("Passphrase", { vaultId: V, withLock: true, account: { me: { ...ADA, person: { ...ADA.person!, signedInFor: 60_000 } } } });
+  const onStartedOver = vi.fn();
+  await show("Passphrase", { vaultId: V, withLock: true, account: { onStartedOver, me: { ...ADA, person: { ...ADA.person!, signedInFor: 60_000 } } } });
   await press("Start over", body());
-  await press("Delete both and start over?", body());
-  await until(() => result() === "Deleted. You can set a new passphrase now.");
+  await press("Delete it all and start over?", body());
+  await until(() => onStartedOver.mock.calls.length);
   expect(serverInUse().ids("lock")).toEqual([]);
 });
 

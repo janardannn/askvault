@@ -11,6 +11,7 @@ import { noNotes } from "@/lib/engine/none";
 import { folderName } from "@/lib/folder";
 import { forgetFolders, keepFolder, keptFolders } from "@/lib/folder-store";
 import { ServerProblem } from "@/lib/remote";
+import { Safe } from "@/lib/safe";
 import { DEFAULT_SETTINGS, getSettings, leaveOut } from "@/lib/settings";
 import { allSaved, comesFromElsewhere, serverInUse, stopDesk } from "./fake-server";
 import { FakeFolder } from "./fake-vault";
@@ -564,6 +565,96 @@ test("while the database is away, the notice still gives the chats as a file", a
   await until(() => page().includes("Your chats and reports are in the file."));
   expect(click).toHaveBeenCalledOnce();
   click.mockRestore();
+});
+
+test("what is asked and answered reaches the server only locked, and is there again after loading the page anew", async () => {
+  await openedBefore();
+  show();
+  await until(() => $(".app .starter"));
+  await ask("Where does the heron nest?");
+  await until(() => page().includes("ok"));
+  await allSaved();
+  expect(serverInUse().ids("chat")).toHaveLength(1);
+  expect(JSON.stringify(serverInUse().saves) + serverInUse().everything()).not.toMatch(/heron/i);
+  root.unmount();
+  document.body.innerHTML = "";
+  show();
+  await until(() => $(".app") && control(/^Where does the heron nest/));
+});
+
+test("chats from before are locked as soon as askvault is open, which is said until it was read", async () => {
+  await openedBefore();
+  const before = { id: "old", title: "About herons", updatedAt: 1, createdAt: 1, messages: [{ id: "m", role: "user", parts: [{ type: "text", text: "Herons?" }] }], model: "m", vaultLabel: "Fjord notes" };
+  serverInUse().put("chat", "old", before);
+  serverInUse().put("picture", "p", { text: "heron" });
+  show();
+  await until(() => page().includes("Your chats are locked with your passphrase now"));
+  await until(() => control(/^About herons/));
+  expect(serverInUse().everything()).not.toMatch(/heron/i);
+  await press("OK");
+  await until(() => !page().includes("Your chats are locked with your passphrase now"));
+  await allSaved();
+  root.unmount();
+  document.body.innerHTML = "";
+  show();
+  await until(() => control(/^About herons/));
+  expect(page()).not.toContain("Your chats are locked with your passphrase now");
+});
+
+test("while something from before isn't locked yet, Settings say so, and it can be tried again", async () => {
+  await openedBefore();
+  serverInUse().put("picture", "p", { text: "heron" });
+  const { save } = serverInUse().remote;
+  serverInUse().remote.save = async (s) => (s.kind === "picture" ? Promise.reject(new Error("No network.")) : save(s));
+  show();
+  await until(() => $(".app .starter"));
+  await press("Settings");
+  await press("Passphrase", $(".settings-nav")!);
+  await until(() => $(".settings-body")!.textContent!.includes("may not be locked with your passphrase yet"));
+  serverInUse().remote.save = save;
+  await press("Try again", $(".settings-body")!);
+  await until(() => !$(".settings-body")!.textContent!.includes("may not be locked with your passphrase yet"));
+  expect(serverInUse().everything()).not.toMatch(/heron/i);
+});
+
+test("starting over in another browser locks this one, and with the new passphrase the page is loaded anew", async () => {
+  await openedBefore();
+  show();
+  await until(() => $(".app .starter"));
+  await ask("Where does the heron nest?");
+  await until(() => page().includes("ok"));
+  await allSaved();
+  const { remote } = serverInUse();
+  const there = new Safe(remote, "elsewhere", 100_000);
+  await there.look();
+  await there.startOver();
+  await there.create("another fine passphrase", 0);
+  await ask("And the owl?");
+  await until(() => $(".lock-screen")?.textContent?.includes("Unlock askvault"));
+  expect(serverInUse().ids("chat")).toEqual([]);
+  expect(go.again).not.toHaveBeenCalled();
+  type(await until(() => $<HTMLTextAreaElement>(".lock-screen textarea")), "another fine passphrase");
+  await press("Open", $(".lock-screen")!);
+  await until(() => vi.mocked(go.again).mock.calls.length);
+  expect(serverInUse().everything()).not.toMatch(/heron/i);
+});
+
+test("starting over here loads the page anew, since the old chats are still on the screen", async () => {
+  await openedBefore();
+  serverInUse().me = { ...serverInUse().me, person: { ...serverInUse().me.person!, signedInFor: 1_000 } };
+  show();
+  await until(() => $(".app .starter"));
+  await ask("Where does the heron nest?");
+  await until(() => page().includes("ok"));
+  await allSaved();
+  await press(/^Lock askvault/);
+  await press("Forgot your passphrase?");
+  expect($(".lock-over")!.textContent).toContain("deletes all your chats and reports");
+  await press("Start over");
+  await press("Delete it all and start over?");
+  await until(() => vi.mocked(go.again).mock.calls.length);
+  for (const kind of ["chat", "lock"] as const) expect(serverInUse().ids(kind)).toEqual([]);
+  expect(serverInUse().ids("setting")).toContain("settings");
 });
 
 test("signed out while working: it says so, and nothing that was done gets lost", async () => {

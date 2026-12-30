@@ -3,6 +3,7 @@
 
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ITEM_KINDS, type ItemKind } from "@/lib/api";
 import { makeLock, WrongPassphrase } from "@/lib/lock";
 import { dropKept, keepPasskeyHere, keptKey, passkeyHere } from "@/lib/lock-store";
 import { LockedItems } from "@/lib/locked-items";
@@ -132,6 +133,35 @@ test("another passphrase leaves the passkeys as they are", async () => {
   expect(later.state.is).toBe("open");
 });
 
+test("a passphrase that was forgotten can be changed with a fingerprint, and what was locked still opens", async () => {
+  const device = fakePasskeys();
+  const safe = await safeOf();
+  await safe.addPasskey(WORDS);
+  await safe.openWithPasskey(0);
+  const something = await lockSomething(safe);
+  device.refuses = true;
+  await expect(safe.change(null, "another fine passphrase")).rejects.toThrow(NotDone);
+  await expect(safe.change(null, "short")).rejects.toThrow();
+  await (await safeOf()).open(WORDS, 0); // nothing has changed yet
+  device.refuses = false;
+  await safe.change(null, "another fine passphrase");
+  const later = await safeOf();
+  await expect(later.open(WORDS, 0)).rejects.toThrow(WrongPassphrase);
+  await later.open("another fine passphrase", 0);
+  expect(await opens(later, something)).toBe(true);
+  await later.close();
+  await later.openWithPasskey(0);
+  expect(await opens(later, something)).toBe(true);
+});
+
+test("without a passkey nothing can be changed by leaving the passphrase out", async () => {
+  fakePasskeys();
+  const safe = await safeOf();
+  await safe.open(WORDS, 0);
+  await expect(safe.change(null, "another fine passphrase")).rejects.toThrow();
+  await (await safeOf()).open(WORDS, 0);
+});
+
 test("a removed passkey opens nothing any more, also in a tab that was open already", async () => {
   const device = fakePasskeys();
   const safe = await safeOf();
@@ -143,6 +173,46 @@ test("a removed passkey opens nothing any more, also in a tab that was open alre
   expect(device.forgotten).toEqual([device.made[0].id]);
   await expect(other.openWithPasskey(0)).rejects.toThrow("removed on another device");
   expect(other.state.is).toBe("closed");
+});
+
+test("starting over deletes all chats and what belongs to them, but no settings", async () => {
+  const save = (kind: ItemKind, data: unknown) => remote.save({ kind, id: "a", base: 0, token: "t", data });
+  for (const kind of ["chat", "report", "progress", "picture"] as const) await save(kind, "locked");
+  await remote.save({ kind: "chat", id: "from-before", base: 0, token: "t", data: { title: "Not locked yet" } });
+  await save("setting", { ready: true });
+  await save("vault", { name: "Fjord notes" });
+  await (await safeOf()).startOver();
+  const left = (await remote.versions([...ITEM_KINDS])).versions.filter((v) => !v.gone);
+  expect(left.map((v) => v.kind).sort()).toEqual(["setting", "vault"]);
+  expect(remote.text).not.toContain("Not locked yet");
+});
+
+test("when starting over stops halfway, the lock is still there and it can be done again", async () => {
+  await remote.save({ kind: "chat", id: "a", base: 0, token: "t", data: "locked" });
+  await items().save("all", "x");
+  const safe = await safeOf();
+  remote.before = (s) => {
+    if (s.kind === "chat") throw new Error("No network.");
+  };
+  await expect(safe.startOver()).rejects.toThrow("No network.");
+  expect(await items().get("key")).not.toBeNull();
+  remote.before = null;
+  await safe.startOver();
+  expect(safe.state.is).toBe("none");
+  expect((await remote.versions(["chat"])).versions.every((v) => v.gone)).toBe(true);
+});
+
+test("a tab that is open notices another lock, also when the passphrase was looked up in between", async () => {
+  const safe = await safeOf();
+  await safe.open(WORDS, 0);
+  const first = safe.state;
+  const other = await safeOf();
+  await other.startOver();
+  await other.create("another fine passphrase", 0);
+  await safe.prove("another fine passphrase"); // reads the new one
+  expect(safe.state).toMatchObject({ is: "open", lock: (other.state as { lock: string }).lock });
+  expect(safe.state).not.toBe(first);
+  expect(await safe.isCurrent()).toBe(true);
 });
 
 test("starting over takes the passkeys with it", async () => {

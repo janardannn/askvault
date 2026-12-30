@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
+import { PAGE, PAGE_NOW } from "@/lib/api";
 import { dayOf, lastDays, MOST_ATTEMPTS, type Accounts, type Keeper } from "@/lib/server/accounts";
 import { readAddress } from "@/lib/server/address";
 import type { Db } from "@/lib/server/client";
@@ -92,7 +93,7 @@ export function ask(who: string | null, method: string, path: string, { json, bo
   return new Request(`${SITE}${path}`, {
     method,
     body: json === undefined ? body : JSON.stringify(json),
-    headers: { ...(who && { cookie: `who=${who}` }), "sec-fetch-site": "same-origin", ...(method !== "GET" && { origin: SITE }), ...(json !== undefined && { "content-type": "application/json" }), ...headers },
+    headers: { ...(who && { cookie: `who=${who}` }), "sec-fetch-site": "same-origin", [PAGE]: String(PAGE_NOW), ...(method !== "GET" && { origin: SITE }), ...(json !== undefined && { "content-type": "application/json" }), ...headers },
   });
 }
 

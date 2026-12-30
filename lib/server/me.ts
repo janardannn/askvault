@@ -6,6 +6,7 @@ import { readAddress } from "./address";
 import { SHORT, sessionCookie } from "./auth";
 import { DatabaseTrouble } from "./database-trouble";
 import { readEnv, type ServerEnv } from "./env";
+import { lockIn } from "./items";
 import { json, lines, problemOf, note, type Asking, type Server } from "./request";
 import { statementsFor, type Store } from "./store";
 import { Refused, Trouble } from "./trouble";
@@ -112,21 +113,11 @@ export async function chooseDatabase(request: Request, { address, erase, move }:
   const old = await storeOf(asking.keeper);
   const [here, there] = [await lockIn(old), await lockIn(store)];
   if (here && there && here !== there)
-    throw new Refused("That database has a memory of its own, locked with another passphrase. Moving would make it unreadable. Use an empty database, or disconnect this one first and then connect that one.");
+    throw new Refused("That database has chats or a memory of its own, locked with another passphrase. Moving would make them unreadable. Use an empty database, or disconnect this one first and then connect that one.");
   return lines(request, () => moving(request, old, store, async () => {
     await accounts.setDatabase(asking.userId, database);
     return meNow(asking, server);
   }));
-}
-
-/** Which lock the memory in a database has. It stays the same with a new passphrase, see LockedKey. */
-async function lockIn(store: Store): Promise<string | null> {
-  const [row] = await store.read("lock", ["key"]);
-  try {
-    return row?.body ? (JSON.parse(JSON.parse(new TextDecoder().decode(row.body))).id ?? null) : null;
-  } catch {
-    return null; // damaged, so there is nothing to lose
-  }
 }
 
 /** A request that knew only the old address can still be on its way when it changes over. */

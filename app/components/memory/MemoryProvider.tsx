@@ -1,25 +1,41 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { desk } from "@/lib/desk";
+import type { LockedRemote } from "@/lib/locked-remote";
 import { Memory } from "@/lib/memory/memory";
 import type { Remote } from "@/lib/remote";
 import { Safe } from "@/lib/safe";
+import { saveSettings } from "@/lib/settings";
 import { alsoUnsaved } from "@/lib/unsaved";
 import { MemoryContext, useSafeState } from "@/lib/use-memory";
 
 const UNREACHABLE = "The saved passphrase check couldn’t be loaded.";
 const wordsFor = (err: unknown) => (err instanceof Error && err.message ? err.message : UNREACHABLE);
 
+interface Props {
+  remote: Remote;
+  person: string;
+  /** Gets the key as well, for the chats. */
+  chats?: LockedRemote | null;
+  /** Another lock was opened than the one before, so what is on the screen belongs to chats that are gone. */
+  onOtherLock?: () => void;
+  children: React.ReactNode;
+}
+
 /** Holds the passphrase of the person who is signed in, and opens what it locks. */
-export function MemoryProvider({ remote, person, children }: { remote: Remote; person: string; children: React.ReactNode }) {
+export function MemoryProvider({ remote, person, chats = null, onOtherLock, children }: Props) {
   const safe = useMemo(() => new Safe(remote, person), [remote, person]);
   const [memory, setMemory] = useState<Memory | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+  const [chatsLeft, setChatsLeft] = useState(false);
   const value = useMemo(
-    () => ({ remote, safe, memory, problem, learning: false, meaning: null, tryAgain: () => setTries((n) => n + 1) }),
-    [remote, safe, memory, problem],
+    () => ({ remote, safe, memory, problem, chatsLeft, learning: false, meaning: null, tryAgain: () => setTries((n) => n + 1) }),
+    [remote, safe, memory, problem, chatsLeft],
   );
+  const other = useRef(onOtherLock);
+  other.current = onOtherLock;
 
   useEffect(() => {
     let live = true;
@@ -27,6 +43,31 @@ export function MemoryProvider({ remote, person, children }: { remote: Remote; p
     if (safe.state.is === "unknown") safe.look().catch((err) => live && setProblem(wordsFor(err)));
     return () => void (live = false);
   }, [safe, tries]);
+
+  useEffect(() => {
+    if (!chats) return;
+    const look = () => void (safe.state.is === "open" && chats.use(safe.state) && other.current?.());
+    chats.onOtherLock = () => void safe.isCurrent().catch(() => {});
+    look();
+    const off = safe.onChange(look);
+    let live = true;
+    // after they are loaded, so that nothing is fetched twice at the same time
+    desk()
+      .loaded("chat")
+      .then(() => live && chats.lockAll())
+      .then(
+        (isNews) => {
+          if (!live) return;
+          setChatsLeft(false);
+          if (isNews) saveSettings({ lockedNews: true });
+        },
+        () => live && setChatsLeft(true),
+      );
+    return () => {
+      live = false;
+      off();
+    };
+  }, [safe, chats, tries]);
 
   // locking one tab locks the others too
   useEffect(() => {

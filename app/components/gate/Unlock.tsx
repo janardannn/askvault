@@ -85,6 +85,7 @@ export function Unlock({ safe, prove = false, atOnce = false, onDone }: { safe: 
 /** For a passphrase that was forgotten. It would also let in whoever sits at an open browser, so it takes a new sign-in first. */
 export function StartOver({ safe, isSure, onSignIn, onDone, onProblem }: { safe: Safe; /** Whether the person signed in with Google a moment ago. */ isSure: () => boolean; onSignIn: () => void; onDone?: () => void; onProblem: (err: unknown) => void }) {
   const [, look] = useState(0);
+  const [busy, setBusy] = useState(false);
   if (!isSure())
     return (
       <button type="button" className="ghost-sm" onClick={onSignIn}>
@@ -93,13 +94,18 @@ export function StartOver({ safe, isSure, onSignIn, onDone, onProblem }: { safe:
     );
   return (
     <ConfirmButton
-      confirm="Delete both and start over?"
+      confirm="Delete it all and start over?"
+      disabled={busy}
       onConfirm={() => {
         if (!isSure()) return look((n) => n + 1); // the page was left open for a while
-        safe.startOver().then(onDone, onProblem);
+        setBusy(true);
+        safe
+          .startOver()
+          .then(onDone, onProblem)
+          .finally(() => setBusy(false));
       }}
     >
-      Start over
+      {busy ? "Deleting" : "Start over"}
     </ConfirmButton>
   );
 }

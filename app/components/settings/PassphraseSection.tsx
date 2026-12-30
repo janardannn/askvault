@@ -15,15 +15,15 @@ import { ConfirmButton, Loading } from "../ui/controls";
 import { Icon } from "../ui/Icon";
 import { failure, ResultLine, Row, type Result } from "./parts";
 
-/** The passphrase that locks the memory and the saved copy of the notes. */
+/** The passphrase that locks the chats, the memory and the saved copy of the notes. */
 export function PassphraseSection({ children }: { children?: React.ReactNode }) {
-  const { safe, problem, tryAgain } = useMemory();
+  const { safe, problem, chatsLeft, tryAgain } = useMemory();
   const state = useSafeState();
   const settings = useSettings();
   const { learn } = settings.memory;
   const [changing, setChanging] = useState(false);
   const [result, setResult] = useState<Result>(null);
-  const { me, signOut } = useAccount();
+  const { me, signOut, onStartedOver } = useAccount();
   const isSure = useJustSignedIn(me);
   if (!safe) return null;
 
@@ -31,12 +31,20 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
     <>
       <h3>Passphrase</h3>
       <p className="set-lead">
-        askvault only opens with it. It also locks your memory and the saved copy of your notes, here in the browser, so nobody can read or recover them in your database without it. Your chats and reports are encrypted there by askvault’s server, and not with your passphrase. What a question needs of your memory and notes goes along with it to the model.
+        askvault only opens with it. It also locks your chats, reports, memory and the saved copy of your notes, here in the browser, so nobody can read or recover them in your database without it. Neither can askvault’s server. What a question needs of them still goes along with it to the model.
         {learn && ` ${whatItReads(settings)} You can switch that off under Memory.`}
       </p>
       {problem && (
         <p className="set-warning" role="alert">
           {problem}{" "}
+          <button type="button" className="text-btn" onClick={tryAgain}>
+            Try again
+          </button>
+        </p>
+      )}
+      {chatsLeft && state.is === "open" && (
+        <p className="set-warning" role="alert">
+          Some chats from before may not be locked with your passphrase yet. Until they are, askvault’s server could still read those.{" "}
           <button type="button" className="text-btn" onClick={tryAgain}>
             Try again
           </button>
@@ -76,8 +84,8 @@ export function PassphraseSection({ children }: { children?: React.ReactNode }) 
       )}
       {children}
       {state.is !== "none" && (state.is !== "unknown" || problem) && (
-        <Row title="Forgot it?" hint="Start over with a new one. This deletes the memory and the saved copy of your notes for good. Your chats, reports and the notes themselves stay. So that nobody else does this at your browser, it only works right after signing in with Google.">
-          <StartOver safe={safe} isSure={isSure} onSignIn={() => void signOut().catch((err) => setResult(failure(err)))} onDone={() => setResult({ ok: true, text: "Deleted. You can set a new passphrase now." })} onProblem={(err) => setResult(failure(err))} />
+        <Row title="Forgot it?" hint="Start over with a new one. This deletes all your chats and reports, the memory and the saved copy of your notes for good. The notes themselves and your settings stay. While askvault is open, you can still export your chats first under Settings, Database, and import them again afterwards. So that nobody else does this at your browser, it only works right after signing in with Google.">
+          <StartOver safe={safe} isSure={isSure} onSignIn={() => void signOut().catch((err) => setResult(failure(err)))} onDone={onStartedOver} onProblem={(err) => setResult(failure(err))} />
         </Row>
       )}
       <ResultLine result={result} />
@@ -117,7 +125,7 @@ function Passkeys({ safe, onResult }: { safe: Safe; onResult: (result: Result) =
             ? "This browser or computer can’t do it. It takes a fingerprint reader or the like, and a recent Chrome, Edge, Safari or Firefox."
             : safe.here
               ? "It is on in this browser. The passphrase keeps working."
-              : "Opens askvault without typing. Your passphrase stays the way back in, so don’t forget it."
+              : "Opens askvault without typing. Your passphrase stays the way back in on other devices, so don’t forget it."
         }
       >
         {can && !safe.here && (

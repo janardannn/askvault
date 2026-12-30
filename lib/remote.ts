@@ -1,6 +1,6 @@
 /** The browser's calls to the askvault server. Nothing else in the browser talks to the network. */
 
-import { LARGEST_BODY, PACKED, PERSON, type Item, type ItemClash, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Me, type Problem } from "./api";
+import { LARGEST_BODY, PACKED, PAGE, PAGE_NOW, PERSON, type Item, type ItemClash, type ItemKind, type ItemList, type ItemSave, type ItemVersion, type Me, type Problem } from "./api";
 
 /** The server said no, or couldn't be reached. Its message is written for the person. */
 export class ServerProblem extends Error {
@@ -50,7 +50,7 @@ const forWhom = (): Record<string, string> => (openedFor ? { [PERSON]: openedFor
 export async function call(path: string, init: { method?: string; json?: unknown; body?: BodyInit; signal?: AbortSignal } = {}, also: number[] = []): Promise<Response> {
   const { json, body, ...rest } = init;
   const sent = json === undefined ? { body, headers: {} } : await packed(JSON.stringify(json));
-  const headers = { ...(json !== undefined && { "content-type": "application/json" }), ...sent.headers, ...forWhom() };
+  const headers = { ...(json !== undefined && { "content-type": "application/json" }), ...sent.headers, ...forWhom(), [PAGE]: String(PAGE_NOW) };
   const response = await fetch(path, { ...rest, body: sent.body, headers, cache: "no-store", credentials: "same-origin" }).catch((err) => {
     if (init.signal?.aborted) throw err;
     throw new ServerProblem("offline", OFFLINE);

@@ -10,12 +10,20 @@ import { ErrorText, GateFrame, messageOf } from "./GateFrame";
 import { PassphraseForm } from "./Passphrase";
 import { StartOver, Unlock } from "./Unlock";
 
+interface OverProps {
+  /** Whether the person signed in with Google a moment ago. */
+  isSure: () => boolean;
+  onSignOut: () => void;
+  /** Everything that was locked is deleted. */
+  onStartedOver: () => void;
+}
+
 /**
  * The passphrase is the key to the whole app: nothing of it is there before it
  * was given, and there is no way around. When it is locked again later, the app
  * stays behind this, so that an answer that is being written goes on.
  */
-export function LockScreen({ isSure, onSignOut, children }: { /** Whether the person signed in with Google a moment ago. */ isSure: () => boolean; onSignOut: () => void; children: React.ReactNode }) {
+export function LockScreen({ children, ...over }: OverProps & { children: React.ReactNode }) {
   const { safe, problem, tryAgain } = useMemory();
   const state = useSafeState();
   const { ready } = useSettings();
@@ -36,21 +44,21 @@ export function LockScreen({ isSure, onSignOut, children }: { /** Whether the pe
                   <button type="button" className="primary" onClick={tryAgain}>
                     Try again
                   </button>
-                  {safe?.isDamaged && <Over isSure={isSure} onSignOut={onSignOut} onDone={tryAgain} />}
+                  {safe?.isDamaged && <Over {...over} />}
                 </>
               ) : (
                 <Loading label="Opening askvault" />
               )
             ) : state.is === "none" ? (
               <>
-                <Head title="Set your passphrase" lead="askvault only opens with it. It also locks your memory and the saved copy of your notes, so that nobody else can read them." />
+                <Head title="Set your passphrase" lead="askvault only opens with it. It also locks your chats, reports and memory, so that nobody else can read them." />
                 <PassphraseForm safe={safe!} mode="create" />
               </>
             ) : (
-              <Locked atOnce={!wasOpen} isSure={isSure} onSignOut={onSignOut} />
+              <Locked atOnce={!wasOpen} {...over} />
             )}
             <div className="lock-foot">
-              <button type="button" className="text-btn" onClick={onSignOut}>
+              <button type="button" className="text-btn" onClick={over.onSignOut}>
                 Sign out
               </button>
             </div>
@@ -75,7 +83,7 @@ const Head = ({ title, lead }: { title: string; lead: string }) => (
   </div>
 );
 
-function Locked({ atOnce, isSure, onSignOut }: { /** Not after "Lock", or it would be asked for right away. */ atOnce: boolean; isSure: () => boolean; onSignOut: () => void }) {
+function Locked({ atOnce, ...over }: OverProps & { /** Not after "Lock", or it would be asked for right away. */ atOnce: boolean }) {
   const safe = useMemory().safe!;
   const can = useCanUsePasskeys();
   const hasPasskey = usePasskeys(safe).length > 0 && can !== false;
@@ -87,21 +95,22 @@ function Locked({ atOnce, isSure, onSignOut }: { /** Not after "Lock", or it wou
       <button type="button" className="text-btn lock-forgot" aria-expanded={forgot} onClick={() => setForgot(!forgot)}>
         Forgot your passphrase?
       </button>
-      {forgot && <Over isSure={isSure} onSignOut={onSignOut} />}
+      {forgot && <Over {...over} hasPasskey={hasPasskey} />}
     </>
   );
 }
 
-function Over({ isSure, onSignOut, onDone }: { isSure: () => boolean; onSignOut: () => void; onDone?: () => void }) {
+function Over({ isSure, onSignOut, onStartedOver, hasPasskey = false }: OverProps & { hasPasskey?: boolean }) {
   const safe = useMemory().safe!;
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="lock-over">
+      {hasPasskey && <p>You can still open askvault with {wayHere()}, and then choose a new passphrase under Settings, Passphrase. Nothing gets lost that way.</p>}
       <p>
-        Nobody can recover it, but you can start over with a new one. That deletes the memory and the saved copy of your notes for good. Your chats, reports and the notes themselves stay.
+        {hasPasskey ? "Otherwise nobody" : "Nobody"} can recover it, or what it locks. You can start over with a new one, which deletes all your chats and reports, the memory and the saved copy of your notes for good. The notes themselves and your settings stay.
         {!isSure() && " So that nobody else does this at your browser, sign in with Google again first. Then come back here."}
       </p>
-      <StartOver safe={safe} isSure={isSure} onSignIn={onSignOut} onDone={onDone} onProblem={(err) => setError(messageOf(err))} />
+      <StartOver safe={safe} isSure={isSure} onSignIn={onSignOut} onDone={onStartedOver} onProblem={(err) => setError(messageOf(err))} />
       <ErrorText text={error} />
     </div>
   );

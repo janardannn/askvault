@@ -6,6 +6,7 @@ const STATUS: Record<Problem["code"], number> = {
   refused: 400,
   "signed-out": 401,
   "someone-else": 403,
+  "other-lock": 403,
   // 409 means a clash between two saves, so nothing else uses it
   "no-key": 412,
   "no-database": 412,

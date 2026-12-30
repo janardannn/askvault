@@ -9,6 +9,7 @@ import { Desk, desk, deskIfOpen, setDesk } from "@/lib/desk";
 import { folderName, type FolderSource } from "@/lib/folder";
 import { ensureReadPermission, forgetFolders, lastFolder } from "@/lib/folder-store";
 import { dropKept } from "@/lib/lock-store";
+import { LockedRemote } from "@/lib/locked-remote";
 import { lookInto, type ChosenFolder } from "@/lib/look-into";
 import { remote, ServerProblem } from "@/lib/remote";
 import { openCopy, startCopy } from "@/lib/saved-copy";
@@ -53,18 +54,21 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
   const [entering, setEntering] = useState(false); // the address of a database, after the saved one failed
   const [keyProblem, setKeyProblem] = useState(came);
   const open = useRef<Workspace | null>(null);
+  const [chats, setChats] = useState<LockedRemote | null>(null);
 
   /** Nothing is read or sent before the settings are here: they say which folders to leave out. */
   useEffect(() => {
     if (!place) return setState("loaded");
     let live = true;
-    const next = new Desk(remote);
+    const locked = new LockedRemote(remote);
+    const next = new Desk(locked);
     setState("loading");
     next
       .open()
       .then(() => {
         if (!live) return;
         setDesk(next);
+        setChats(locked);
         excludedAnywhere(getSettings()); // throws when they are there but can't be read
         setState("loaded");
       })
@@ -122,6 +126,10 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
         isLeaving.current = true;
         void Promise.allSettled([dropKept(), forgetFolders()]).then(go.again);
       },
+      onStartedOver: () => {
+        isLeaving.current = true;
+        go.again();
+      },
     }),
     [me, onMe, keyProblem, leave],
   );
@@ -169,8 +177,10 @@ export function SignedIn({ me, onMe, keyProblem: came }: { me: Me; onMe: (me: Me
   else {
     const inner = <Notes key={place} account={account} open={open} onSignOut={onSignOut} hasDatabase={!!place} />;
     content = place ? (
-      <MemoryProvider remote={remote} person={me.person!.email}>
-        <LockScreen isSure={isSure} onSignOut={onSignOut}>{inner}</LockScreen>
+      <MemoryProvider remote={remote} person={me.person!.email} chats={chats} onOtherLock={() => void account.startAgain().catch(go.again)}>
+        <LockScreen isSure={isSure} onSignOut={onSignOut} onStartedOver={account.onStartedOver}>
+          {inner}
+        </LockScreen>
       </MemoryProvider>
     ) : (
       inner

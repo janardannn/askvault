@@ -31,7 +31,7 @@ export function DatabaseSection({ children }: { children?: React.ReactNode }) {
     <>
       <h3>Your database</h3>
       <p className="set-lead">
-        Chats, reports, settings, prompts and what search by meaning needs are saved in your own database. The askvault server encrypts them before that, so whoever runs the database sees only how much there is.
+        Everything is saved in your own database, and encrypted before that, so whoever runs the database sees only how much there is. Chats and reports are locked with your passphrase here in the browser. Settings, prompts and what search by meaning needs are encrypted by the askvault server.
       </p>
       {database && (
         <Row title={KIND_NAMES[database.kind]} hint={database.host}>

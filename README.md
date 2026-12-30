@@ -5,8 +5,8 @@ the answer came from. You sign in with Google, and bring your own
 [OpenRouter](https://openrouter.ai) key and your own database.
 
 **Your notes never leave your computer as files.** They are read, indexed and searched
-inside your browser. What has to be kept, such as chats, is encrypted and saved in the
-database that belongs to you.
+inside your browser. Your chats are locked with your passphrase before they leave it, and
+saved in the database that belongs to you.
 
 ## What it does
 
@@ -80,7 +80,9 @@ database that belongs to you.
   the notes that were opened for it. The rest of your vault isn't read for that.
 - **One key to all of it.** askvault only opens with your passphrase, or with a fingerprint
   where the browser can do it. It can stay open in that browser for minutes, hours or days,
-  and one click on the lock at the top shuts it.
+  and one click on the lock at the top shuts it. Your chats, reports and memory are locked
+  with it in the browser, so the askvault server can't read what is saved. If you forget it,
+  they are lost.
 - **Hidden chats.** A folder at the end of the list keeps chats out of sight: they are in no
   list, search or menu until you show again that it's you, and the memory learns nothing from
   them.
@@ -96,7 +98,8 @@ database that belongs to you.
 ## What leaves your browser
 
 Everything goes to the askvault server first. It adds your OpenRouter key, passes requests on
-without keeping them, and encrypts what is saved.
+without keeping them, and encrypts what is saved once more. Chats, reports, the memory and
+the copy of your notes are locked in your browser before that.
 
 | What | Ends up with | When |
 |---|---|---|
@@ -111,8 +114,9 @@ without keeping them, and encrypts what is saved.
 | Your question, the answer and the notes that were opened for it | A small model, or the one you choose for learning, through OpenRouter | Only if you have a memory that learns from chats, and never when something in the chat is from a folder you left out since |
 | The text of notes you choose for the memory to learn from | A small model, or the one you choose for learning, through OpenRouter | When you press Learn from them |
 | A random id for the chat | OpenRouter, so it can stay with the company that already holds the chat | When you ask |
-| Chats with the pictures you added, reports, prompts, settings, and the numbers for search by meaning | Your own database, encrypted by the server | As you go |
-| Your memory, and your notes as chunks | Your own database, locked with your passphrase in the browser before they are sent | If you use the memory or the copy |
+| Chats with the pictures you added, and reports | Your own database, locked with your passphrase in the browser before they are sent | As you go |
+| Your memory, and your notes as chunks | The same | If you use the memory or the copy |
+| Prompts, settings, the names of your vaults, and the numbers for search by meaning | Your own database, encrypted by the server | As you go |
 | Your name, email address, OpenRouter key and database address, and the days you were here | askvault's own database. The key and the address are encrypted | When you sign in and set up |
 | Which page was visited, with country, browser and device | Vercel Analytics, without cookies | When you visit |
 
@@ -123,15 +127,17 @@ By default, requests that carry your notes only go to providers that promise not
 ## Who can read what is saved
 
 - **Whoever runs your database** sees that there are items, of which kind, how large and from when.
-- **The askvault server** holds the key to chats, reports, prompts, settings and the numbers for
-  search by meaning. It has to, or it couldn't show them to you. Those numbers aren't text, but parts of a
-  text can be guessed from them, which is why they are encrypted too.
-- **Only you, with your passphrase,** can open the memory and the copy of your notes. The passphrase
-  is never sent or saved, and nobody can recover it. A passkey opens the same lock: it gives your
-  browser a secret, which never leaves it.
-- **Somebody at your open computer** can't get past the lock screen. For chats and reports it is only that,
-  a screen: they are encrypted by the server and not with your passphrase, so whoever can sign in with your
-  Google account can start over with a new passphrase and read them. The same goes for hidden chats.
+- **The askvault server** holds the key to prompts, settings, the names of your vaults and the numbers for
+  search by meaning. Those numbers aren't text, but parts of a text can be guessed from them, which is why
+  they are encrypted too. What you ask and what is answered also passes through it on the way to the model
+  and back. It doesn't keep that.
+- **Only you, with your passphrase,** can open your chats, reports, memory and the copy of your notes. The
+  passphrase is never sent or saved, and nobody can recover it. A passkey opens the same lock: it gives your
+  browser a secret, which never leaves it. The code that does the locking comes from the askvault server
+  each time you open the page, so you have to trust that, or run your own.
+- **Somebody at your open computer** can't get past the lock screen. Whoever can sign in with your Google
+  account can start over with a new passphrase, but that deletes everything the old one had locked.
+- **Files you export** aren't locked. Anybody who has one can read it.
 - **Saved chats** hold your questions and the answers. The text that was read in notes isn't saved with
   them, only where it was found. Answers can quote your notes.
 
@@ -140,8 +146,9 @@ By default, requests that carry your notes only go to providers that promise not
 - **Change your notes.** Chrome is asked for read access only, and no code can write
   to the vault.
 - **See anything outside the folder you pick,** or inside folders you leave out.
-- **Recover your passphrase.** You can start over with a new one, which deletes the memory and
-  the copy of the notes. Chats, reports and the notes themselves stay.
+- **Recover your passphrase.** You can start over with a new one, which deletes your chats, reports, the
+  memory and the copy of the notes. The notes themselves and your settings stay. Where a fingerprint opens
+  askvault, you can still choose a new passphrase without losing anything.
 
 ## Use it
 
@@ -194,6 +201,7 @@ git ignores. They cost a little, and send only the made-up notes.
 | `lib/prompts.ts` | Saved prompts and their blanks |
 | `app/api/`, `lib/server/` | The server: accounts, encryption, people's databases, OpenRouter |
 | `lib/desk.ts` | What is loaded from the database, and the saving behind it |
+| `lib/locked-remote.ts` | Locks chats and reports before they leave the browser, also those from before |
 | `lib/keep.ts` | What of a chat is saved, so that no text from notes is |
 | `lib/lock.ts`, `lib/safe.ts`, `lib/passkey.ts` | The passphrase, the passkeys that stand in for it, and what is locked with it |
 | `lib/hidden.ts` | Which chats and reports are out of sight |

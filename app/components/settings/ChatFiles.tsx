@@ -65,7 +65,7 @@ export function ChatFiles({ onSaved }: { onSaved: () => Promise<void> }) {
 
   return (
     <>
-      <Row title="Chats and reports as a file" hint="Keep a backup, or take them to another account. When something exists in both, the newer version is kept. Hidden chats only go along while their folder is open.">
+      <Row title="Chats and reports as a file" hint="Keep a backup, or take them to another account. The file isn’t locked, so anybody who has it can read it. When something exists in both, the newer version is kept. Hidden chats only go along while their folder is open.">
         <button type="button" className="ghost-sm" onClick={exportAll}>
           Export
         </button>

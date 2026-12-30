@@ -90,7 +90,7 @@ export function SetUp(props: SetUpProps) {
         </p>
       )}
       <ol className="setup">
-        <Part {...frame("database")} n={1} icon="database" tone="chat" title="Your database" needed about={me.database ? `${KIND_NAMES[me.database.kind]} at ${me.database.host}` : "Where your chats and reports are saved, encrypted"}>
+        <Part {...frame("database")} n={1} icon="database" tone="chat" title="Your database" needed about={me.database ? `${KIND_NAMES[me.database.kind]} at ${me.database.host}` : "Where your chats and reports are saved, locked with your passphrase"}>
           {me.database ? <Settled text="It is connected. You can move everything to another database in Settings." onNext={() => go(null)} /> : <ConnectDatabase me={me} onDone={saved} />}
         </Part>
         <Part {...frame("key")} n={2} icon="key" tone="memory" title="OpenRouter" needed about={me.key ? `Key ending in ${me.key.last4}` : "The models that answer, paid with your own key"}>
@@ -214,7 +214,7 @@ function Lock({ folder, copy, onCopy, onDone }: { folder: ChosenFolder | null; c
   const { learn } = settings.memory;
   return (
     <>
-      <p className="lead">It is the key to your askvault, which asks for it when you open it. These two are also locked with it here in your browser, so that neither the askvault server nor your database can read them.</p>
+      <p className="lead">It is the key to your askvault, which asks for it when you open it. Your chats and reports are locked with it here in your browser, so that neither the askvault server nor your database can read them. {folder ? "These two are" : "This is"} as well, if you want {folder ? "them" : "it"}.</p>
       <ul className="locks">
         <li>
           <Icon name="memory" size={18} />

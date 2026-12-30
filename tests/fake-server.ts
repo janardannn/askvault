@@ -10,7 +10,7 @@ interface Row extends ItemVersion {
 }
 
 const STATUS: Record<Problem["code"], number> = {
-  "signed-out": 401, "someone-else": 403, "no-database": 412, "no-key": 412, database: 503, refused: 400, "too-large": 413, "too-often": 429, "not-set-up": 503, failed: 500,
+  "signed-out": 401, "someone-else": 403, "other-lock": 403, "no-database": 412, "no-key": 412, database: 503, refused: 400, "too-large": 413, "too-often": 429, "not-set-up": 503, failed: 500,
 };
 const nameOf = ({ kind, id }: { kind: string; id: string }) => `${kind}/${id}`;
 
@@ -84,7 +84,8 @@ export class FakeServer {
     const versions = [...this.rows.values()].filter((r) => kinds.includes(r.kind)).map(({ body: _, token: __, ...version }) => version);
     return { versions, now: this.clock() };
   }
-  private write({ kind, id, base, data, token }: ItemSave): { saved: ItemVersion } | { clash: { now: Item | null } } {
+  private write({ kind, id, base, data, token, lock }: ItemSave): { saved: ItemVersion } | { clash: { now: Item | null } } {
+    if (lock !== undefined && JSON.parse(this.data("lock", "key") ?? "{}").id !== lock) throw new ServerProblem("other-lock", "Made up: other-lock.", 403);
     if (!ITEM_KINDS.includes(kind) || !SAFE_ID.test(id)) throw new ServerProblem("refused", "Made up: refused.", 400);
     const row = this.rows.get(nameOf({ kind, id }));
     const versionOf = ({ body: _, token: __, ...version }: Row) => version;

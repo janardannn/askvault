@@ -13,7 +13,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName; about: str
   { id: "storage", label: "Database", icon: "database", about: "Where everything is saved, moving it, export and import" },
   { id: "assistant", label: "Assistant", icon: "chat", about: "How it answers" },
   { id: "memory", label: "Memory", icon: "memory", about: "What it remembers, and what it may learn from" },
-  { id: "passphrase", label: "Passphrase", icon: "lock", about: "Opens askvault, with a fingerprint too, and locks your memory and notes" },
+  { id: "passphrase", label: "Passphrase", icon: "lock", about: "Opens askvault, with a fingerprint too, and locks your chats, memory and notes" },
   { id: "prompts", label: "Prompts", icon: "prompt", about: "Your own, from a folder in your vault, and built in" },
   { id: "advanced", label: "Advanced", icon: "gauge", about: "Prompt caching, steps, how much is sent, and the longest answer" },
   { id: "usage", label: "People", icon: "chart", about: "How many people use this askvault" },

@@ -80,17 +80,22 @@ export function AboutContent() {
             <strong>In your own database:</strong> chats, reports, prompts, settings, and
             the numbers search by meaning works with. Saved chats hold your questions and
             the answers, but not the text that was read in your notes, only where it was.
-            Answers can quote your notes, of course. The askvault server encrypts all of
-            it first, so whoever runs your database sees only how much there is. The
-            server itself has the key to it, or it couldn&apos;t show you your chats.
+            Answers can quote your notes, of course. All of it is encrypted first, so
+            whoever runs your database sees only how much there is and from when.
           </li>
           <li>
-            <strong>Locked with your passphrase:</strong> your memory and, if you want,
-            a copy of your notes cut into chunks, so that you can ask about them in a
-            browser that doesn&apos;t have the folder. Both are locked in your browser
-            before they are sent. Neither the server nor your database can open them, and
-            nobody can recover them if you forget the passphrase. When the model needs a
-            part of them for an answer, that part is sent like any other part of a note.
+            <strong>Locked with your passphrase:</strong> your chats and reports, your
+            memory and, if you want, a copy of your notes cut into chunks, so that you can
+            ask about them in a browser that doesn&apos;t have the folder. All of this is
+            locked in your browser before it is sent. Neither the server nor your database
+            can open it, and nobody can recover it if you forget the passphrase. What a
+            question needs of it passes through the server on its way to the model. The
+            server doesn&apos;t keep that.
+          </li>
+          <li>
+            <strong>Encrypted by the askvault server:</strong> settings, prompts, the names
+            of your vaults and the numbers for search by meaning. The server has the key to
+            these.
           </li>
           <li>
             <strong>With askvault:</strong> your name and email address from Google, your
@@ -237,7 +242,7 @@ export function AboutContent() {
           <div><span className="ag-k">Vault</span><span className="ag-v">File System Access API (read-only)</span></div>
           <div><span className="ag-k">Search</span><span className="ag-v">SQLite in a web worker, only in memory</span></div>
           <div><span className="ag-k">Storage</span><span className="ag-v">Your own Postgres or MySQL, through Prisma</span></div>
-          <div><span className="ag-k">Encryption</span><span className="ag-v">AES-256-GCM on the server, and once more in the browser for what your passphrase locks</span></div>
+          <div><span className="ag-k">Encryption</span><span className="ag-v">AES-256-GCM in the browser for what your passphrase locks, and on the server for everything</span></div>
           <div><span className="ag-k">UI</span><span className="ag-v">Hand-rolled CSS, canvas constellation</span></div>
           <div><span className="ag-k">Hosting</span><span className="ag-v">Vercel</span></div>
         </div>

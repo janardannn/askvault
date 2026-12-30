@@ -42,6 +42,9 @@ export interface SidebarProps {
   folder: HiddenFolder | null;
 }
 
+/** The vault something is about, when it isn't the one that is open. Nothing for what was asked without notes. */
+const where = ({ vaultLabel }: { vaultLabel: string }, open: string) => (vaultLabel && vaultLabel !== open ? `, ${vaultLabel}` : "");
+
 export function Sidebar(props: SidebarProps) {
   const { library } = props;
   const { newChat } = useActions();
@@ -174,7 +177,7 @@ function ChatRow({ chat, library, activeChat, busy, folder }: SidebarProps & { c
         kind="chat"
         icon="chat"
         title={chat.title}
-        meta={busy.has(chat.id) ? "Answering" : reading ? `Reading ${count(readCount(reading))} of ${count(reading.notes.length)}` : `${ago(chat.updatedAt)}${chat.vaultLabel !== label ? `, ${chat.vaultLabel}` : ""}`}
+        meta={busy.has(chat.id) ? "Answering" : reading ? `Reading ${count(readCount(reading))} of ${count(reading.notes.length)}` : `${ago(chat.updatedAt)}${where(chat, label)}`}
         active={chat.id === activeChat}
         pinned={chat.pinned}
         onOpen={() => openChat(chat.id)}
@@ -204,7 +207,7 @@ function ReportRow({ report, library, activeReports }: SidebarProps & { report: 
         meta={
           <>
             <ReportState report={report} /> {ago(report.createdAt)}
-            {report.vaultLabel !== label && `, ${report.vaultLabel}`}
+            {where(report, label)}
           </>
         }
         active={activeReports.includes(report.id)}

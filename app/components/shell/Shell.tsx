@@ -48,6 +48,7 @@ import { Drawer } from "./Drawer";
 import { EngineNotice } from "./EngineNotice";
 import { OpenHidden, useFolder, type HiddenFolder } from "./HiddenChats";
 import { LeftOutNotice } from "./LeftOutNotice";
+import { LockedNotice } from "./LockedNotice";
 import { LiveRegion } from "./LiveRegion";
 import { NotesNotice } from "./NotesNotice";
 import { NotSentNotice } from "./NotSentNotice";
@@ -568,6 +569,7 @@ export function Shell(props: ShellProps) {
                                 }}
                               />
                             )}
+                            <LockedNotice />
                             <LeftOutNotice />
                             <EngineNotice onAllow={props.onAllow} />
                             <SaveNotice />

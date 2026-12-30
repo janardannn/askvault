@@ -37,7 +37,7 @@ const TRIES = 4;
 type Code = ServerProblem["code"];
 const among = (...codes: Code[]) => (code: Code) => codes.includes(code);
 /** The person has to do something first, and then calls `retry`. */
-const needsPerson = among("signed-out", "someone-else", "no-database", "no-key");
+const needsPerson = among("signed-out", "someone-else", "other-lock", "no-database", "no-key");
 /** This item can't be saved the way it is now. */
 const isNo = among("refused", "too-large");
 /** It may have been saved all the same, so exactly the same save is sent again. */
@@ -98,6 +98,9 @@ const copyOf = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 /** Settings can be anything, everything else is an object. */
 const isReadable = ({ kind, data }: Item) => data !== null && data !== undefined && (kind === "setting" || typeof data === "object");
+
+/** Saved again without a change, as when it gets locked. Nobody has to hear about that. */
+const isSame = (entry: Entry, item: Item) => entry.state === "here" && !entry.gone && !item.gone && entry.data !== null && JSON.stringify(entry.data) === JSON.stringify(item.data);
 
 export interface DeskOptions {
   wait?: (ms: number) => Promise<void>;
@@ -328,6 +331,7 @@ export class Desk {
   private take(item: Item) {
     const entry = this.entry(item.kind, item.id);
     if ((entry.state !== "unknown" && item.version <= entry.version) || entry.sending) return;
+    if (!entry.changes.length && isSame(entry, item)) return void Object.assign(entry, { version: item.version, at: item.at });
     this.adopt(entry, item);
     this.emit(entry, "elsewhere");
   }
